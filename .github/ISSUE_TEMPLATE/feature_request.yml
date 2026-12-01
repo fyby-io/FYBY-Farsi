@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement or new capability for FYBY Farsi
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the feature or workflow improvement you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why would this help?
+      description: Explain the use case (especially for Persian/bilingual or offline desktop AI workflows).
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional Context or Mockups
+      description: Links, design notes, or screenshots if relevant.

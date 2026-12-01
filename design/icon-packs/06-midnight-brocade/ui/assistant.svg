@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Assistant</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="3.9" height="3.9">
+      <rect width="3.9" height="3.9" fill="#925C78"/>
+      <path d="m.3 2.2 1.5-1m.6 2.3 1.2-.8" stroke="#D4A6BB" stroke-width=".58" stroke-linecap="round"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M18.1 2 19.3 5.2 22 6.3 19.3 7.6 18.1 10.6 16.9 7.6 14.2 6.3 16.9 5.2Z" fill="#271521" fill-rule="evenodd" stroke="#271521" stroke-width="2.15"/>
+    <path d="M9.9 4.6C10.8 9.3 12.8 11.5 17.2 12.8 12.8 14 10.8 16.4 9.9 21 8.9 16.4 7 14 2.7 12.8 7 11.5 8.9 9.3 9.9 4.6Z" fill="none" stroke="#271521" stroke-width="4"/>
+    <path d="M18.1 2 19.3 5.2 22 6.3 19.3 7.6 18.1 10.6 16.9 7.6 14.2 6.3 16.9 5.2Z" fill="url(#material)" fill-rule="evenodd" stroke="#E4BDCA" stroke-width="0.8"/>
+    <path d="M9.9 4.6C10.8 9.3 12.8 11.5 17.2 12.8 12.8 14 10.8 16.4 9.9 21 8.9 16.4 7 14 2.7 12.8 7 11.5 8.9 9.3 9.9 4.6Z" fill="none" stroke="#E4BDCA" stroke-width="2.45"/>
+    <path d="M9.9 4.6C10.8 9.3 12.8 11.5 17.2 12.8 12.8 14 10.8 16.4 9.9 21 8.9 16.4 7 14 2.7 12.8 7 11.5 8.9 9.3 9.9 4.6Z" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+  </g>
+</svg>

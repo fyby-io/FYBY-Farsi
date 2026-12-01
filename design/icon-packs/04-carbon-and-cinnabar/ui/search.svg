@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Search</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="6" height="8"><path d="m0 8 3-2.3m1.6-1.1 1.4-1" fill="none" stroke="#F2D8B2" stroke-width=".45" opacity=".68"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="square">
+    <path d="M10 2.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Zm0 3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.5"/>
+    <path d="M10 2.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Zm0 3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z" fill="#9C3028" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="1.05"/>
+    <path d="M10 2.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Zm0 3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="m14.4 15.8 1.4-1.4 5.5 4.7q.2.9-.8 1.9-.9.8-1.6.5Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.5"/>
+    <path d="m14.4 15.8 1.4-1.4 5.5 4.7q.2.9-.8 1.9-.9.8-1.6.5Z" fill="#BF4733" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="1.05"/>
+    <path d="M5.8 8.4a4.9 4.9 0 0 1 2.8-2.8" fill="none" stroke="#F2D8B2" stroke-width="0.72"/>
+  </g>
+</svg>

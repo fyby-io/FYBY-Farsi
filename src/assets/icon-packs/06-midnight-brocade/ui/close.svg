@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Close</title>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="m5.9 5.9 12.2 12.2m0-12.2L5.9 18.1" fill="none" stroke="#271521" stroke-width="4.9"/>
+    <path d="m5.9 5.9 12.2 12.2m0-12.2L5.9 18.1" fill="none" stroke="#D8A5B6" stroke-width="2.5"/>
+    <path d="m8.2 8.2 3.7 3.7" fill="none" stroke="#A66986" stroke-width="1"/>
+  </g>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Conversations</title>
+  <defs>
+    <pattern id="fyby-sk-conversations-inlay" patternUnits="userSpaceOnUse" width="6" height="5.2"><path d="M0 0h3L1.5 2.6ZM3 0h3L4.5 2.6Z" fill="#8F4F37" opacity=".77"/><path d="m1.5 2.6 1.5 2.6H0Z" fill="#B59A78" opacity=".55"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M2.7 4.9Q8.1 3.2 12 6q3.6-2.8 9.3-1.1v14.3Q15.2 17.5 12 20q-3.2-2.5-9.3-.8Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="M2.7 4.9Q8.1 3.2 12 6q3.6-2.8 9.3-1.1v14.3Q15.2 17.5 12 20q-3.2-2.5-9.3-.8Z" fill="#4C3026" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="M2.7 4.9Q8.1 3.2 12 6q3.6-2.8 9.3-1.1v14.3Q15.2 17.5 12 20q-3.2-2.5-9.3-.8Z" fill="url(#fyby-sk-conversations-inlay)" fill-rule="evenodd"/>
+    <path d="M4.1 6q4.9-.7 7 1.1V17q-3-1.6-7-.8Z" fill="#8F4F37"/>
+    <path d="M12 6.2v12.6" fill="none" stroke="#E4CCA7" stroke-width="1.35"/>
+    <path d="M5.5 9.2q2.8-.1 4 .8m5.1-.3q1.7-.8 3.9-.6m-3.9 3.3q1.7-.8 3.9-.6" fill="none" stroke="#B59A78" stroke-width="0.95"/>
+  </g>
+</svg>

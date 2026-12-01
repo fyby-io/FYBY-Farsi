@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Mcp plug</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="3.9" height="3.9">
+      <rect width="3.9" height="3.9" fill="#925C78"/>
+      <path d="m.3 2.2 1.5-1m.6 2.3 1.2-.8" stroke="#D4A6BB" stroke-width=".58" stroke-linecap="round"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M8.6 3V8.1M15.4 3V8.1M5.6 8.6H18.4L17.5 13C17 15.5 14.8 17.1 12 17.1S7 15.5 6.5 13ZM12 17.4V21.3" fill="none" stroke="#271521" stroke-width="4"/>
+    <path d="M8.6 3V8.1M15.4 3V8.1M5.6 8.6H18.4L17.5 13C17 15.5 14.8 17.1 12 17.1S7 15.5 6.5 13ZM12 17.4V21.3" fill="none" stroke="#E4BDCA" stroke-width="2.45"/>
+    <path d="M8.6 3V8.1M15.4 3V8.1M5.6 8.6H18.4L17.5 13C17 15.5 14.8 17.1 12 17.1S7 15.5 6.5 13ZM12 17.4V21.3" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Knowledge Base</title>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="m2.6 12.35 5.55-4 12.85 2 .55.65v5.35l-5.4 4.4-12.8-1.95q-1.1-.2-1.1-1.5v-3.85Z" fill="#27565B" stroke="#321916" stroke-width="1.9"/>
+    <path d="m2.7 12.55 5.45-3.65 12.8 1.95-5 4Z" fill="#853C43" stroke="#D6A56F" stroke-width=".7"/>
+    <path d="m16.3 15.4 4.65-3.55q-.8 1.95 0 3.75l-4.65 3.85q-.8-2 0-4.05Z" fill="#C79B75"/>
+    <path d="m16.9 17.1 3.2-2.6" stroke="#876348" stroke-width=".6"/>
+    <path d="m2.9 13.65 12.85 1.95v3.95L3 17.7Z" fill="#286368"/>
+    <path d="m3.85 17.5 1.75-1.3q1.5-1.1 3.1.1t3.2.1l1.1-.6m-7.2.36.05-1.22m4.3 2.1 1.1.58" stroke="#BE905F" stroke-width=".62" fill="none"/>
+    <path d="m2.8 18.05 13.3 2.1 5.05-4.2" fill="none" stroke="#E1AF74" stroke-width=".9"/>
+    <path d="m3.65 7.6 5.2-4.8 12.6 1.85.1 5.1-4.8 4.65-12.65-1.93q-.8-.4-.8-1.3V8.5Z" fill="#6C2932" stroke="#321916" stroke-width="1.8"/>
+    <path d="m4.1 8.65 12.4 1.8q-.8 1.1 0 2.75L4.1 11.38q.6-1.55 0-2.73Z" fill="#EECCA2"/>
+    <path d="m4.8 10.1 10.5 1.53" stroke="#BD946F" stroke-width=".55"/>
+    <path d="m16.95 10.15 3.95-3.83v3.06l-3.95 3.8Z" fill="#986158"/>
+    <path d="m3.8 7.6 5.25-4.64 12.2 1.8-4.7 4.97Z" fill="#792E39" stroke="#E6BA78" stroke-width=".86"/>
+    <!-- A petrol toranj with stepped silk ends and two rose spandrels. -->
+    <path d="m7.7 6.48 2.25-.2 1.65-1.1 1.4.2 1.2-.44 1.75.95 2.13.25-2.2.42-1.62 1.04-1.3-.15-1.4.52-1.55-.95Z" fill="#29646A" stroke="#CF9D69" stroke-width=".52"/>
+    <path d="m11.6 6.35 1.55-.54 1.39.52-1.53.59Z" fill="#E2B17A"/>
+    <path d="m5.8 7.28 1.5-1.03.54.17-1.03 1.06Zm11.4.76.7-1.02.7.11-1 .99Z" fill="#AD6B63"/>
+    <path d="m7.1 8.27 2.9.45-.12 6.55-1.3-1.51-1.63.8Z" fill="#27686B" stroke="#DBAC74" stroke-width=".65"/>
+  </g>
+</svg>

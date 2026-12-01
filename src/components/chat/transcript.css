@@ -1,0 +1,39 @@
+.transcript-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px clamp(6px, 2.7vw, 48px) 10px;
+  color: var(--fb-ink-primary);
+}
+html:not(.plain) .transcript-scroll {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.35) 10px, #000 28px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.35) 10px, #000 28px, #000 100%);
+}
+.transcript-entry { width: min(100%, 47rem); margin: auto; padding-block: clamp(12px, 2.4vh, 24px); overflow-wrap: anywhere; min-width: 0; }
+.transcript-entry[data-message-role="user"] { display: flex; }
+.transcript-entry .fyby-user-bubble { max-width: 88%; padding-inline-start: 13px; border-inline-start: 2px solid var(--fb-gold-bevel); }
+.message-byline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block-end: 7px; }
+.message-credit { flex: 1; min-width: 0; display: grid; justify-items: start; line-height: 1.5; }
+.message-credit strong { font-size: .95rem; font-weight: 650; }
+.model-credit { color: var(--fb-gold); font: var(--text-ui-11-5)/1.6 var(--font-mono); overflow-wrap: anywhere; }
+.message-time { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .73rem; color: var(--fb-ink-muted); }
+.message-credit small, .message-time small { font-size: var(--text-ui-11-5); color: var(--fb-turquoise-bright); }
+.message-user-text { white-space: pre-wrap; font-size: 1rem; line-height: 1.85; }
+.message-actions { display: flex; width: fit-content; max-width: 100%; align-items: center; gap: 4px; flex-wrap: wrap; margin-block-start: 5px; margin-inline-end: auto; }
+.message-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; min-width: 32px; padding: 3px 6px; border: 1px solid transparent; border-radius: var(--fb-radius-small); color: var(--fb-ink-secondary); font-size: .76rem; }
+.message-actions button[aria-pressed="true"], .message-actions button:hover { background: var(--fb-gold-glow); border-color: var(--fb-gold-active); color: var(--fb-gold-bright); }
+.message-actions button:disabled { opacity: .45; }
+.message-branches { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto; font: .76rem var(--font-mono); }
+.transcript-editor textarea { display: block; width: 100%; min-height: 70px; padding: 8px 12px; resize: vertical; color: var(--fb-ink-primary); background: var(--fb-inset-well); border: 1px solid var(--fb-border-strong); border-radius: var(--fb-radius-control); }
+.transcript-editor .message-actions { justify-content: flex-end; }
+.transcript-editor button { background: var(--fb-surface-elevated); border-color: var(--fb-border-strong); }
+.fyby-assistant-bubble { min-width: 0; }
+.transcript-scroll .fyby-prose { color: var(--fb-ink-primary); }
+.transcript-scroll .fyby-prose .katex-display { padding-inline: 2px; background: transparent; box-shadow: none; border: 0; }
+@media (max-width: 640px) {
+  .action-label { display: none; }
+  .message-time { gap: 5px; }
+  .transcript-scroll { padding-inline: 8px; }
+  .transcript-entry { padding-block: 14px; }
+}

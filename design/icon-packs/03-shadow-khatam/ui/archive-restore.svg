@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Archive restore</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="4.5" height="3.9">
+      <rect width="4.5" height="3.9" fill="#925638"/>
+      <path d="M0 0h2.25L1.13 1.95ZM2.25 0H4.5L3.38 1.95Z" fill="#613923"/>
+      <path d="m1.13 1.95 1.12 1.95H0Z" fill="#D3B285"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M3.3 4.6H20.7V8.5H3.3ZM5 9V19.7H19V9" fill="none" stroke="#241510" stroke-width="4"/>
+    <path d="M3.3 4.6H20.7V8.5H3.3ZM5 9V19.7H19V9" fill="none" stroke="#E4CCA7" stroke-width="2.45"/>
+    <path d="M3.3 4.6H20.7V8.5H3.3ZM5 9V19.7H19V9" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+    <path d="M12 17V11.8M9.3 14.2 12 11.5 14.7 14.2" fill="none" stroke="#241510" stroke-width="2.65"/>
+    <path d="M12 17V11.8M9.3 14.2 12 11.5 14.7 14.2" fill="none" stroke="#E4CCA7" stroke-width="1.48"/>
+  </g>
+</svg>

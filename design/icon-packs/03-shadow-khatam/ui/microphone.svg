@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Microphone</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="4.5" height="3.9">
+      <rect width="4.5" height="3.9" fill="#925638"/>
+      <path d="M0 0h2.25L1.13 1.95ZM2.25 0H4.5L3.38 1.95Z" fill="#613923"/>
+      <path d="m1.13 1.95 1.12 1.95H0Z" fill="#D3B285"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M8.6 6.1C8.6 1.5 15.4 1.5 15.4 6.1V10.8C15.4 15.4 8.6 15.4 8.6 10.8ZM5.4 11.1A6.6 6.6 0 0 0 18.6 11.1M12 17.9V21M8.4 21H15.6" fill="none" stroke="#241510" stroke-width="4"/>
+    <path d="M8.6 6.1C8.6 1.5 15.4 1.5 15.4 6.1V10.8C15.4 15.4 8.6 15.4 8.6 10.8ZM5.4 11.1A6.6 6.6 0 0 0 18.6 11.1M12 17.9V21M8.4 21H15.6" fill="none" stroke="#E4CCA7" stroke-width="2.45"/>
+    <path d="M8.6 6.1C8.6 1.5 15.4 1.5 15.4 6.1V10.8C15.4 15.4 8.6 15.4 8.6 10.8ZM5.4 11.1A6.6 6.6 0 0 0 18.6 11.1M12 17.9V21M8.4 21H15.6" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+  </g>
+</svg>

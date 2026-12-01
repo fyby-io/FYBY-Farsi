@@ -1,0 +1,33 @@
+/* Sample coordinates are (x, y) in the 2752 × 1536 FYBY carpet, from its top left.
+   See design/materials.md for the reference checksum. */
+:root {
+  --rug-black: #080a09; /* 602, 217 · field */
+  --rug-wool: #11110f; /* 676, 222 · field */
+  --rug-carbon: #181a19; /* 1030, 365 · limb */
+  --rug-slate: #272928; /* 1014, 553 · limb */
+  --rug-shadow: #1b120d; /* 557, 657 · wood */
+  --rug-walnut: #35201d; /* 479, 686 · wood */
+  --rug-bark: #4a2f24; /* 378, 616 · wood */
+  --rug-cocoa: #5e412f; /* 380, 821 · wood */
+  --rug-umber: #785542; /* 584, 781 · wood */
+  --rug-bronze: #976b48; /* 1150, 716 · gold */
+  --rug-braid: #af8670; /* 603, 782 · wood */
+  --rug-copper: #c18b5f; /* 374, 790 · wood */
+  --rug-brass: #d3a46c; /* 1547, 702 · gold */
+  --rug-garnet-shadow: #260204; /* 1299, 603 · velvet */
+  --rug-oxblood: #40030a; /* 1425, 553 · velvet */
+  --rug-garnet: #640d16; /* 1048, 599 · velvet */
+  --rug-madder: #91201c; /* 1910, 668 · rose */
+  --rug-terra: #bc5238; /* 1982, 618 · rose */
+  --rug-petal: #e78e66; /* 1994, 614 · rose */
+  --rug-coral: #ffb184; /* 1892, 590 · rose */
+  --rug-blush: #fdcea4; /* 1939, 570 · rose */
+  --rug-amber: #ec9b4c; /* 345, 754 · left floral scroll */
+  --rug-honey: #e7b779; /* 1256, 679 · gold */
+  --rug-gold: #f9cd8e; /* 1639, 659 · gold */
+  --rug-silk: #ffe0a4; /* 1270, 666 · gold */
+  --rug-ivory: #ffebb5; /* 1398, 882 · gold */
+  --rug-blue-ink: #2e3839; /* 1265, 416 · blue */
+  --rug-pewter: #797b76; /* 1277, 398 · blue */
+  --rug-silver: #c9bfb3; /* 1313, 448 · blue */
+}

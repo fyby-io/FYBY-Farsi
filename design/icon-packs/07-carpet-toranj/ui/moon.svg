@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Dark theme</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="9" height="8"><path d="M-.3 6Q2.2 6 4 3.3Q5.9 1.3 9.3.9M2.5 5Q2.4 3.6 1.2 3.2M5 2.5Q6.7 3.8 7.9 3.3" fill="none" stroke="#E6BA78" stroke-width=".48" opacity=".7"/><path d="m4.4 2.7.7-.9.7.7-.6 1Z" fill="#27686B"/></pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M9.9 3.2a8.8 8.8 0 1 0 10.9 11.1 7.8 7.8 0 0 1-10.9-11.1Z" fill="#321916" fill-rule="evenodd" stroke="#321916" stroke-width="2.5"/>
+    <path d="M9.9 3.2a8.8 8.8 0 1 0 10.9 11.1 7.8 7.8 0 0 1-10.9-11.1Z" fill="#6C252A" fill-rule="evenodd" stroke="#E6BA78" stroke-width="1.05"/>
+    <path d="M9.9 3.2a8.8 8.8 0 1 0 10.9 11.1 7.8 7.8 0 0 1-10.9-11.1Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="M5.6 13.5q1.1 3.3 3.9 4.3" fill="none" stroke="#EECCA2" stroke-width="0.95"/>
+  </g>
+</svg>

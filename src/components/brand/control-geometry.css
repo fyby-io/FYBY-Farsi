@@ -1,0 +1,220 @@
+/* A single native checkbox owns the entire labeled row, including keyboard and
+   accessibility state. The track is fixed geometry and labels wrap independently. */
+.switch-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: var(--fb-hit-compact);
+  cursor: pointer;
+}
+.switch-field__copy { min-inline-size: 0; }
+.switch-field__label, .switch-field__description { display: block; }
+.switch-field__label { font-weight: 600; }
+.switch-field__description { margin-block-start: .15rem; font-size: .72rem; color: var(--fb-ink-secondary); }
+.switch-field__control {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--fb-hit-compact);
+  block-size: var(--fb-hit-compact);
+}
+.switch-field__control input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.switch-field__track {
+  position: relative;
+  pointer-events: none;
+  inline-size: 42px;
+  block-size: 22px;
+  border-radius: var(--fb-radius-pill);
+  background: var(--switch-off);
+  box-shadow: inset 0 0 0 1px var(--switch-edge, transparent);
+}
+.switch-field__track::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: url('../../assets/carpet/switch-welt.webp') center / 100% 100% no-repeat;
+}
+.switch-field__thumb {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: 4px;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: var(--fb-radius-circle);
+  background: var(--switch-off-grip);
+}
+.switch-field input:checked + .switch-field__track { background: var(--switch-on); }
+.switch-field input:checked + .switch-field__track .switch-field__thumb {
+  transform: translateX(20px);
+  background: var(--switch-grip);
+}
+.switch-field:dir(rtl) input:checked + .switch-field__track .switch-field__thumb { transform: translateX(-20px); }
+.switch-field:has(input:disabled) { cursor: default; opacity: .6; }
+
+:where(html) {
+  --switch-off: #302623;
+  --switch-on: #854839;
+  --switch-grip: #ffedce;
+  --switch-off-grip: #dcc7ab;
+  --switch-focus: #ffd39b;
+}
+:where(html.light) {
+  --switch-off: #e1d5ba;
+  --switch-on: #75452f;
+  --switch-grip: #fff4d8;
+  --switch-off-grip: #594638;
+  --switch-focus: #784523;
+}
+html.plain .switch-field {
+  --switch-off: var(--background);
+  --switch-on: var(--accent);
+  --switch-grip: var(--foreground);
+  --switch-off-grip: var(--muted-foreground);
+  --switch-edge: var(--border);
+  --switch-focus: var(--ring);
+}
+html.plain .switch-field__track::before { content: none; background: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .switch-field__thumb { transition: transform 150ms ease-out, background-color 150ms; }
+  .switch-field__track { transition: background-color 150ms; }
+}
+
+@media (forced-colors: none) {
+  /* The frame bends around (26, 26) in its 30px source corner. Keep
+     its center of curvature aligned with the wool surface at every size. */
+  html:is(.dark, .light):not(.plain) .fyby-app-shell .fyby-dialog { --welt-radius: var(--fb-radius-dialog); }
+  html:is(.dark, .light):not(.plain) .fyby-app-shell .studio-composer { --welt-radius: var(--fb-radius-composer); }
+  html:is(.dark, .light):not(.plain) .fyby-app-shell :is(.writing-tools:popover-open, .fyby-thinking-block.wool-host) {
+    --welt-radius: var(--fb-radius-card);
+  }
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-command-palette.wool-host { --welt-radius: var(--fb-radius-panel); }
+  html:is(.dark, .light):not(.plain) .fyby-app-shell .fyby-toast-card.wool-host,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host { --welt-radius: var(--fb-radius-popover); }
+  html:is(.dark, .light):not(.plain) .fyby-app-shell :is(.fyby-dialog, .studio-composer, .writing-tools:popover-open, .fyby-thinking-block.wool-host, .fyby-toast-card.wool-host),
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-command-palette.wool-host,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host {
+    border-radius: var(--welt-radius);
+  }
+  html:is(.dark, .light):not(.plain) .fyby-app-shell :is(.fyby-dialog, .studio-composer, .writing-tools:popover-open, .fyby-thinking-block.wool-host, .fyby-toast-card.wool-host)::before,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host::before,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-command-palette.wool-host::before,
+  html:is(.dark, .light):not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host::before {
+    inset: 0;
+    border-radius: inherit;
+    border-image: var(--stitch-frame-image) 30 / calc(var(--welt-radius) * 30 / 26) / 0 round;
+  }
+
+  :root .fyby-app-shell .fyby-dialog .switch-field:has(input:focus-visible),
+  :root .fyby-app-shell .switch-field .switch-field__control input:focus-visible {
+    border-image: none !important;
+    outline: none !important;
+  }
+  .switch-field input:focus-visible + .switch-field__track {
+    outline: var(--fb-focus-width) dashed var(--switch-focus);
+    outline-offset: 3px;
+  }
+  html.plain .switch-field input:focus-visible + .switch-field__track { outline-style: solid; }
+  /* Do not paint a square focus box around the unfocusable dialog title
+     when the native dialog moves its initial reading position to it. */
+  :root .fyby-app-shell .fyby-dialog h2[tabindex="-1"]:focus-visible {
+    border-image: none !important;
+    outline: none !important;
+  }
+
+  .fyby-app-shell .fyby-dialog input[type=range] {
+    --range-rail: var(--stitch-run-h) center / 54px 4px repeat-x;
+    --range-knob: var(--stitch-ring-image) center / contain no-repeat var(--switch-grip);
+    appearance: none;
+    display: block;
+    box-sizing: border-box;
+    block-size: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--fb-radius-small);
+    background: transparent;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+  .fyby-app-shell .fyby-dialog input[type=range]::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 0;
+    border-radius: var(--fb-radius-trim);
+    background: var(--range-rail);
+  }
+  .fyby-app-shell .fyby-dialog input[type=range]::-moz-range-track {
+    height: 4px;
+    border: 0;
+    border-radius: var(--fb-radius-trim);
+    background: var(--range-rail);
+  }
+  .fyby-app-shell .fyby-dialog input[type=range]::-webkit-slider-thumb {
+    appearance: none;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border: 0;
+    border-radius: var(--fb-radius-circle);
+    box-shadow: none;
+    background: var(--range-knob);
+  }
+  .fyby-app-shell .fyby-dialog input[type=range]::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: var(--fb-radius-circle);
+    box-shadow: none;
+    background: var(--range-knob);
+  }
+  html.plain .fyby-app-shell .fyby-dialog input[type=range] {
+    --range-rail: var(--border);
+    --range-knob: var(--foreground);
+  }
+  .fyby-app-shell .fyby-dialog input[type=range]:disabled { cursor: default; opacity: .6; }
+}
+@media (forced-colors: active) {
+  .switch-field__track { forced-color-adjust: none; background: Canvas; outline: 1px solid ButtonText; }
+  .switch-field__track::before { content: none; background: none; }
+  .switch-field__thumb { background: ButtonText; }
+  .switch-field input:checked + .switch-field__track { background: Highlight; }
+  .switch-field input:checked + .switch-field__track .switch-field__thumb { background: HighlightText; }
+  .switch-field input:focus-visible + .switch-field__track { outline: var(--fb-focus-width) solid Highlight; outline-offset: 3px; }
+  .switch-field:has(input:disabled) { opacity: 1; }
+  .switch-field input:disabled + .switch-field__track { outline-color: GrayText; background: Canvas; }
+  .switch-field input:disabled + .switch-field__track .switch-field__thumb { background: GrayText; }
+}
+
+.voice-speed { container: voice-speed / inline-size; }
+.voice-speed-layout {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: .5rem;
+}
+@container voice-speed (max-width: 31rem) {
+  .voice-speed-layout { grid-template-columns: 1fr auto; }
+  .voice-speed-current { grid-area: 1 / 2; justify-self: end; }
+  .fyby-dialog .voice-speed-presets {
+    display: grid; grid-column: 1 / -1;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: .125rem;
+  }
+  .fyby-dialog .voice-speed-presets button { min-width: 0; padding-inline: .125rem; }
+}
+@container voice-speed (max-width: 17rem) {
+  .fyby-dialog .voice-speed-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

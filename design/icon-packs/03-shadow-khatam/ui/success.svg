@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Success</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="4.5" height="3.9">
+      <rect width="4.5" height="3.9" fill="#925638"/>
+      <path d="M0 0h2.25L1.13 1.95ZM2.25 0H4.5L3.38 1.95Z" fill="#613923"/>
+      <path d="m1.13 1.95 1.12 1.95H0Z" fill="#D3B285"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M12 2.8C17.4 2.8 21.2 6.6 21.2 12S17.4 21.2 12 21.2 2.8 17.4 2.8 12 6.6 2.8 12 2.8Z" fill="none" stroke="#241510" stroke-width="4"/>
+    <path d="M12 2.8C17.4 2.8 21.2 6.6 21.2 12S17.4 21.2 12 21.2 2.8 17.4 2.8 12 6.6 2.8 12 2.8Z" fill="none" stroke="#E4CCA7" stroke-width="2.45"/>
+    <path d="M12 2.8C17.4 2.8 21.2 6.6 21.2 12S17.4 21.2 12 21.2 2.8 17.4 2.8 12 6.6 2.8 12 2.8Z" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+    <path d="M7.4 12.1 10.4 15.3 16.9 8.5" fill="none" stroke="#241510" stroke-width="2.65"/>
+    <path d="M7.4 12.1 10.4 15.3 16.9 8.5" fill="none" stroke="#E4CCA7" stroke-width="1.48"/>
+  </g>
+</svg>

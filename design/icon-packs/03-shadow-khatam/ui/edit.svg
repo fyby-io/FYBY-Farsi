@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Edit</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="6" height="5.2"><path d="M0 0h3L1.5 2.6ZM3 0h3L4.5 2.6Z" fill="#8F4F37" opacity=".77"/><path d="m1.5 2.6 1.5 2.6H0Z" fill="#B59A78" opacity=".55"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="m4.2 14.4 11.7-11 4.9 4.6L9.4 19.2l-6.2 1.5Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="m4.2 14.4 11.7-11 4.9 4.6L9.4 19.2l-6.2 1.5Z" fill="#4C3026" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="m4.2 14.4 11.7-11 4.9 4.6L9.4 19.2l-6.2 1.5Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="m4.7 14.7 4.3 4-4.9 1.1Z" fill="#B59A78"/>
+    <path d="m13.7 6 4.2 4m-9.5 4.8 5.1-4.9" fill="none" stroke="#E4CCA7" stroke-width="1"/>
+  </g>
+</svg>

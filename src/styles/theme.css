@@ -1,0 +1,1415 @@
+@import "tailwindcss";
+@import "./fonts.css";
+@import "./geometry.css";
+
+/* Compact UI labels use the document font scale and inherit their row's leading. */
+@theme {
+  --text-ui-9: .5625rem;
+  --text-ui-9-5: .59375rem;
+  --text-ui-10: .625rem;
+  --text-ui-10-5: .65625rem;
+  --text-ui-11: .6875rem;
+  --text-ui-11-5: .71875rem;
+  --text-ui-12: .75rem;
+  --text-ui-12-5: .78125rem;
+  --text-ui-13: .8125rem;
+  --text-ui-13-5: .84375rem;
+
+  /* The photo lightbox is mounted on body and keeps a dark matte in every theme. */
+  --color-lightbox-scrim: #000;
+  --color-lightbox-panel: #141011;
+  --color-lightbox-trim: #c8a26a;
+  --color-lightbox-ink: #f4e7ce;
+  --color-lightbox-muted: #e9d1bb;
+}
+
+/* Resolve utilities at the element so dark metal and carpet keep their local ink in either theme. */
+@theme inline {
+  --radius: var(--fb-radius-tag);
+  --radius-xs: var(--fb-radius-trim);
+  --radius-sm: var(--fb-radius-tag);
+  --radius-md: var(--fb-radius-small);
+  --radius-lg: var(--fb-radius-control);
+  --radius-xl: var(--fb-radius-card);
+  --radius-2xl: var(--fb-radius-panel);
+  --radius-3xl: var(--fb-radius-large);
+  --radius-popover: var(--fb-radius-popover);
+  --radius-full: var(--fb-radius-pill);
+  --font-sans: "Vazirmatn Variable", "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-display: "Gulzar", "Vazirmatn Variable", serif;
+
+  /* Elevation & Surface Ramp */
+  --color-canvas-deep: var(--fb-canvas-deep);
+  --color-canvas: var(--fb-canvas);
+  --color-inset-well: var(--fb-inset-well);
+  --color-chrome: var(--fb-chrome);
+  --color-surface: var(--fb-surface);
+  --color-surface-elevated: var(--fb-surface-elevated);
+  --color-surface-hover: var(--fb-surface-hover);
+  --color-surface-floating: var(--fb-surface-floating);
+
+  /* Burgundy Velvet Primary Accent (Toranj Field) */
+  --color-ruby-deep: var(--fb-ruby-deep);
+  --color-ruby: var(--fb-ruby);
+  --color-ruby-hover: var(--fb-ruby-hover);
+  --color-ruby-bright: var(--fb-ruby-bright);
+  --color-ruby-soft: var(--fb-ruby-soft);
+
+  /* Burnished Antique Gold Trim (Couching Thread) */
+  --color-gold-bright: var(--fb-gold-bright);
+  --color-gold: var(--fb-gold);
+  --color-gold-bevel: var(--fb-gold-bevel);
+  --color-gold-hairline: var(--fb-gold-hairline);
+  --color-gold-active: var(--fb-gold-active);
+  --color-gold-glow: var(--fb-gold-glow);
+
+  /* Petrol Teal & Floral Turquoise Secondary Accent */
+  --color-turquoise-deep: var(--fb-turquoise-deep);
+  --color-turquoise: var(--fb-turquoise);
+  --color-turquoise-bright: var(--fb-turquoise-bright);
+  --color-turquoise-soft: var(--fb-turquoise-soft);
+
+  /* Typography Ink & Borders */
+  --color-ink-primary: var(--fb-ink-primary);
+  --color-ink-secondary: var(--fb-ink-secondary);
+  --color-ink-muted: var(--fb-ink-muted);
+  --color-ink-on-accent: var(--fb-ink-on-accent);
+  --color-border-subtle: var(--fb-border-subtle);
+  --color-border-strong: var(--fb-border-strong);
+}
+
+/* ==========================================================================
+   TAZHIB OBSIDIAN — Default Dark Theme (Carpet Toranj Reference Craft)
+   ========================================================================== */
+:root,
+html.dark {
+  color-scheme: dark;
+
+  /* Motion Curves (Emil-calibrated snappy ease-out & smooth transitions) */
+  --fb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --fb-ease-snap: cubic-bezier(0.23, 1, 0.32, 1);
+  --fb-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* Multi-Layered Obsidian Elevation Tiers */
+  --fb-canvas-deep: #060505;
+  --fb-canvas: #0A0809;
+  --fb-inset-well: #070506;
+  --fb-chrome: #110D0F;
+  --fb-surface: #181214;
+  --fb-surface-elevated: #231A1D;
+  --fb-surface-hover: #2E2226;
+  --fb-surface-floating: #261C20;
+
+  /* Burgundy Velvet (Central Toranj Field) */
+  --fb-ruby-deep: #540A15;
+  --fb-ruby: #7F1222;
+  --fb-ruby-hover: #9E1A2D;
+  --fb-ruby-bright: #BF253C;
+  --fb-ruby-soft: rgba(143, 22, 39, 0.28);
+  --fb-ruby-glow: rgba(176, 34, 53, 0.36);
+
+  /* Petrol Teal & Turquoise (Floral Bands Above/Below Toranj) */
+  --fb-turquoise-deep: #143E46;
+  --fb-turquoise: #25646F;
+  --fb-turquoise-bright: #54C2D0;
+  --fb-turquoise-soft: rgba(37, 100, 111, 0.24);
+  --fb-turquoise-glow: rgba(84, 194, 208, 0.32);
+
+  /* Burnished Antique Gold (Calligraphic Thread & Filigree Bevels) */
+  --fb-gold-bright: #F4D896;
+  --fb-gold: #DFBA70;
+  --fb-gold-bevel: #A9823C;
+  --fb-gold-hairline: rgba(226, 188, 114, 0.30);
+  --fb-gold-active: rgba(244, 214, 150, 0.58);
+  --fb-gold-glow: rgba(223, 186, 112, 0.14);
+
+  /* High-Contrast Ivory Ink */
+  --fb-ink-primary: #FCF7EF;
+  --fb-ink-secondary: #D7CABB;
+  --fb-ink-muted: #BAAA9C;
+  --fb-ink-on-accent: #FCF7EF;
+
+  /* Borders & Top Specular Lighting */
+  --fb-border-subtle: rgba(226, 188, 114, 0.19);
+  --fb-border-strong: rgba(236, 202, 134, 0.36);
+  --fb-specular-top: inset 0 1px 0 rgba(244, 214, 150, 0.12);
+  --fb-specular-strong: inset 0 1px 0 rgba(248, 224, 168, 0.20);
+
+  /* Multi-Layer Elevation Shadows (Consistent Overhead Light Source) */
+  --fb-shadow-sm:
+    0 1px 2px rgba(4, 2, 2, 0.58),
+    0 4px 12px -2px rgba(4, 2, 2, 0.48);
+  --fb-shadow-card:
+    0 1px 2px rgba(4, 2, 2, 0.66),
+    0 10px 26px -6px rgba(3, 1, 2, 0.74),
+    0 22px 44px -14px rgba(3, 1, 2, 0.62);
+  --fb-shadow-floating:
+    0 2px 6px rgba(4, 2, 2, 0.72),
+    0 20px 48px -10px rgba(2, 1, 2, 0.86),
+    0 40px 88px -16px rgba(2, 1, 2, 0.92);
+  --fb-shadow-inset:
+    inset 0 2px 6px rgba(2, 1, 1, 0.78),
+    inset 0 1px 1px rgba(2, 1, 1, 0.88),
+    0 1px 0 rgba(244, 214, 150, 0.08);
+  --fb-shadow-velvet:
+    inset 0 1px 0 rgba(254, 226, 174, 0.30),
+    inset 0 -1px 0 rgba(36, 3, 8, 0.58),
+    0 2px 6px rgba(4, 1, 2, 0.68),
+    0 10px 24px -6px rgba(127, 18, 34, 0.56);
+  --fb-shadow-velvet-hover:
+    inset 0 1px 0 rgba(255, 234, 190, 0.38),
+    inset 0 -1px 0 rgba(42, 4, 10, 0.58),
+    0 4px 10px rgba(4, 1, 2, 0.72),
+    0 14px 30px -6px rgba(158, 26, 45, 0.64);
+  --fb-shadow-teal:
+    inset 0 1px 0 rgba(168, 236, 244, 0.28),
+    inset 0 -1px 0 rgba(8, 30, 35, 0.55),
+    0 2px 6px rgba(4, 1, 2, 0.58),
+    0 10px 22px -6px rgba(20, 62, 70, 0.52);
+
+  /* Code Card Chrome (Dark code panel) */
+  --fb-code-bg: #0C090A;
+  --fb-code-header: #181214;
+  --fb-code-border: rgba(226, 188, 114, 0.25);
+
+  /* Surface Gradients */
+  --fb-card-bg: linear-gradient(180deg, #1E1619 0%, #161012 100%);
+  --fb-card-hover-bg: linear-gradient(180deg, #281E21 0%, #1D1518 100%);
+  --fb-chrome-bg: linear-gradient(180deg, #161113 0%, #100C0E 100%);
+  --fb-sidebar-bg: linear-gradient(180deg, #151012 0%, #0E0A0C 100%);
+  --fb-modal-bg: linear-gradient(180deg, #271D20 0%, #1A1316 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #43131D 0%, #2B0D14 55%, #210A10 100%);
+  --fb-assistant-bubble-bg: linear-gradient(180deg, #1C1517 0%, #140F11 100%);
+  --fb-backdrop-bg: rgba(5, 3, 4, 0.78);
+}
+
+/* Text and controls sit directly on the naturally uneven black wool. */
+html[data-theme=dark] .transcript-scroll {
+  --fb-ink-primary: #fff4de;
+  --fb-ink-secondary: #e5d8c3;
+  --fb-ink-muted: #cfbca5;
+  --fb-gold: #eac58a;
+  --fb-gold-bright: #ffdb9a;
+  --fb-border-subtle: #eed0953d;
+  --fb-inset-well: #161413;
+  --fb-surface-elevated: #27211e;
+  --fb-turquoise-bright: #8cdbd4;
+  --fb-ruby: #f0bfaa;
+}
+
+/* ==========================================================================
+   WARM ROYAL PARCHMENT — High-Contrast Illuminated Light Theme
+   ========================================================================== */
+html.light {
+  color-scheme: light;
+
+  /* Warm Illuminated Parchment & Ivory-Vellum Elevation Tiers */
+  --fb-canvas-deep: #E5D8C3;
+  --fb-canvas: #F3EAD9;
+  --fb-inset-well: #E8DCC7;
+  --fb-chrome: #F8F1E3;
+  --fb-surface: #FBF6EC;
+  --fb-surface-elevated: #FFFDF8;
+  --fb-surface-hover: #F1E5CF;
+  --fb-surface-floating: #FFFDF9;
+
+  /* Deep Persian Ruby Velvet */
+  --fb-ruby-deep: #5A0B17;
+  --fb-ruby: #801222;
+  --fb-ruby-hover: #9C1B2E;
+  --fb-ruby-bright: #B8243A;
+  --fb-ruby-soft: rgba(128, 18, 34, 0.11);
+  --fb-ruby-glow: rgba(128, 18, 34, 0.22);
+
+  /* Deep Petrol Teal (High Contrast on Parchment) */
+  --fb-turquoise-deep: #103A42;
+  --fb-turquoise: #1A5761;
+  --fb-turquoise-bright: #156470;
+  --fb-turquoise-soft: rgba(26, 87, 97, 0.13);
+  --fb-turquoise-glow: rgba(26, 87, 97, 0.24);
+
+  /* Burnished Antique Bronze-Gold (WCAG AA+ on Ivory) */
+  --fb-gold-bright: #775015;
+  --fb-gold: #70490E;
+  --fb-gold-bevel: #6B4710;
+  --fb-gold-hairline: rgba(138, 94, 25, 0.32);
+  --fb-gold-active: rgba(138, 94, 25, 0.65);
+  --fb-gold-glow: rgba(158, 114, 38, 0.11);
+
+  /* Razor-Sharp Sepia-Obsidian Ink */
+  --fb-ink-primary: #181110;
+  --fb-ink-secondary: #4C3D34;
+  --fb-ink-muted: #705E53;
+  --fb-ink-on-accent: #FCF7EF;
+
+  /* Warm Architectural Borders & Sunlight Specular Highlights */
+  --fb-border-subtle: rgba(130, 92, 34, 0.22);
+  --fb-border-strong: rgba(130, 92, 34, 0.40);
+  --fb-specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --fb-specular-strong: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+
+  /* Warm Sepia-Umbra Multi-Layer Shadows (Crisp Lift Over Full-Window Carpet) */
+  --fb-shadow-sm:
+    0 1px 2px rgba(24, 13, 8, 0.14),
+    0 6px 16px -3px rgba(20, 10, 6, 0.18);
+  --fb-shadow-card:
+    0 1px 3px rgba(24, 13, 8, 0.16),
+    0 12px 28px -6px rgba(18, 9, 5, 0.26),
+    0 24px 48px -14px rgba(18, 9, 5, 0.20);
+  --fb-shadow-floating:
+    0 4px 12px rgba(20, 10, 6, 0.18),
+    0 22px 48px -10px rgba(16, 8, 4, 0.30),
+    0 42px 84px -20px rgba(16, 8, 4, 0.24);
+  --fb-shadow-inset:
+    inset 0 2px 5px rgba(56, 36, 20, 0.13),
+    inset 0 1px 1px rgba(56, 36, 20, 0.11),
+    0 1px 0 rgba(255, 255, 255, 0.78);
+  --fb-shadow-velvet:
+    inset 0 1px 0 rgba(255, 228, 186, 0.34),
+    inset 0 -1px 0 rgba(48, 5, 11, 0.45),
+    0 2px 6px rgba(42, 14, 18, 0.22),
+    0 8px 20px -6px rgba(128, 18, 34, 0.36);
+  --fb-shadow-velvet-hover:
+    inset 0 1px 0 rgba(255, 236, 198, 0.42),
+    inset 0 -1px 0 rgba(48, 5, 11, 0.45),
+    0 4px 10px rgba(42, 14, 18, 0.26),
+    0 12px 24px -6px rgba(156, 27, 46, 0.42);
+  --fb-shadow-teal:
+    inset 0 1px 0 rgba(176, 236, 244, 0.30),
+    inset 0 -1px 0 rgba(10, 36, 40, 0.40),
+    0 2px 6px rgba(14, 38, 42, 0.18),
+    0 8px 18px -6px rgba(26, 87, 97, 0.32);
+
+  /* Code Card (Inlaid Obsidian Jewelry Box on Warm Parchment for Shiki vitesse-dark) */
+  --fb-code-bg: #141011;
+  --fb-code-header: #21191C;
+  --fb-code-border: rgba(138, 94, 25, 0.38);
+
+  /* Surface Gradients */
+  --fb-card-bg: linear-gradient(180deg, #FFFDF9 0%, #FAF3E6 100%);
+  --fb-card-hover-bg: linear-gradient(180deg, #FFFFFF 0%, #FCF6EC 100%);
+  --fb-chrome-bg: linear-gradient(180deg, #FBF6EB 0%, #F4EBDC 100%);
+  --fb-sidebar-bg: linear-gradient(180deg, #F9F2E5 0%, #EFE4D1 100%);
+  --fb-modal-bg: linear-gradient(180deg, #FFFDF9 0%, #F8F0E2 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #FAF0EE 0%, #F2DFDC 100%);
+  --fb-assistant-bubble-bg: linear-gradient(180deg, #FFFDF8 0%, #FAF4E8 100%);
+  --fb-backdrop-bg: rgba(24, 16, 13, 0.56);
+}
+
+/* ==========================================================================
+   ICON PACK ACCENT HARMONIES (07-carpet-toranj is the Crown-Jewel Default)
+   ========================================================================== */
+
+/* 03 Shadow Khatam — Ebony, walnut marquetry, rosewood & antique brass-ivory */
+html:not(.light)[data-icon-pack="03-shadow-khatam"] {
+  --fb-ruby-deep: #4F1B12;
+  --fb-ruby: #7C2D1E;
+  --fb-ruby-hover: #993927;
+  --fb-ruby-bright: #B64833;
+  --fb-ruby-soft: rgba(124, 45, 30, 0.28);
+  --fb-gold-bright: #F0D9AB;
+  --fb-gold: #D9BA82;
+  --fb-gold-bevel: #9F7E4B;
+  --fb-turquoise: #28615B;
+  --fb-turquoise-bright: #53B6AC;
+  --fb-user-bubble-bg: linear-gradient(155deg, #3D1C15 0%, #27120E 60%, #1D0D0A 100%);
+}
+html.light[data-icon-pack="03-shadow-khatam"] {
+  --fb-ruby-deep: #521D13;
+  --fb-ruby: #7E2F20;
+  --fb-ruby-hover: #9A3B29;
+  --fb-ruby-bright: #B54934;
+  --fb-ruby-soft: rgba(126, 47, 32, 0.11);
+  --fb-gold: #845F24;
+  --fb-gold-bright: #A47830;
+  --fb-turquoise: #1D5852;
+  --fb-turquoise-bright: #196860;
+  --fb-user-bubble-bg: linear-gradient(155deg, #FAF1EB 0%, #F1E1D6 100%);
+}
+
+/* 04 Carbon and Cinnabar — Plum-black paper, bold cinnabar woodcut & warm cream */
+html:not(.light)[data-icon-pack="04-carbon-and-cinnabar"] {
+  --fb-ruby-deep: #62140E;
+  --fb-ruby: #98241A;
+  --fb-ruby-hover: #B82E22;
+  --fb-ruby-bright: #D43C2E;
+  --fb-ruby-soft: rgba(152, 36, 26, 0.28);
+  --fb-gold-bright: #F4E1C5;
+  --fb-gold: #E2C69E;
+  --fb-gold-bevel: #AC8A5E;
+  --fb-turquoise: #255D69;
+  --fb-turquoise-bright: #52B8CB;
+  --fb-user-bubble-bg: linear-gradient(155deg, #471612 0%, #2D0F0D 60%, #220B0A 100%);
+}
+html.light[data-icon-pack="04-carbon-and-cinnabar"] {
+  --fb-ruby-deep: #661610;
+  --fb-ruby: #98251B;
+  --fb-ruby-hover: #B62F23;
+  --fb-ruby-bright: #CE3B2E;
+  --fb-ruby-soft: rgba(152, 37, 27, 0.11);
+  --fb-gold: #8B5724;
+  --fb-gold-bright: #AA6E32;
+  --fb-turquoise: #1B5561;
+  --fb-turquoise-bright: #176270;
+  --fb-user-bubble-bg: linear-gradient(155deg, #FBF0EC 0%, #F3DFD8 100%);
+}
+
+/* 06 Midnight Brocade — Blackberry velvet, damson silk & dusty rose-silver */
+html:not(.light)[data-icon-pack="06-midnight-brocade"] {
+  --fb-ruby-deep: #46122B;
+  --fb-ruby: #6E1E44;
+  --fb-ruby-hover: #8A2857;
+  --fb-ruby-bright: #A9356D;
+  --fb-ruby-soft: rgba(110, 30, 68, 0.30);
+  --fb-gold-bright: #EED0DF;
+  --fb-gold: #D7AFC2;
+  --fb-gold-bevel: #9E7287;
+  --fb-gold-hairline: rgba(215, 175, 194, 0.30);
+  --fb-gold-active: rgba(238, 208, 223, 0.56);
+  --fb-gold-glow: rgba(215, 175, 194, 0.14);
+  --fb-border-subtle: rgba(215, 175, 194, 0.19);
+  --fb-border-strong: rgba(226, 188, 206, 0.36);
+  --fb-turquoise: #235D66;
+  --fb-turquoise-bright: #58C0CB;
+  --fb-user-bubble-bg: linear-gradient(155deg, #3C1429 0%, #260D1B 60%, #1C0A14 100%);
+}
+html.light[data-icon-pack="06-midnight-brocade"] {
+  --fb-ruby-deep: #4B142E;
+  --fb-ruby: #721F47;
+  --fb-ruby-hover: #8E2A5A;
+  --fb-ruby-bright: #AA366E;
+  --fb-ruby-soft: rgba(114, 31, 71, 0.11);
+  --fb-gold: #7C3D5C;
+  --fb-gold-bright: #994D72;
+  --fb-gold-hairline: rgba(124, 61, 92, 0.30);
+  --fb-gold-active: rgba(124, 61, 92, 0.62);
+  --fb-gold-glow: rgba(124, 61, 92, 0.10);
+  --fb-border-subtle: rgba(124, 61, 92, 0.20);
+  --fb-border-strong: rgba(124, 61, 92, 0.38);
+  --fb-user-bubble-bg: linear-gradient(155deg, #FAF0F5 0%, #F1DFEA 100%);
+}
+
+/* ==========================================================================
+   BASE LAYER — Typography, Selection & Accessibility Focus Rings
+   ========================================================================== */
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--fb-canvas-deep);
+    color: var(--fb-ink-primary);
+    overflow: hidden;
+    text-rendering: optimizeLegibility;
+    font-optical-sizing: auto;
+    font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--fb-ruby-soft);
+    color: var(--fb-ink-primary);
+  }
+
+  /* Precision Antique-Gold Focus Rings for Keyboard Accessibility */
+  :is(button, a, input, textarea, select, [tabindex]):focus-visible {
+    outline: var(--fb-focus-width) solid var(--fb-gold-active);
+    outline-offset: var(--fb-focus-offset);
+  }
+
+}
+
+/* ==========================================================================
+   BIDI & TYPOGRAPHIC UTILITIES
+   ========================================================================== */
+@layer utilities {
+  .bidi-ltr-isolate {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  .bidi-auto {
+    unicode-bidi: plaintext;
+  }
+
+  .fyby-tabular-nums {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+}
+
+/* ==========================================================================
+   CADILLAC LUXURY SURFACES & INTERACTIVE COMPONENT PRIMITIVES
+   ========================================================================== */
+@layer components {
+  /* 1. Top Command Bar */
+  .fyby-chrome-bar {
+    position: relative;
+    background: var(--fb-chrome-bg);
+    border-block-end: 1px solid var(--fb-gold-hairline);
+    box-shadow:
+      var(--fb-specular-top),
+      0 8px 24px -12px rgba(3, 1, 2, 0.55);
+    backdrop-filter: blur(12px);
+  }
+  html.light .fyby-chrome-bar {
+    box-shadow:
+      var(--fb-specular-top),
+      0 6px 18px -10px rgba(42, 26, 18, 0.12);
+  }
+
+  /* 2. Layered Sidebar Shell with Subtle Knotted Wool Texture & Ornate Edge */
+  .fyby-sidebar-shell {
+    position: relative;
+    background: var(--fb-sidebar-bg);
+    border-inline-end: 1px solid var(--fb-gold-hairline);
+    box-shadow:
+      inset -1px 0 0 rgba(244, 214, 150, 0.06),
+      0 0 36px -8px rgba(3, 1, 2, 0.72);
+    isolation: isolate;
+  }
+  html[dir="rtl"] .fyby-sidebar-shell {
+    box-shadow:
+      inset 1px 0 0 rgba(244, 214, 150, 0.06),
+      0 0 36px -8px rgba(3, 1, 2, 0.72);
+  }
+  .fyby-sidebar-shell::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
+    background-image: url("../assets/carpet/wool.webp");
+    background-repeat: repeat;
+    background-size: 96px 96px;
+    opacity: 0.22;
+    mix-blend-mode: soft-light;
+  }
+  html.light .fyby-sidebar-shell {
+    box-shadow:
+      inset -1px 0 0 rgba(255, 255, 255, 0.65),
+      0 0 28px -10px rgba(42, 26, 18, 0.14);
+  }
+  html.light[dir="rtl"] .fyby-sidebar-shell {
+    box-shadow:
+      inset 1px 0 0 rgba(255, 255, 255, 0.65),
+      0 0 28px -10px rgba(42, 26, 18, 0.14);
+  }
+  html.light .fyby-sidebar-shell::before {
+    opacity: 0.035;
+    mix-blend-mode: multiply;
+  }
+
+  /* 3. Layered Elevation Card */
+  .fyby-card {
+    position: relative;
+    background: var(--fb-card-bg);
+    border: 1px solid var(--fb-border-subtle);
+    box-shadow: var(--fb-specular-top), var(--fb-shadow-sm);
+  }
+
+  /* 4. Interactive Elevated Card with Gold Sheen Hover & Tactile Press */
+  .fyby-card-interactive {
+    position: relative;
+    background: var(--fb-card-bg);
+    border: 1px solid var(--fb-border-subtle);
+    box-shadow: var(--fb-specular-top), var(--fb-shadow-sm);
+    transition:
+      transform 160ms var(--fb-ease-out),
+      border-color 180ms ease,
+      box-shadow 180ms ease,
+      background-color 160ms ease;
+  }
+  .fyby-card-interactive::before {
+    content: "";
+    position: absolute;
+    inset-inline: 12%;
+    inset-block-start: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--fb-gold-active) 50%,
+      transparent 100%
+    );
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .fyby-card-interactive:hover:not(:disabled) {
+      background: var(--fb-card-hover-bg);
+      border-color: var(--fb-gold-hairline);
+      box-shadow: var(--fb-specular-strong), var(--fb-shadow-card);
+      transform: translateY(-1px);
+    }
+    .fyby-card-interactive:hover:not(:disabled)::before {
+      opacity: 0.85;
+    }
+  }
+  .fyby-card-interactive:active:not(:disabled) {
+    transform: translateY(0) scale(0.985);
+  }
+  .fyby-card-interactive[data-active="true"],
+  .fyby-card-interactive.is-active {
+    background: var(--fb-card-hover-bg);
+    border-color: var(--fb-gold-active);
+    box-shadow:
+      var(--fb-specular-strong),
+      0 0 0 1px var(--fb-gold-glow),
+      var(--fb-shadow-card);
+  }
+  .fyby-card-interactive[data-active="true"]::before,
+  .fyby-card-interactive.is-active::before {
+    opacity: 1;
+  }
+
+  /* 5. Recessed Obsidian / Parchment Well (Inputs, Search, Telemetry) */
+  .fyby-inset-well {
+    background-color: var(--fb-inset-well);
+    border: 1px solid var(--fb-border-subtle);
+    box-shadow: var(--fb-shadow-inset);
+    transition:
+      border-color 160ms ease,
+      box-shadow 180ms ease,
+      background-color 160ms ease;
+  }
+  .fyby-inset-well:focus-within,
+  .fyby-inset-well:focus {
+    border-color: var(--fb-gold-active);
+    box-shadow:
+      var(--fb-shadow-inset),
+      0 0 0 3px var(--fb-gold-glow);
+  }
+
+  /* 6. Modal Backdrop & Jewel Floating Dialog Shell */
+  .fyby-modal-backdrop {
+    background: var(--fb-backdrop-bg);
+    backdrop-filter: blur(8px);
+    animation: fybyFadeIn 180ms var(--fb-ease-out) both;
+  }
+
+  .fyby-modal-shell {
+    position: relative;
+    background: var(--fb-modal-bg);
+    border: 1px solid var(--fb-gold-hairline);
+    box-shadow:
+      var(--fb-specular-strong),
+      inset 0 0 0 1px rgba(244, 214, 150, 0.08),
+      var(--fb-shadow-floating);
+    animation: fybyModalEnter 220ms var(--fb-ease-out) both;
+  }
+  html.light .fyby-modal-shell {
+    box-shadow:
+      var(--fb-specular-strong),
+      inset 0 0 0 1px rgba(138, 94, 25, 0.14),
+      var(--fb-shadow-floating);
+  }
+
+  /* 7. Signature Persian Burgundy Velvet Primary Button */
+  .fyby-velvet-btn {
+    position: relative;
+    background: linear-gradient(
+      180deg,
+      var(--fb-ruby-hover) 0%,
+      var(--fb-ruby) 52%,
+      var(--fb-ruby-deep) 100%
+    );
+    color: var(--fb-ink-on-accent);
+    border: 1px solid rgba(244, 214, 150, 0.34);
+    box-shadow: var(--fb-shadow-velvet);
+    transition:
+      transform 140ms var(--fb-ease-snap),
+      box-shadow 180ms ease,
+      border-color 160ms ease,
+      filter 160ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .fyby-velvet-btn:hover:not(:disabled) {
+      background: linear-gradient(
+        180deg,
+        var(--fb-ruby-bright) 0%,
+        var(--fb-ruby-hover) 52%,
+        var(--fb-ruby) 100%
+      );
+      border-color: rgba(244, 214, 150, 0.56);
+      box-shadow: var(--fb-shadow-velvet-hover);
+    }
+  }
+  .fyby-velvet-btn:active:not(:disabled) {
+    transform: scale(0.98);
+    filter: brightness(0.95);
+  }
+  .fyby-velvet-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+
+  /* 8. Petrol Teal Secondary Jewel Button */
+  .fyby-teal-btn {
+    position: relative;
+    background: linear-gradient(
+      180deg,
+      var(--fb-turquoise) 0%,
+      var(--fb-turquoise-deep) 100%
+    );
+    color: var(--fb-ink-on-accent);
+    border: 1px solid rgba(114, 212, 224, 0.36);
+    box-shadow: var(--fb-shadow-teal);
+    transition:
+      transform 140ms var(--fb-ease-snap),
+      box-shadow 180ms ease,
+      border-color 160ms ease,
+      filter 160ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .fyby-teal-btn:hover:not(:disabled) {
+      filter: brightness(1.12);
+      border-color: rgba(114, 212, 224, 0.58);
+    }
+  }
+  .fyby-teal-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .fyby-teal-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* 9. Petrol Teal & Antique Gold Jewel Pills */
+  .fyby-teal-pill {
+    background: var(--fb-turquoise-soft);
+    color: var(--fb-turquoise-bright);
+    border: 1px solid rgba(84, 194, 208, 0.34);
+    box-shadow: inset 0 1px 0 rgba(168, 236, 244, 0.14);
+    transition:
+      transform 140ms var(--fb-ease-snap),
+      background-color 160ms ease,
+      border-color 160ms ease,
+      box-shadow 180ms ease;
+  }
+  html.light .fyby-teal-pill {
+    border-color: rgba(21, 100, 112, 0.30);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  }
+  .fyby-teal-pill[data-active="true"] {
+    border-color: var(--fb-turquoise-bright);
+    box-shadow:
+      inset 0 1px 0 rgba(168, 236, 244, 0.22),
+      0 0 16px -4px var(--fb-turquoise-glow);
+  }
+
+  .fyby-gold-pill {
+    background: var(--fb-gold-glow);
+    color: var(--fb-gold);
+    border: 1px solid var(--fb-gold-hairline);
+    box-shadow: inset 0 1px 0 rgba(244, 214, 150, 0.14);
+  }
+  html.light .fyby-dialog .fyby-gold-pill {
+    background: #f3e4c7;
+    color: #593806;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  }
+
+  /* 10. Precision Instrument Ghost / Secondary Button */
+  .fyby-ghost-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    transition:
+      transform 140ms var(--fb-ease-snap),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .fyby-ghost-btn:hover:not(:disabled) {
+      background-color: var(--fb-surface-hover);
+      border-color: var(--fb-border-subtle);
+      color: var(--fb-ink-primary);
+    }
+  }
+  .fyby-ghost-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* 11. Ornamental Antique-Gold Gradient Divider Rules */
+  .fyby-gold-rule {
+    height: 1px;
+    width: 100%;
+    border: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--fb-gold-hairline) 18%,
+      var(--fb-gold-active) 50%,
+      var(--fb-gold-hairline) 82%,
+      transparent 100%
+    );
+  }
+
+  .fyby-gold-rule-start {
+    height: 1px;
+    flex: 1;
+    border: 0;
+    background: linear-gradient(
+      90deg,
+      var(--fb-gold-hairline) 0%,
+      transparent 100%
+    );
+  }
+  html[dir="rtl"] .fyby-gold-rule-start {
+    background: linear-gradient(
+      270deg,
+      var(--fb-gold-hairline) 0%,
+      transparent 100%
+    );
+  }
+
+  /* 13. Floating Composer Cockpit Console */
+  .fyby-composer-deck {
+    position: relative;
+    background: linear-gradient(
+      180deg,
+      var(--fb-surface-elevated) 0%,
+      var(--fb-surface) 100%
+    );
+    border: 1px solid var(--fb-gold-hairline);
+    box-shadow: var(--fb-specular-strong), var(--fb-shadow-card);
+    transition:
+      border-color 180ms ease,
+      box-shadow 200ms ease;
+  }
+  .fyby-composer-deck:focus-within {
+    border-color: var(--fb-gold-active);
+    box-shadow:
+      var(--fb-specular-strong),
+      0 0 0 3px var(--fb-gold-glow),
+      var(--fb-shadow-floating);
+  }
+
+  /* 14. Gilded Miniature Jewel Frame for PackArtwork Tiles */
+  .fyby-artwork-frame {
+    position: relative;
+    overflow: hidden;
+    background-color: #090707;
+    border: 1px solid var(--fb-gold-hairline);
+    box-shadow:
+      inset 0 1px 0 rgba(244, 214, 150, 0.24),
+      0 2px 8px -2px rgba(3, 1, 2, 0.65),
+      0 0 0 1px rgba(4, 2, 2, 0.45);
+  }
+  html.light .fyby-artwork-frame {
+    border-color: rgba(138, 94, 25, 0.48);
+    box-shadow:
+      inset 0 1px 0 rgba(244, 214, 150, 0.35),
+      0 4px 12px -3px rgba(42, 26, 18, 0.24);
+  }
+
+  /* 15. Precision Segmented Controls (Modal Tabs, Settings Switches, TTS Speed) */
+  .fyby-segmented-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    background-color: var(--fb-inset-well);
+    border: 1px solid var(--fb-border-subtle);
+    box-shadow: var(--fb-shadow-inset);
+  }
+
+  .fyby-segmented-tab {
+    color: var(--fb-ink-secondary);
+    border: 1px solid transparent;
+    transition:
+      transform 140ms var(--fb-ease-snap),
+      background-color 160ms ease,
+      border-color 160ms ease,
+      color 150ms ease,
+      box-shadow 160ms ease;
+  }
+  .fyby-segmented-tab:hover:not([data-active="true"]):not(:disabled) {
+    color: var(--fb-ink-primary);
+    background-color: var(--fb-surface-hover);
+  }
+  .fyby-segmented-tab:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .fyby-segmented-tab[data-active="true"] {
+    background: var(--fb-card-hover-bg);
+    color: var(--fb-gold-bright);
+    border-color: var(--fb-gold-hairline);
+    box-shadow: var(--fb-specular-top), var(--fb-shadow-sm);
+  }
+  html.light .fyby-segmented-tab[data-active="true"] {
+    color: var(--fb-ruby);
+    border-color: var(--fb-gold-active);
+  }
+
+  /* 16. Floating Toast Notification Cards (clean fallback; carpet modes wear WoolSurface + stitched welt) */
+  .fyby-toast-card {
+    background: var(--fb-modal-bg);
+    border: 1px solid var(--fb-border-strong);
+    color: var(--fb-ink-primary);
+    font-size: 0.75rem;
+    box-shadow: var(--fb-specular-top), 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.22);
+    animation: fybyToastEnter 220ms var(--fb-ease-out) both;
+  }
+
+  /* 17. Progress Tracks & Luminous Jewel Bars */
+  .fyby-progress-track {
+    overflow: hidden;
+    background-color: var(--fb-inset-well);
+    border: 1px solid var(--fb-border-subtle);
+    box-shadow: var(--fb-shadow-inset);
+  }
+  .fyby-progress-fill {
+    background: linear-gradient(
+      90deg,
+      var(--fb-turquoise) 0%,
+      var(--fb-turquoise-bright) 68%,
+      var(--fb-gold-bright) 100%
+    );
+    box-shadow: 0 0 12px var(--fb-turquoise-glow);
+    transition: width 200ms var(--fb-ease-out);
+  }
+
+  /* 18. Sidebar Navigation & Command Palette Row */
+  .fyby-nav-item {
+    position: relative;
+    border: 1px solid transparent;
+    transition:
+      transform 140ms var(--fb-ease-snap),
+      background-color 150ms ease,
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      color 150ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .fyby-nav-item:hover:not([data-active="true"]):not(:disabled) {
+      background-color: var(--fb-surface-hover);
+      border-color: var(--fb-border-subtle);
+      color: var(--fb-ink-primary);
+    }
+  }
+  .fyby-nav-item:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+  .fyby-nav-item[data-active="true"] {
+    background: var(--fb-card-hover-bg);
+    border-color: var(--fb-gold-hairline);
+    color: var(--fb-ink-primary);
+    box-shadow: var(--fb-specular-top), var(--fb-shadow-sm);
+  }
+
+  /* 19. Floating Jewel Audio / Status Bar (e.g. TtsControlBar) */
+  .fyby-floating-bar {
+    position: relative;
+    background: var(--fb-modal-bg);
+    border: 1px solid rgba(84, 194, 208, 0.42);
+    box-shadow:
+      inset 0 1px 0 rgba(168, 236, 244, 0.16),
+      0 0 24px -8px var(--fb-turquoise-glow),
+      var(--fb-shadow-card);
+  }
+  html.light .fyby-floating-bar {
+    border-color: rgba(21, 100, 112, 0.36);
+    box-shadow:
+      var(--fb-specular-strong),
+      0 10px 26px -8px rgba(16, 58, 66, 0.18);
+  }
+
+  /* 20. High-Contrast Crimson Warning / OOM Recovery Strip */
+  .fyby-danger-card {
+    position: relative;
+    background: linear-gradient(
+      155deg,
+      rgba(127, 18, 34, 0.34) 0%,
+      rgba(68, 9, 18, 0.48) 100%
+    );
+    border: 1px solid rgba(191, 37, 60, 0.56);
+    box-shadow:
+      inset 0 1px 0 rgba(254, 214, 174, 0.16),
+      var(--fb-shadow-card);
+  }
+  html.light .fyby-danger-card {
+    background: linear-gradient(155deg, #FDF2F0 0%, #F8E1DE 100%);
+    border-color: rgba(156, 27, 46, 0.42);
+    box-shadow:
+      var(--fb-specular-top),
+      0 10px 24px -8px rgba(128, 18, 34, 0.16);
+  }
+
+  /* ========================================================================
+     PERSIAN + MIXED BIDI PROSE & ELEVATED CODE CARDS
+     ======================================================================== */
+  .fyby-prose {
+    font-size: 0.965rem;
+    line-height: 1.9;
+    color: var(--fb-ink-primary);
+    word-break: break-word;
+    text-wrap: pretty;
+  }
+
+  .fyby-prose > :first-child {
+    margin-block-start: 0;
+  }
+  .fyby-prose > :last-child {
+    margin-block-end: 0;
+  }
+
+  .fyby-prose p {
+    margin-block: 0.7rem;
+  }
+
+  .fyby-prose strong {
+    color: var(--fb-ink-primary);
+    font-weight: 700;
+  }
+
+  .fyby-prose h1,
+  .fyby-prose h2,
+  .fyby-prose h3,
+  .fyby-prose h4 {
+    color: var(--fb-ink-primary);
+    font-weight: 700;
+    margin-block-start: 1.35rem;
+    margin-block-end: 0.6rem;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  .fyby-prose h1 {
+    font-size: 1.34rem;
+  }
+  .fyby-prose h2 {
+    font-size: 1.16rem;
+    border-block-end: 1px solid var(--fb-gold-hairline);
+    padding-block-end: 0.3rem;
+  }
+  .fyby-prose h3 {
+    font-size: 1.04rem;
+    color: var(--fb-gold);
+  }
+
+  .fyby-prose ul,
+  .fyby-prose ol {
+    margin-block: 0.7rem;
+    padding-inline-start: 1.45rem;
+  }
+  .fyby-prose ul {
+    list-style-type: disc;
+  }
+  .fyby-prose ol {
+    list-style-type: decimal;
+  }
+  .fyby-prose li {
+    margin-block: 0.3rem;
+  }
+  .fyby-prose li::marker {
+    color: var(--fb-gold);
+  }
+
+  .fyby-prose blockquote {
+    margin-block: 0.95rem;
+    padding-inline: 1rem;
+    padding-block: 0.45rem;
+    border-inline-start: 3px solid var(--fb-gold);
+    color: var(--fb-ink-secondary);
+    background: linear-gradient(
+      90deg,
+      var(--fb-gold-glow) 0%,
+      transparent 100%
+    );
+    border-radius: var(--fb-radius-control);
+  }
+  html[dir="rtl"] .fyby-prose blockquote {
+    background: linear-gradient(
+      270deg,
+      var(--fb-gold-glow) 0%,
+      transparent 100%
+    );
+  }
+
+  .fyby-prose a {
+    color: var(--fb-turquoise-bright);
+    text-decoration: underline;
+    text-decoration-color: rgba(84, 194, 208, 0.45);
+    text-underline-offset: 4px;
+    transition: color 150ms ease, text-decoration-color 150ms ease;
+  }
+  .fyby-prose a:hover {
+    color: var(--fb-gold-bright);
+    text-decoration-color: var(--fb-gold-active);
+  }
+
+  .fyby-prose hr {
+    border: 0;
+    height: 1px;
+    margin-block: 1.2rem;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--fb-gold-hairline) 50%,
+      transparent 100%
+    );
+  }
+
+  .fyby-prose code:not(pre code) {
+    font-family: var(--font-mono);
+    font-size: 0.84em;
+    font-variant-numeric: slashed-zero;
+    direction: ltr;
+    unicode-bidi: isolate;
+    display: inline-block;
+    padding-inline: 0.42rem;
+    padding-block: 0.08rem;
+    border-radius: var(--fb-radius-small);
+    background-color: var(--fb-inset-well);
+    border: 1px solid var(--fb-gold-hairline);
+    color: var(--fb-gold-bright);
+    box-shadow: inset 0 1px 0 rgba(244, 214, 150, 0.08);
+  }
+  html.light .fyby-prose code:not(pre code) {
+    color: var(--fb-ruby);
+    background-color: var(--fb-inset-well);
+    border-color: var(--fb-border-subtle);
+  }
+
+  .fyby-prose table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin-block: 1rem;
+    font-size: 0.88rem;
+    border: 1px solid var(--fb-border-subtle);
+    border-radius: var(--fb-radius-field);
+    overflow: hidden;
+  }
+  .fyby-prose th,
+  .fyby-prose td {
+    border-block-end: 1px solid var(--fb-border-subtle);
+    border-inline-end: 1px solid var(--fb-border-subtle);
+    padding-inline: 0.8rem;
+    padding-block: 0.5rem;
+    text-align: start;
+  }
+  .fyby-prose th:last-child,
+  .fyby-prose td:last-child {
+    border-inline-end: 0;
+  }
+  .fyby-prose tr:last-child td {
+    border-block-end: 0;
+  }
+  .fyby-prose th {
+    background-color: var(--fb-surface-elevated);
+    color: var(--fb-gold);
+    font-weight: 700;
+  }
+  .fyby-prose tbody tr:nth-child(even) {
+    background-color: rgba(226, 188, 114, 0.03);
+  }
+
+  /* KaTeX Math Blocks — Strictly LTR with ASCII Digits */
+  .fyby-prose .katex-display,
+  .fyby-prose .katex {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  .fyby-prose .katex-display {
+    overflow-x: auto;
+    margin-block: 0.85rem;
+    padding: 0.8rem 1rem;
+    border-radius: var(--fb-radius-card);
+    background-color: var(--fb-inset-well);
+    border: 1px solid var(--fb-border-subtle);
+    box-shadow: var(--fb-shadow-inset);
+  }
+
+  /* Elevated Obsidian-Lacquer Code Card (Works Crisp in Dark AND Light) */
+  .fyby-code-card {
+    direction: ltr;
+    unicode-bidi: isolate;
+    margin-block: 1rem;
+    border-radius: var(--fb-radius-popover);
+    overflow: hidden;
+    border: 1px solid var(--fb-code-border);
+    background-color: var(--fb-code-bg);
+    box-shadow: var(--fb-shadow-card);
+  }
+
+  .fyby-code-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.55rem 0.9rem;
+    background: var(--fb-code-header);
+    border-block-end: 1px solid var(--fb-code-border);
+    color: var(--fb-ink-secondary);
+    font-size: 0.75rem;
+  }
+
+  .fyby-code-card pre {
+    margin: 0;
+    padding: 0.95rem 1.1rem;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 0.845rem;
+    line-height: 1.68;
+    font-variant-numeric: slashed-zero;
+    color: var(--fb-ink-primary);
+    background: transparent !important;
+  }
+
+  /* Atmospheric Toranj Welcome Canvas Glow */
+  .toranj-ambient {
+    background:
+      radial-gradient(
+        ellipse 62% 44% at 50% 24%,
+        rgba(143, 22, 39, 0.22) 0%,
+        rgba(223, 186, 112, 0.06) 44%,
+        transparent 76%
+      ),
+      radial-gradient(
+        ellipse 48% 36% at 50% 78%,
+        rgba(37, 100, 111, 0.10) 0%,
+        transparent 72%
+      ),
+      var(--fb-canvas);
+  }
+  html.light .toranj-ambient {
+    background:
+      radial-gradient(
+        ellipse 65% 44% at 50% 22%,
+        rgba(138, 94, 25, 0.11) 0%,
+        rgba(128, 18, 34, 0.05) 48%,
+        transparent 78%
+      ),
+      radial-gradient(
+        ellipse 50% 34% at 50% 82%,
+        rgba(26, 87, 97, 0.07) 0%,
+        transparent 74%
+      ),
+      var(--fb-canvas);
+  }
+
+  /* Subtle Stagger & Entrance Motion Utilities (<= 240ms, Never scale(0)) */
+  .fyby-enter {
+    animation: fybyRiseIn 220ms var(--fb-ease-out) both;
+  }
+  .fyby-stagger-1 { animation-delay: 0ms; }
+  .fyby-stagger-2 { animation-delay: 40ms; }
+  .fyby-stagger-3 { animation-delay: 80ms; }
+  .fyby-stagger-4 { animation-delay: 120ms; }
+}
+
+/* ==========================================================================
+   KEYFRAMES & REDUCED MOTION ACCESSIBILITY
+   ========================================================================== */
+@keyframes fbPulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+.fb-stream-dot {
+  animation: fbPulse 1.25s ease-in-out infinite;
+}
+
+@keyframes fybyFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fybyModalEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fybyToastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fybyRiseIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fyby-modal-backdrop,
+  .fyby-modal-shell,
+  .fyby-toast-card,
+  .fyby-enter {
+    animation: fybyFadeIn 140ms ease both;
+    animation-delay: 0ms;
+  }
+
+  .fb-stream-dot {
+    animation: none;
+    opacity: 0.9;
+  }
+
+  .fyby-card-interactive,
+  .fyby-velvet-btn,
+  .fyby-teal-btn,
+  .fyby-ghost-btn,
+  .fyby-segmented-tab,
+  .fyby-nav-item,
+  .fyby-progress-fill {
+    transition-duration: 0.01ms !important;
+  }
+
+  .fyby-card-interactive:hover,
+  .fyby-card-interactive:active,
+  .fyby-velvet-btn:active,
+  .fyby-teal-btn:active,
+  .fyby-ghost-btn:active,
+  .fyby-segmented-tab:active,
+  .fyby-nav-item:active {
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   FUNCTIONAL HELPERS — Font Scale, Scroll Anchoring, Tables, Thinking & Search
+   ========================================================================== */
+:root {
+  --fb-font-scale: 1;
+}
+
+html[data-font-scale="sm"] {
+  --fb-font-scale: 0.92;
+}
+
+html[data-font-scale="md"] {
+  --fb-font-scale: 1;
+}
+
+html[data-font-scale="lg"] {
+  --fb-font-scale: 1.12;
+}
+
+@layer base {
+  html {
+    font-size: calc(100% * var(--fb-font-scale, 1));
+  }
+
+  .fyby-no-scroll-anchor {
+    overflow-anchor: none;
+  }
+}
+
+@layer components {
+  .fyby-prose .fyby-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    margin-block: 1rem;
+    border-radius: var(--fb-radius-field);
+    border: 1px solid var(--fb-border-subtle);
+  }
+
+  .fyby-prose .fyby-table-scroll table {
+    margin-block: 0;
+    border: 0;
+    border-radius: 0;
+    min-width: 100%;
+  }
+
+  /* Collapsible Reasoning / Thinking Disclosure Block (<think>/<thought>) */
+  .fyby-thinking-block {
+    margin-block: 0.5rem 0.9rem;
+    border-radius: var(--fb-radius-card);
+    border: 1px solid var(--fb-border-subtle);
+    background-color: var(--fb-inset-well);
+    overflow: hidden;
+  }
+
+  .fyby-thinking-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    list-style: none;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--fb-ink-secondary);
+    user-select: none;
+  }
+
+  .fyby-thinking-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .fyby-thinking-content {
+    border-block-start: 1px solid var(--fb-border-subtle);
+    padding: 0.65rem 0.85rem;
+    font-size: 0.82rem;
+    line-height: 1.75;
+    color: var(--fb-ink-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* Subtle Search-Hit Jump Pulse Highlight */
+  .fyby-search-hit-pulse {
+    animation: fybySearchPulse 2.4s ease-out both;
+  }
+}
+
+@keyframes fybyToastCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes fybySearchPulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--fb-gold-active);
+    outline: var(--fb-focus-width) solid var(--fb-gold-active);
+    outline-offset: var(--fb-focus-offset);
+  }
+  45% {
+    box-shadow: 0 0 0 6px var(--fb-gold-glow);
+    outline: var(--fb-focus-width) solid var(--fb-gold-active);
+    outline-offset: var(--fb-focus-offset);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+    outline: var(--fb-focus-width) solid transparent;
+    outline-offset: var(--fb-focus-offset);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fyby-search-hit-pulse {
+    animation: none;
+    outline: var(--fb-focus-width) solid var(--fb-gold-active);
+    outline-offset: var(--fb-focus-offset);
+  }
+}

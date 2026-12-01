@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Add</title>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 4.1v15.8M4.1 12h15.8" fill="none" stroke="#321916" stroke-width="5.0"/>
+    <path d="M12 4.1v15.8M4.1 12h15.8" fill="none" stroke="#E6BA78" stroke-width="2.6"/>
+    <path d="M12 6.4v3.8" fill="none" stroke="#27686B" stroke-width="0.95"/>
+  </g>
+</svg>

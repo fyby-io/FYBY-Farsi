@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Folder</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="6" height="5.2"><path d="M0 0h3L1.5 2.6ZM3 0h3L4.5 2.6Z" fill="#8F4F37" opacity=".77"/><path d="m1.5 2.6 1.5 2.6H0Z" fill="#B59A78" opacity=".55"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M2.8 5.1h7.1l2.4 2.3h8.9v11.8H2.8Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="M2.8 5.1h7.1l2.4 2.3h8.9v11.8H2.8Z" fill="#8F4F37" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="M3.4 10h18l-2.1 9.7H3.4Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="M3.4 10h18l-2.1 9.7H3.4Z" fill="#4C3026" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="M3.4 10h18l-2.1 9.7H3.4Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="M6.5 12.4h6.1" fill="none" stroke="#E4CCA7" stroke-width="1"/>
+  </g>
+</svg>

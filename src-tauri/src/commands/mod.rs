@@ -1,0 +1,10 @@
+pub mod assistants;
+pub mod chat;
+pub mod hardware;
+pub mod imagegen;
+pub mod knowledge;
+pub mod mcp;
+pub mod models;
+pub mod settings;
+pub mod stt;
+pub mod tts;

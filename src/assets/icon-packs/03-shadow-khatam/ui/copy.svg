@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Copy</title>
+  <defs>
+    <pattern id="fyby-sk-copy-inlay" patternUnits="userSpaceOnUse" width="6" height="5.2"><path d="M0 0h3L1.5 2.6ZM3 0h3L4.5 2.6Z" fill="#8F4F37" opacity=".77"/><path d="m1.5 2.6 1.5 2.6H0Z" fill="#B59A78" opacity=".55"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M3.5 3.5h11l2.2 2.2v11.2H3.5Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="M3.5 3.5h11l2.2 2.2v11.2H3.5Z" fill="#8F4F37" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="M8.5 7.5h9.4l2.6 2.8v10.6h-12Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="M8.5 7.5h9.4l2.6 2.8v10.6h-12Z" fill="#4C3026" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="M8.5 7.5h9.4l2.6 2.8v10.6h-12Z" fill="url(#fyby-sk-copy-inlay)" fill-rule="evenodd"/>
+    <path d="M17 8.7v3h2.4m-8.2 3h6.1m-6.1 2.5h3.7" fill="none" stroke="#E4CCA7" stroke-width="1"/>
+  </g>
+</svg>

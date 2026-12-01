@@ -1,0 +1,337 @@
+import { create } from 'zustand';
+
+export interface ActiveStreamState {
+  messageId: string;
+  text: string;
+  startedAt: number;
+  firstTokenAt: number | null;
+  chunkCount: number;
+  charCount: number;
+  estTokensPerSec: number;
+}
+
+export type StreamBatchingMode = 'auto' | 'raf' | 'sync';
+
+interface PendingDelta {
+  messageId: string;
+  delta: string;
+  chunkCount: number;
+  firstArrivalAt: number;
+}
+
+export interface StreamStore {
+  streams: Record<string, ActiveStreamState>;
+  startStream: (conversationId: string, messageId: string) => void;
+  appendDelta: (conversationId: string, messageId: string, delta: string) => void;
+  flushStream: (conversationId?: string) => void;
+  finishStream: (conversationId: string) => ActiveStreamState | null;
+  getBufferedText: (conversationId: string) => string;
+  isStreaming: (conversationId: string | null) => boolean;
+}
+
+/**
+ * Persian-weighted token estimator tuned for Qwen/Gemma/Llama BPE vocabularies:
+ * Arabic/Persian script characters (\u0600-\u06FF, presentation forms, ZWNJ)
+ * average ~1.9 characters/token while Latin/code/digits average ~3.6 chars/token.
+ */
+export function estimateTokenCount(text: string): number {
+  if (!text) return 0;
+  let persianChars = 0;
+  let otherChars = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      (code >= 0x0600 && code <= 0x06ff) ||
+      (code >= 0x0750 && code <= 0x077f) ||
+      (code >= 0xfb50 && code <= 0xfdff) ||
+      (code >= 0xfe70 && code <= 0xfeff) ||
+      code === 0x200c
+    ) {
+      persianChars += 1;
+    } else {
+      otherChars += 1;
+    }
+  }
+  return Math.max(1, Math.ceil(persianChars / 1.9 + otherChars / 3.6));
+}
+
+function computeEstTokensPerSec(
+  text: string,
+  startedAt: number,
+  firstTokenAt: number | null,
+  now: number,
+): number {
+  if (!text) return 0;
+  const anchor = firstTokenAt ?? startedAt;
+  const elapsedMs = now - anchor;
+  if (elapsedMs < 100) return 0;
+  const estTokens = estimateTokenCount(text);
+  return Math.round((estTokens / (elapsedMs / 1000)) * 10) / 10;
+}
+
+let batchingMode: StreamBatchingMode = 'auto';
+const pendingDeltas = new Map<string, PendingDelta>();
+let rafId: number | null = null;
+
+function isTestEnvironment(): boolean {
+  try {
+    const metaEnv = (import.meta as { env?: Record<string, unknown> }).env;
+    if (metaEnv && (metaEnv.VITEST || metaEnv.MODE === 'test')) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  const maybeProcess = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process;
+  if (maybeProcess?.env?.VITEST) {
+    return true;
+  }
+  return false;
+}
+
+function shouldUseRaf(): boolean {
+  if (batchingMode === 'sync') return false;
+  if (batchingMode === 'raf') {
+    return typeof globalThis.requestAnimationFrame === 'function';
+  }
+  if (isTestEnvironment()) return false;
+  return typeof globalThis.requestAnimationFrame === 'function';
+}
+
+function cancelScheduledRaf(): void {
+  if (rafId !== null) {
+    if (typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(rafId);
+    }
+    rafId = null;
+  }
+}
+
+/**
+ * Configures streaming delta batching mode.
+ * - `'auto'` (default): rAF-coalesced in browser/Tauri (~60fps), synchronous in Vitest / non-rAF runtimes.
+ * - `'raf'`: force requestAnimationFrame batching (useful for tests exercising coalescing).
+ * - `'sync'`: flush every append immediately.
+ */
+export function setStreamBatchingMode(mode: StreamBatchingMode): void {
+  batchingMode = mode;
+}
+
+export function getStreamBatchingMode(): StreamBatchingMode {
+  return batchingMode;
+}
+
+export function hasPendingStreamDeltas(conversationId?: string): boolean {
+  if (conversationId) return pendingDeltas.has(conversationId);
+  return pendingDeltas.size > 0;
+}
+
+/**
+ * Isolated high-frequency streaming store with requestAnimationFrame coalescing
+ * so 40–100+ tok/s streams flush at most once per animation frame (~60fps)
+ * and ONLY re-render the single actively streaming message bubble.
+ */
+export const useStreamStore = create<StreamStore>((set, get) => {
+  const flushEntries = (targetConversationId?: string) => {
+    const batch: Array<[string, PendingDelta]> = [];
+
+    if (targetConversationId !== undefined) {
+      const entry = pendingDeltas.get(targetConversationId);
+      if (!entry) return;
+      pendingDeltas.delete(targetConversationId);
+      batch.push([targetConversationId, entry]);
+      if (pendingDeltas.size === 0) {
+        cancelScheduledRaf();
+      }
+    } else {
+      if (pendingDeltas.size === 0) return;
+      for (const pair of pendingDeltas.entries()) {
+        batch.push(pair);
+      }
+      pendingDeltas.clear();
+      cancelScheduledRaf();
+    }
+
+    const now = Date.now();
+    set((state) => {
+      let changed = false;
+      const nextStreams = { ...state.streams };
+
+      for (const [convId, pending] of batch) {
+        if (!pending.delta) continue;
+        changed = true;
+        const existing = nextStreams[convId];
+
+        if (!existing || existing.messageId !== pending.messageId) {
+          const startedAt = pending.firstArrivalAt;
+          const charCount = pending.delta.length;
+          nextStreams[convId] = {
+            messageId: pending.messageId,
+            text: pending.delta,
+            startedAt,
+            firstTokenAt: pending.firstArrivalAt,
+            chunkCount: pending.chunkCount,
+            charCount,
+            estTokensPerSec: computeEstTokensPerSec(
+              pending.delta,
+              startedAt,
+              pending.firstArrivalAt,
+              now,
+            ),
+          };
+        } else {
+          const text = existing.text + pending.delta;
+          const charCount = text.length;
+          const firstTokenAt = existing.firstTokenAt ?? pending.firstArrivalAt;
+          nextStreams[convId] = {
+            ...existing,
+            text,
+            firstTokenAt,
+            chunkCount: existing.chunkCount + pending.chunkCount,
+            charCount,
+            estTokensPerSec: computeEstTokensPerSec(
+              text,
+              existing.startedAt,
+              firstTokenAt,
+              now,
+            ),
+          };
+        }
+      }
+
+      return changed ? { streams: nextStreams } : state;
+    });
+  };
+
+  const scheduleFlush = () => {
+    if (rafId !== null) return;
+    rafId = globalThis.requestAnimationFrame(() => {
+      rafId = null;
+      flushEntries();
+    });
+  };
+
+  return {
+    streams: {},
+
+    startStream: (conversationId, messageId) => {
+      pendingDeltas.delete(conversationId);
+      if (pendingDeltas.size === 0) {
+        cancelScheduledRaf();
+      }
+      set((state) => ({
+        streams: {
+          ...state.streams,
+          [conversationId]: {
+            messageId,
+            text: '',
+            startedAt: Date.now(),
+            firstTokenAt: null,
+            chunkCount: 0,
+            charCount: 0,
+            estTokensPerSec: 0,
+          },
+        },
+      }));
+    },
+
+    appendDelta: (conversationId, messageId, delta) => {
+      if (!delta) return;
+
+      const existingPending = pendingDeltas.get(conversationId);
+      if (existingPending && existingPending.messageId !== messageId) {
+        // Flush previous message's buffered tokens before switching message IDs
+        flushEntries(conversationId);
+      }
+
+      const currentPending = pendingDeltas.get(conversationId);
+      if (currentPending) {
+        currentPending.delta += delta;
+        currentPending.chunkCount += 1;
+      } else {
+        pendingDeltas.set(conversationId, {
+          messageId,
+          delta,
+          chunkCount: 1,
+          firstArrivalAt: Date.now(),
+        });
+      }
+
+      if (shouldUseRaf()) {
+        scheduleFlush();
+      } else {
+        flushEntries(conversationId);
+      }
+    },
+
+    flushStream: (conversationId) => {
+      flushEntries(conversationId);
+    },
+
+    finishStream: (conversationId) => {
+      // Synchronous flush ensures zero buffered tokens are ever dropped
+      if (pendingDeltas.has(conversationId)) {
+        flushEntries(conversationId);
+      }
+
+      const finalSnapshot = get().streams[conversationId] ?? null;
+
+      set((state) => {
+        if (!(conversationId in state.streams)) return state;
+        const next = { ...state.streams };
+        delete next[conversationId];
+        return { streams: next };
+      });
+
+      return finalSnapshot;
+    },
+
+    getBufferedText: (conversationId) => {
+      const committed = get().streams[conversationId]?.text ?? '';
+      const pending = pendingDeltas.get(conversationId)?.delta ?? '';
+      return committed + pending;
+    },
+
+    isStreaming: (conversationId) =>
+      conversationId != null && conversationId in get().streams,
+  };
+});
+
+// ---------------------------------------------------------------------------
+// Narrow Zustand Selectors (prevent MessageTimeline & sibling bubbles from
+// re-rendering on every token frame)
+// ---------------------------------------------------------------------------
+
+/** Returns boolean only — re-renders subscribers ONLY when streaming starts or stops. */
+export const selectIsConversationStreaming =
+  (conversationId: string | null) =>
+  (state: StreamStore): boolean =>
+    conversationId != null && conversationId in state.streams;
+
+/** Returns the streaming messageId for a conversation (stable across tokens). */
+export const selectActiveStreamMessageId =
+  (conversationId: string | null) =>
+  (state: StreamStore): string | null =>
+    conversationId ? (state.streams[conversationId]?.messageId ?? null) : null;
+
+/** Returns ActiveStreamState ONLY for the single actively streaming message bubble. */
+export const selectActiveMessageStream =
+  (conversationId: string, messageId: string) =>
+  (state: StreamStore): ActiveStreamState | null => {
+    const active = state.streams[conversationId];
+    return active && active.messageId === messageId ? active : null;
+  };
+
+/** Returns live text ONLY for the single actively streaming message bubble. */
+export const selectActiveStreamText =
+  (conversationId: string, messageId: string) =>
+  (state: StreamStore): string | null => {
+    const active = state.streams[conversationId];
+    return active && active.messageId === messageId ? active.text : null;
+  };
+
+/** Returns true if any conversation is currently streaming. */
+export const selectAnyStreaming = (state: StreamStore): boolean =>
+  Object.keys(state.streams).length > 0;

@@ -1,0 +1,62 @@
+/* Clip the carpet's gold embroidery into the type. The underlying gold is
+   also the ink while the texture decodes, and keeps its darkest threads legible. */
+:root {
+  --brand-gold-thread: url('../../assets/brand/gold-thread.webp');
+  --brand-heading-ink: #f2d393;
+}
+
+:root .fyby-app-shell :is(.brand-heading, .fyby-dialog :is(h2, h3, h4, summary, legend),
+    .fyby-prose :is(h1, h2, h3, h4, h5, h6),
+    .topbar-title strong, .rail-brand > :is(span, bdi), .rail-history-group h2,
+    .welcome-tools h2, .starter-copy strong) {
+  color: var(--brand-heading-ink);
+}
+
+@supports (background-clip: text) and (-webkit-text-fill-color: transparent) {
+  @media (forced-colors: none) {
+    :root .fyby-app-shell :is(.brand-heading, .fyby-dialog :is(h2, h3, h4, summary, legend),
+        .fyby-prose :is(h1, h2, h3, h4, h5, h6),
+        .topbar-title strong, .rail-brand > :is(span, bdi), .rail-history-group h2,
+        .welcome-tools h2, .starter-copy strong) {
+      /* Preserve the photographed highlights and a readable floor on black
+         wool. A light champagne wash keeps the fine threads visible at 1×. */
+      --thread-light: rgb(255 234 189 / 11%);
+      --thread-shadow: #9c6e34;
+      background-color: var(--brand-heading-ink);
+      background-image: linear-gradient(var(--thread-light), var(--thread-light)),
+        linear-gradient(var(--thread-shadow), var(--thread-shadow)), var(--brand-gold-thread);
+      background-size: 14px 14px;
+      background-blend-mode: normal, lighten, normal;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-shadow: none;
+    }
+    .fyby-dialog summary::marker {
+      color: var(--brand-heading-ink);
+      -webkit-text-fill-color: currentColor;
+    }
+    .fyby-prose :is(h1, h2, h3, h4, h5, h6) :is(code, a, .katex) {
+      -webkit-text-fill-color: currentColor;
+    }
+    /* Markdown already reserves a baseline for level two. Keep that divider
+       separate from the clipped gold so it can show the source carpet stitch. */
+    .fyby-prose h2 {
+      position: relative;
+      border-block-end-color: transparent;
+    }
+    .fyby-prose h2::after {
+      content: '';
+      position: absolute;
+      inset-inline: 0;
+      inset-block-end: 0;
+      block-size: 4px;
+      background: var(--sewn-baseline);
+      pointer-events: none;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  :root { --brand-heading-ink: CanvasText; }
+}

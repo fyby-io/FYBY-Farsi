@@ -1,0 +1,183 @@
+/* Custom Assistants & Personas Modal
+   Harmonized with FYBY's Black Carpet, Cream Carpet, and Plain Dark themes. */
+
+.fyby-assistants-dialog {
+  width: min(94vw, 56rem);
+  height: min(86vh, 45rem);
+}
+
+.fyby-assistant-card {
+  border-radius: var(--fb-radius-popover);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-inset-well) 72%, transparent);
+  padding: 0.85rem 0.95rem;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.fyby-assistant-card[data-selected='true'] {
+  border-color: var(--fb-gold);
+  background: color-mix(in srgb, var(--fb-gold) 12%, var(--fb-surface));
+}
+
+.fyby-assistant-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--fb-radius-pill);
+  border: 1px solid var(--fb-gold-hairline);
+  background: color-mix(in srgb, var(--fb-gold) 12%, transparent);
+  padding: 0.08rem 0.45rem;
+  font-size: 0.63rem;
+  font-weight: 700;
+  color: var(--fb-gold-bright);
+}
+
+.fyby-assistant-meta {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 65%, transparent);
+  padding: 0.12rem 0.45rem;
+}
+
+.fyby-assistant-meta.is-teal {
+  border-color: color-mix(in srgb, var(--fb-turquoise-bright) 42%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+.fyby-assistant-input {
+  border-radius: var(--fb-radius-field);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 78%, transparent);
+  color: var(--fb-ink-primary);
+  padding: 0.48rem 0.7rem;
+  font-size: 0.78rem;
+}
+
+.fyby-assistant-input:focus {
+  outline: none;
+  border-color: var(--fb-gold);
+}
+
+.fyby-assistant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: var(--fb-radius-field);
+  border: 1px solid var(--fb-border-subtle);
+  background: var(--fb-surface);
+  color: var(--fb-ink-primary);
+  padding: 0.38rem 0.8rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.fyby-assistant-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fyby-assistant-btn.is-primary {
+  border-color: color-mix(in srgb, var(--fb-gold) 58%, transparent);
+  background: linear-gradient(180deg, #882b36, #641424);
+  color: #fff2dc;
+}
+
+.fyby-assistant-btn.is-active {
+  border-color: color-mix(in srgb, var(--fb-turquoise-bright) 52%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+.fyby-assistant-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid rgba(220, 80, 80, 0.32);
+  color: #f39a9a;
+}
+
+/* Carpet-theme overrides */
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 26%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 48%, transparent);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card[data-selected='true'] {
+  border-color: color-mix(in srgb, var(--fb-gold) 68%, transparent);
+  background: color-mix(in srgb, var(--fb-gold) 16%, var(--fb-canvas-deep));
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-input {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 30%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 68%, transparent);
+  color: var(--fb-ink-primary);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-btn {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 32%, transparent);
+  background: color-mix(in srgb, var(--fb-surface) 75%, transparent);
+  color: var(--fb-ink-primary);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-btn.is-primary {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 58%, transparent);
+  background: linear-gradient(180deg, #882b36, #641424);
+  color: #fff2dc;
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-btn.is-active {
+  border: 1px solid color-mix(in srgb, var(--fb-turquoise-bright) 52%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+/* Cream Carpet Light Theme */
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card {
+  border-color: rgba(138, 93, 46, 0.28);
+  background: rgba(250, 243, 230, 0.86);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card[data-selected='true'] {
+  border-color: rgba(138, 93, 46, 0.65);
+  background: rgba(242, 226, 196, 0.92);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-input {
+  border-color: rgba(138, 93, 46, 0.34);
+  background: rgba(255, 252, 246, 0.94);
+  color: #231618;
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-badge {
+  color: #6b4319;
+  border-color: rgba(138, 93, 46, 0.38);
+  background: rgba(186, 134, 62, 0.16);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-btn.is-active,
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-meta.is-teal {
+  color: #135d67;
+  border-color: rgba(19, 93, 103, 0.42);
+  background: rgba(19, 93, 103, 0.12);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-icon-btn {
+  color: #9e2a2b;
+  border-color: rgba(158, 42, 43, 0.35);
+}
+
+/* Plain Dark Theme */
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-assistant-card {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1a1c24;
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-assistant-input {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #13151c;
+}

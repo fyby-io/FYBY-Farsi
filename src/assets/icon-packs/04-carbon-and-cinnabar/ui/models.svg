@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Models and hardware</title>
+  <defs>
+    <pattern id="fyby-cc-models-inlay" patternUnits="userSpaceOnUse" width="6" height="8"><path d="m0 8 3-2.3m1.6-1.1 1.4-1" fill="none" stroke="#F2D8B2" stroke-width=".45" opacity=".68"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="square">
+    <path d="M12 3.5 14.4 5h3.5L19 8.3l2 2.8-1.4 3.2-.6 3.7-3.4 1.2L12.4 21l-3.1-1.6-3.6-.7-1.2-3.3-1.8-3.1 1.7-3 1-3.6L9 5Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.5"/>
+    <path d="M12 3.5 14.4 5h3.5L19 8.3l2 2.8-1.4 3.2-.6 3.7-3.4 1.2L12.4 21l-3.1-1.6-3.6-.7-1.2-3.3-1.8-3.1 1.7-3 1-3.6L9 5Z" fill="#9C3028" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="1.05"/>
+    <path d="M12 3.5 14.4 5h3.5L19 8.3l2 2.8-1.4 3.2-.6 3.7-3.4 1.2L12.4 21l-3.1-1.6-3.6-.7-1.2-3.3-1.8-3.1 1.7-3 1-3.6L9 5Z" fill="url(#fyby-cc-models-inlay)" fill-rule="evenodd"/>
+    <path d="M12 7.3a4.9 4.9 0 1 1 0 9.8 4.9 4.9 0 0 1 0-9.8Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.5"/>
+    <path d="M12 7.3a4.9 4.9 0 1 1 0 9.8 4.9 4.9 0 0 1 0-9.8Z" fill="#221B20" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="1.05"/>
+    <path d="m7.7 16.2 8.6-8.3" fill="none" stroke="#331C1D" stroke-width="3.78"/>
+    <path d="m7.7 16.2 8.6-8.3" fill="none" stroke="#F2D8B2" stroke-width="1.38"/>
+    <path d="M12 10.95l1.25 1.25 -1.25 1.25 -1.25 -1.25Z" fill="#F2D8B2"/>
+  </g>
+</svg>

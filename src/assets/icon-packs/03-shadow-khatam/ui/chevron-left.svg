@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Previous direction</title>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="m16 4.5-7.6 7.5 7.6 7.5" fill="none" stroke="#241510" stroke-width="4.95"/>
+    <path d="m16 4.5-7.6 7.5 7.6 7.5" fill="none" stroke="#E4CCA7" stroke-width="2.55"/>
+    <path d="m13.7 6.7-2.7 2.7" fill="none" stroke="#8F4F37" stroke-width="1.0"/>
+  </g>
+</svg>

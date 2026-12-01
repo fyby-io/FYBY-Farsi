@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Frontend build
+dist/
+dist-ssr/
+
+# Rust / Tauri build
+src-tauri/target/
+src-tauri/gen/
+
+# Downloaded local runtime binaries & models (fetched by scripts/fetch-sidecars.ps1 / .sh)
+src-tauri/resources/bin/*
+!src-tauri/resources/bin/README.txt
+*.gguf
+*.onnx
+*.onnx.json
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.local

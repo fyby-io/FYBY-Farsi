@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Delete</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="5" height="4.3"><path d="m.4 2.4 1.6-1m.8 2.7 1.6-1" fill="none" stroke="#A66986" stroke-width=".62" stroke-linecap="round"/></pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="m5.4 8.4 1.4 12h10.4l1.4-12Z" fill="#271521" fill-rule="evenodd" stroke="#271521" stroke-width="2.5"/>
+    <path d="m5.4 8.4 1.4 12h10.4l1.4-12Z" fill="#573043" fill-rule="evenodd" stroke="#D8A5B6" stroke-width="1.05"/>
+    <path d="m5.4 8.4 1.4 12h10.4l1.4-12Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="M3.9 6.2h16.2m-11.9-.3 1.1-2.1h5.4l1.1 2.1" fill="none" stroke="#271521" stroke-width="4.15"/>
+    <path d="M3.9 6.2h16.2m-11.9-.3 1.1-2.1h5.4l1.1 2.1" fill="none" stroke="#D8A5B6" stroke-width="1.75"/>
+    <path d="m9.4 10.6.5 6.8m4.7-6.8-.5 6.8" fill="none" stroke="#D8A5B6" stroke-width="1.1"/>
+  </g>
+</svg>

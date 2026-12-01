@@ -1,0 +1,98 @@
+/* Keep the native high-contrast controls, outlines and selection marks. */
+@media (forced-colors: none) {
+  /* The large dialog and popover already wear the full photographed welt.
+     Fields on that wool have just one sewn edge, including the playback dial. */
+  .fyby-app-shell .fyby-dialog :is(input:not([type]), input[type=text], input[type=url],
+      input[type=password], input[type=number], textarea, select),
+  .fyby-app-shell .fyby-floating-bar select {
+    border-block-end-color: transparent;
+    background: var(--sewn-baseline);
+  }
+  .fyby-app-shell .fyby-dialog [aria-invalid=true] {
+    border-block-end-color: transparent;
+    background-color: #72382e33;
+  }
+
+  /* Keep the seam next to the selected label, including multi-line tabs. */
+  .fyby-app-shell .fyby-dialog :is([aria-selected=true], button[aria-pressed=true]:not(.fyby-card-interactive)),
+  .fyby-app-shell .fyby-dialog .fyby-card-interactive[data-active=true] :is(.font-bold, h3) {
+    position: relative;
+    text-decoration: none;
+  }
+  .fyby-app-shell .fyby-dialog :is([aria-selected=true], button[aria-pressed=true]:not(.fyby-card-interactive))::after,
+  .fyby-app-shell .fyby-dialog .fyby-card-interactive[data-active=true] :is(.font-bold, h3)::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset-inline: 0;
+    inset-block-end: 0;
+    margin-inline: auto;
+    inline-size: min(calc(100% - .5rem), 9ch);
+    block-size: 5px;
+    background: var(--sewn-baseline);
+  }
+  .fyby-app-shell .fyby-dialog .fyby-card-interactive[data-active=true] :is(.font-bold, h3)::after {
+    inline-size: 100%;
+    inset-block-end: -4px;
+  }
+  html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-tab[aria-selected=true] {
+    position: relative;
+    text-decoration: none;
+  }
+  html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-tab[aria-selected=true]::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset-inline: .35rem;
+    inset-block-end: 0;
+    block-size: 4px;
+    background: var(--sewn-baseline);
+  }
+
+  .fyby-app-shell .fyby-dialog .fyby-progress-track {
+    border: 0;
+    background: var(--stitch-run-h) center / 66px 5px repeat-x;
+  }
+  .fyby-app-shell .fyby-dialog .fyby-progress-fill {
+    background: var(--stitch-run-h) center / 66px 5px repeat-x #91644c;
+    filter: brightness(1.25);
+  }
+
+  .fyby-dialog [data-icon-pack-option] .rounded-full.border {
+    border: 0;
+    background-image: var(--stitch-ring-image);
+    background-size: contain;
+    background-repeat: no-repeat;
+    box-shadow: none;
+  }
+  html[data-control-finish=mounted] .fyby-app-shell .fyby-dialog-heading > button {
+    border-color: transparent;
+    border-image: var(--sewn-frame);
+  }
+
+  @media (hover: hover) {
+    .fyby-app-shell :is(.fyby-dialog, .writing-tools, .fyby-floating-bar,
+        .studio-toast, .fyby-danger-card) button:enabled:hover,
+    html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host button:enabled:hover,
+    html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host button:enabled:hover {
+      text-decoration: none;
+    }
+    .fyby-app-shell :is(.fyby-dialog, .writing-tools, .fyby-danger-card) button:enabled:hover
+        :is(.font-bold, h3),
+    .fyby-app-shell :is(.fyby-dialog, .writing-tools, .fyby-danger-card) button:enabled:hover:not(
+        [aria-selected=true], [aria-pressed=true], :has(.font-bold, h3),
+        :has(> :is(img, svg, .art-mount):only-child)),
+    html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host button:enabled:hover:not(.fyby-toast-dismiss),
+    html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host button:enabled:hover:not(
+        [aria-selected=true], .fyby-notif-close) {
+      background-image: var(--stitch-run-h);
+      background-repeat: repeat-x;
+      background-position: left bottom;
+      background-size: 52px 4px;
+    }
+    html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-dismiss:enabled:hover,
+    html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-close:enabled:hover {
+      background-image: none;
+    }
+  }
+}

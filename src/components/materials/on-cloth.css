@@ -1,0 +1,390 @@
+/* The same black wool is behind the surface in both colour schemes. Warm
+   lettering, spacing and the selected underline carry the hierarchy. */
+:root { --fyby-thread-coral: #e8a794; }
+.fyby-app-shell {
+  --thread-coral: var(--fyby-thread-coral);
+  --field-underline: #998276;
+  --cloth-muted: #c8b8a8;
+  --cloth-bright: #fff2d9;
+}
+
+.fyby-app-shell .fyby-dialog.wool-host,
+.fyby-app-shell .writing-tools:popover-open {
+  background: transparent;
+  border: 0;
+  box-shadow: 0 8px 30px #0006;
+  color-scheme: dark;
+}
+.fyby-app-shell .fyby-toast-card.wool-host,
+.fyby-app-shell #fyby-notification-panel.wool-host,
+html:not(.plain) .fyby-app-shell .fyby-modal-shell.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host,
+html:not(.plain) .fyby-app-shell .fyby-thinking-block.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-remote-model-picker.wool-host,
+html:not(.plain) .fyby-app-shell .fyby-artifact-canvas.wool-host,
+html:not(.plain) .fyby-app-shell .fyby-mcp-approval-card.wool-host,
+html:not(.plain) .fyby-app-shell [data-stt-recording-bar].wool-host {
+  background: transparent;
+  border: 0;
+  box-shadow: 0 14px 40px #000a;
+  color-scheme: dark;
+}
+html:not(.plain) .fyby-app-shell .fyby-thinking-block.wool-host {
+  padding: 4px;
+  box-shadow: 0 8px 26px #0006;
+}
+html:not(.plain) .fyby-app-shell .fyby-thinking-block.wool-host .fyby-thinking-summary {
+  padding: .62rem .95rem;
+  color: var(--fb-ink-secondary);
+}
+html:not(.plain) .fyby-app-shell .fyby-thinking-block.wool-host .fyby-thinking-content {
+  border-block-start-color: transparent;
+  background: var(--stitch-run-h) left top / 64px 3.5px repeat-x;
+  padding: .75rem .95rem .8rem;
+  color: var(--fb-ink-secondary);
+}
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host {
+  padding: 5px;
+  animation: none;
+}
+html:not(.plain) .fyby-app-shell .fyby-artifact-canvas.wool-host,
+html:not(.plain) .fyby-app-shell .fyby-mcp-approval-card.wool-host {
+  padding: 5px;
+}
+html:not(.plain) .fyby-app-shell [data-stt-recording-bar].wool-host {
+  box-shadow: 0 8px 24px #0006;
+}
+.fyby-app-shell #fyby-command-palette-backdrop {
+  animation: none;
+}
+.fyby-app-shell .fyby-dialog::before,
+.fyby-app-shell .writing-tools:popover-open::before,
+.fyby-app-shell .fyby-toast-card.wool-host::before,
+.fyby-app-shell #fyby-notification-panel.wool-host::before,
+html:not(.plain) .fyby-app-shell .fyby-modal-shell.wool-host::before,
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host::before,
+html:not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host::before,
+html:not(.plain) .fyby-app-shell .fyby-thinking-block.wool-host::before,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host::before,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host::before,
+html:not(.plain) .fyby-app-shell #fyby-remote-model-picker.wool-host::before,
+html:not(.plain) .fyby-app-shell .fyby-artifact-canvas.wool-host::before,
+html:not(.plain) .fyby-app-shell .fyby-mcp-approval-card.wool-host::before,
+html:not(.plain) .fyby-app-shell [data-stt-recording-bar].wool-host::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 0 solid transparent;
+  border-image: var(--stitch-atlas) 45 48 / 12px 13px / 0 round;
+  pointer-events: none;
+}
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-header,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host .fyby-tpl-header,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host .fyby-tpl-save-bar,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host .fyby-popover-header {
+  border-block-end-color: transparent;
+  background: var(--stitch-run-h) left bottom / 64px 4px repeat-x;
+  padding: .85rem 1.05rem .8rem;
+}
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-input,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host .fyby-tpl-input,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host textarea {
+  padding: .55rem .8rem;
+  border-radius: var(--fb-radius-control);
+  background: rgba(10, 8, 7, 0.36);
+  border: 1px solid var(--picker-field-edge, rgba(202, 162, 114, 0.26));
+  color: var(--cloth-bright);
+  caret-color: var(--thread-coral);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-input:focus,
+html:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host .fyby-tpl-input:focus,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host textarea:focus {
+  background: rgba(10, 8, 7, 0.52);
+  border-color: var(--picker-field-edge, rgba(232, 186, 124, 0.58));
+}
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-footer,
+html:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host .fyby-popover-footer {
+  border-block-start-color: transparent;
+  background: var(--stitch-run-h) left top / 64px 3.5px repeat-x;
+  padding: .65rem 1.05rem .55rem;
+}
+@media (forced-colors: none) {
+  html:not(.plain) .fyby-app-shell :is(#fyby-command-palette, #fyby-templates-popover) .fine-stitch:is(:hover, [data-active=true], :focus-within) {
+    --picker-field-edge: transparent;
+    background-color: var(--fb-stitch-wash);
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
+html:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-kbd {
+  background: rgba(12, 9, 8, 0.48);
+  border-color: rgba(202, 162, 114, 0.30);
+  color: var(--fb-ink-secondary);
+}
+.fyby-dialog > svg.pointer-events-none.absolute,
+.fyby-dialog .fyby-gold-rule-start,
+.fyby-dialog .fyby-card > .bg-gradient-to-r {
+  display: none;
+}
+
+.fyby-app-shell .fyby-dialog :is(.fyby-dialog-nav, .fyby-segmented-control,
+    .fyby-card, .fyby-card-interactive, .fyby-inset-well, .fyby-gold-pill,
+    .fyby-teal-pill, .material-samples),
+.fyby-app-shell .fyby-dialog :is([class*="bg-chrome/"], [class*="bg-canvas/"],
+    [class*="bg-surface/"], [class*="bg-surface-elevated"], [class*="bg-inset-well"],
+    [class*="bg-turquoise/"]),
+.fyby-app-shell .fyby-dialog details[open] summary,
+.fyby-app-shell .fyby-dialog .material-studio-options label {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.fyby-app-shell .fyby-dialog :is(.fyby-card, .fyby-inset-well) {
+  border-radius: 0;
+}
+.fyby-dialog :is(section, article).fyby-card { padding-inline: 0; }
+.fyby-dialog :is(.fyby-teal-pill, .fyby-gold-pill, span.fyby-inset-well) {
+  padding-inline: .12rem;
+}
+.fyby-dialog :is(.fyby-card h3, legend) { color: var(--cloth-bright); }
+.fyby-dialog .material-studio-options label { padding-inline: .25rem; }
+.fyby-dialog .material-studio-options label:has(:checked) .material-option-name {
+  color: var(--cloth-bright);
+  font-weight: 700;
+}
+
+/* Compact metal keys can still be selected in Material Studio. Larger
+   actions and navigation are always lettering laid directly on the wool. */
+.fyby-app-shell :is(.fyby-dialog, .writing-tools, .fyby-floating-bar,
+    .studio-toast, .fyby-danger-card, .fyby-code-card-header) button,
+.fyby-app-shell :is(.studio-topbar, .message-actions) button,
+html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host button,
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host button {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--fb-ink-secondary);
+  text-shadow: none;
+}
+.fyby-app-shell .fyby-dialog .fyby-card-interactive:is(:hover, [data-active=true]),
+.fyby-app-shell .fyby-dialog .material-samples button[aria-pressed=true],
+html.light .fyby-app-shell .fyby-dialog .fyby-segmented-tab[data-active=true],
+.fyby-app-shell .fyby-dialog .fyby-segmented-tab[data-active=true] {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--cloth-bright);
+}
+.fyby-app-shell .fyby-dialog :is(.fyby-velvet-btn, .fyby-teal-btn),
+.fyby-app-shell .fyby-danger-card .fyby-velvet-btn,
+.fyby-app-shell .fyby-floating-bar :is(.fyby-velvet-btn, .fyby-teal-btn),
+html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-action,
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-action {
+  color: var(--thread-coral);
+  font-weight: 650;
+}
+html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-action,
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-action {
+  padding-inline: .15rem;
+}
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-tab {
+  color: var(--cloth-muted);
+  text-underline-offset: .28em;
+  text-decoration-thickness: 2px;
+}
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-tab[aria-selected=true] {
+  color: var(--cloth-bright);
+  font-weight: 650;
+  text-decoration-line: underline;
+  text-decoration-color: var(--thread-coral);
+}
+.fyby-app-shell .fyby-dialog :is(.fyby-segmented-tab, .material-compare-toggle,
+    .material-samples button, button[aria-pressed]:not(.fyby-card-interactive)),
+.fyby-app-shell .message-actions button {
+  text-underline-offset: .28em;
+  text-decoration-thickness: 2px;
+}
+.fyby-app-shell .fyby-dialog :is([aria-selected=true], button[aria-pressed=true]:not(.fyby-card-interactive)),
+.fyby-app-shell .message-actions button[aria-pressed=true] {
+  color: var(--cloth-bright);
+  text-decoration-line: underline;
+  text-decoration-color: var(--thread-coral);
+}
+.fyby-app-shell .message-actions button[aria-pressed=true] svg { color: var(--thread-coral); }
+.fyby-app-shell .fyby-dialog .fyby-card-interactive[data-active=true] :is(.font-bold, h3) {
+  text-decoration: underline var(--thread-coral) 2px;
+  text-underline-offset: .25em;
+}
+html[data-control-finish=mounted] .fyby-app-shell :is(.topbar-tool, .topbar-language,
+    .message-actions button, .fyby-dialog-heading > button) {
+  background: var(--key-bg); border: 1px solid var(--key-border); box-shadow: var(--key-shadow);
+}
+.fyby-dialog :is(.material-preview, .material-swatch)[data-control-finish=plush] {
+  --key-bg: transparent; --key-border: transparent; --key-shadow: none;
+}
+/* Finish belongs to the glyph's silhouette. The same optical sizing and
+   contact light follow a sample into the real action that uses it. */
+[data-control-finish=flat] {
+  --glyph-scale: .90;
+  --glyph-lift: 0;
+  --glyph-relief: none;
+}
+[data-control-finish=plush] {
+  --glyph-scale: 1.13;
+  --glyph-lift: -.7px;
+  --glyph-relief: drop-shadow(0 -.45px .35px #ffe3bf80) drop-shadow(0 1.3px .75px #000e);
+}
+[data-control-finish=mounted] {
+  --glyph-scale: 1;
+  --glyph-lift: 0;
+  --glyph-relief: drop-shadow(0 1px .5px #080605);
+}
+.fyby-app-shell :is(.material-control, .topbar-tool, .message-actions button, .writing-tools button,
+    .fyby-code-card-header button, .fyby-floating-bar button, .fyby-dialog-heading > button)
+    > :is(img, svg) {
+  scale: var(--glyph-scale, 1);
+  translate: 0 var(--glyph-lift, 0);
+  filter: var(--glyph-relief, none);
+}
+.fyby-dialog .material-swatch[data-control-finish] { border: 0; }
+.fyby-dialog .voice-speed-presets button, .fyby-dialog .voice-speed-current { font-size: .875rem; }
+.fyby-dialog .export-totals .text-ink-muted,
+.fyby-dialog[aria-labelledby=fyby-voices-modal-title] .fyby-teal-pill.fyby-tabular-nums { font-size: .8rem; }
+@media (hover: hover) {
+  .fyby-app-shell :is(.fyby-dialog, .writing-tools, .fyby-floating-bar, .message-actions,
+      .studio-toast, .fyby-danger-card, .studio-topbar, .fyby-code-card-header) button:enabled:hover,
+  html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host button:enabled:hover,
+  html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host button:enabled:hover {
+    color: var(--cloth-bright);
+    text-decoration: underline var(--thread-coral);
+    text-underline-offset: .25em;
+  }
+  html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host button:enabled:hover,
+  html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host button:enabled:hover {
+    background-color: transparent;
+  }
+  html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-dismiss:enabled:hover,
+  html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-close:enabled:hover {
+    text-decoration: none;
+  }
+}
+.fyby-app-shell :is(.fyby-dialog, .writing-tools, .message-actions, .fyby-floating-bar) button:disabled,
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host button:disabled {
+  color: #a39990;
+  opacity: .78;
+  cursor: default;
+  filter: none;
+}
+
+/* A single baseline identifies an editable value. Native options get
+   opaque backing in the operating system's popup. */
+.fyby-app-shell .fyby-dialog :is(input:not([type]), input[type=text], input[type=search], input[type=url],
+    input[type=password], input[type=number], textarea, select),
+.fyby-app-shell .transcript-editor textarea,
+.fyby-app-shell .fyby-floating-bar select {
+  background: transparent;
+  border: 0;
+  border-block-end: 1px solid var(--field-underline);
+  border-radius: 0;
+  box-shadow: none;
+  padding-inline: .4rem;
+  color: var(--cloth-bright);
+  caret-color: var(--thread-coral);
+  color-scheme: dark;
+}
+.fyby-app-shell .fyby-dialog [aria-invalid=true] { border-block-end-color: #ff9d91; }
+.fyby-app-shell .fyby-dialog .text-ruby-bright { color: #ffb5a7; }
+.fyby-app-shell :is(.fyby-dialog, .fyby-floating-bar) select option { color: #fff0dc; background: #100e0e; }
+.fyby-app-shell .fyby-dialog input[type=checkbox] { accent-color: var(--thread-coral); }
+.fyby-dialog .fyby-progress-track { background: #514741; box-shadow: none; }
+.fyby-dialog .fyby-progress-fill { background: var(--thread-coral); }
+
+.fyby-app-shell :is(.fyby-dialog, .writing-tools, .message-actions, .fyby-floating-bar,
+    .studio-toast, .fyby-danger-card, .studio-topbar, .transcript-scroll)
+    :is(button, a, summary, input, textarea, select):focus-visible,
+html:not(.plain) .fyby-app-shell .fyby-toast-card.wool-host :is(button, a):focus-visible,
+html:not(.plain) .fyby-app-shell #fyby-notification-panel.wool-host :is(button, a):focus-visible {
+  outline: var(--fb-focus-width) solid #ffddae;
+  outline-offset: var(--fb-focus-offset);
+}
+.fyby-dialog label:has(input:focus-visible) { outline-color: #ffddae; }
+
+.fyby-app-shell :is(.studio-toast, .fyby-floating-bar, .fyby-danger-card).wool-host,
+.fyby-app-shell .fyby-danger-card :is(.fyby-inset-well, .bg-ruby) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.fyby-app-shell .studio-toast > svg,
+.fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=info],
+.fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=info] { flex: none; color: var(--cloth-bright); }
+.fyby-app-shell .studio-toast[data-tone=error] > svg,
+.fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=error],
+.fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=error],
+.fyby-app-shell .fyby-danger-card > div:not(.wool-surface) svg { color: #ffab98; }
+.fyby-app-shell .studio-toast[data-tone=success] > svg,
+.fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=success],
+.fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=success] { color: #b6d8c0; }
+.fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=warning],
+.fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=warning] { color: var(--fb-gold); }
+.fyby-app-shell .writing-tools button:hover { background-color: transparent; }
+
+/* Preserve the native LTR code scroller and Shiki token colours. The
+   language/copy line and indentation distinguish code from prose. */
+.fyby-app-shell .transcript-scroll .fyby-prose :where(.fyby-code-card, .fyby-code-card-header,
+    .fyby-code-card-header > div > span, code:not(pre code), blockquote, table,
+    th, td, tbody tr:nth-child(even)) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+.transcript-scroll .fyby-prose .fyby-code-card-header { padding: .25rem 0; }
+.transcript-scroll .fyby-prose .fyby-code-card-header > div > span { padding-inline: 0; }
+.transcript-scroll .fyby-prose .fyby-code-card pre { padding: .3rem .5rem .7rem; }
+.fyby-app-shell .transcript-scroll .fyby-prose code:not(pre code) { padding: 0 .12em; color: var(--fb-gold-bright); }
+.fyby-app-shell .transcript-scroll .fyby-prose blockquote {
+  border-inline-start: 2px solid var(--fb-border-strong); color: var(--fb-ink-secondary);
+}
+.fyby-app-shell .transcript-scroll .fyby-prose th { border-block-end: 1px solid var(--fb-border-strong); }
+.fyby-app-shell .jump-latest { color: var(--cloth-bright); background: transparent; box-shadow: none; }
+
+@media (forced-colors: active) {
+  .fyby-app-shell .fyby-dialog.wool-host,
+  .fyby-app-shell .writing-tools:popover-open,
+  .fyby-app-shell .fyby-toast-card.wool-host,
+  .fyby-app-shell #fyby-notification-panel.wool-host,
+  .fyby-app-shell #fyby-command-palette.wool-host,
+  .fyby-app-shell #fyby-templates-popover.wool-host,
+  .fyby-app-shell #fyby-chat-settings-panel.wool-host,
+  .fyby-app-shell #fyby-remote-model-picker.wool-host,
+  .fyby-app-shell #fyby-theme-menu.wool-host,
+  .fyby-app-shell .fyby-thinking-block.wool-host,
+  .fyby-app-shell .fyby-artifact-canvas.wool-host,
+  .fyby-app-shell .fyby-mcp-approval-card.wool-host,
+  .fyby-app-shell [data-stt-recording-bar].wool-host { border: 1px solid CanvasText; }
+  .fyby-app-shell .fyby-dialog::before,
+  .fyby-app-shell .writing-tools:popover-open::before,
+  .fyby-app-shell .fyby-toast-card.wool-host::before,
+  .fyby-app-shell #fyby-notification-panel.wool-host::before,
+  .fyby-app-shell #fyby-command-palette.wool-host::before,
+  .fyby-app-shell #fyby-templates-popover.wool-host::before,
+  .fyby-app-shell #fyby-chat-settings-panel.wool-host::before,
+  .fyby-app-shell #fyby-remote-model-picker.wool-host::before,
+  .fyby-app-shell #fyby-theme-menu.wool-host::before,
+  .fyby-app-shell .fyby-thinking-block.wool-host::before,
+  .fyby-app-shell .fyby-artifact-canvas.wool-host::before,
+  .fyby-app-shell .fyby-mcp-approval-card.wool-host::before,
+  .fyby-app-shell [data-stt-recording-bar].wool-host::before { display: none; }
+  .fyby-app-shell .fyby-dialog :is(input, select, textarea) { border-color: CanvasText; }
+  .fyby-app-shell .fyby-dialog :is([aria-selected=true], button[aria-pressed=true]),
+  .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-tab[aria-selected=true] { text-decoration-color: Highlight; }
+  .fyby-app-shell .fyby-dialog input[type=range] { appearance: auto; }
+}

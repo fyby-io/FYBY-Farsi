@@ -1,0 +1,5 @@
+/* 100% offline locally-bundled Persian & monospace typography */
+@import "@fontsource-variable/vazirmatn";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource/gulzar";
+@import "katex/dist/katex.min.css";

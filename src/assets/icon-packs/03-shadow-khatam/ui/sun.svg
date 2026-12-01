@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Light theme</title>
+  <defs>
+    <pattern id="fyby-sk-sun-inlay" patternUnits="userSpaceOnUse" width="6" height="5.2"><path d="M0 0h3L1.5 2.6ZM3 0h3L4.5 2.6Z" fill="#8F4F37" opacity=".77"/><path d="m1.5 2.6 1.5 2.6H0Z" fill="#B59A78" opacity=".55"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M12 2.4v2.3m0 14.6v2.3M2.4 12h2.3m14.6 0h2.3M5 5l1.6 1.6m10.8 10.8L19 19m0-14-1.6 1.6M6.6 17.4 5 19" fill="none" stroke="#241510" stroke-width="4.05"/>
+    <path d="M12 2.4v2.3m0 14.6v2.3M2.4 12h2.3m14.6 0h2.3M5 5l1.6 1.6m10.8 10.8L19 19m0-14-1.6 1.6M6.6 17.4 5 19" fill="none" stroke="#E4CCA7" stroke-width="1.65"/>
+    <path d="M12 7.3a4.7 4.7 0 1 1 0 9.4 4.7 4.7 0 0 1 0-9.4Z" fill="#241510" fill-rule="evenodd" stroke="#241510" stroke-width="2.5"/>
+    <path d="M12 7.3a4.7 4.7 0 1 1 0 9.4 4.7 4.7 0 0 1 0-9.4Z" fill="#8F4F37" fill-rule="evenodd" stroke="#E4CCA7" stroke-width="1.05"/>
+    <path d="M12 7.3a4.7 4.7 0 1 1 0 9.4 4.7 4.7 0 0 1 0-9.4Z" fill="url(#fyby-sk-sun-inlay)" fill-rule="evenodd"/>
+  </g>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>New chat</title>
+  <defs>
+    <pattern id="fyby-mb-new-chat-inlay" patternUnits="userSpaceOnUse" width="5" height="4.3"><path d="m.4 2.4 1.6-1m.8 2.7 1.6-1" fill="none" stroke="#A66986" stroke-width=".62" stroke-linecap="round"/></pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M3.3 21.2l3.4-7.7C8.9 7.1 13.6 3.6 21 2.8c-.8 4.4-2.5 7.5-5.8 10.5l-3.1.5 1 .9-4.5 1.7Z" fill="#271521" fill-rule="evenodd" stroke="#271521" stroke-width="2.5"/>
+    <path d="M3.3 21.2l3.4-7.7C8.9 7.1 13.6 3.6 21 2.8c-.8 4.4-2.5 7.5-5.8 10.5l-3.1.5 1 .9-4.5 1.7Z" fill="#573043" fill-rule="evenodd" stroke="#D8A5B6" stroke-width="1.05"/>
+    <path d="M3.3 21.2l3.4-7.7C8.9 7.1 13.6 3.6 21 2.8c-.8 4.4-2.5 7.5-5.8 10.5l-3.1.5 1 .9-4.5 1.7Z" fill="url(#fyby-mb-new-chat-inlay)" fill-rule="evenodd"/>
+    <path d="M4.4 20.1q4.5-5.9 13.8-14.2m-6.6 7.5 4.4-1.8m-6.5 3.3.8-3.9" fill="none" stroke="#D8A5B6" stroke-width="1.0"/>
+  </g>
+</svg>

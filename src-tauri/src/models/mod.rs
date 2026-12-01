@@ -1,0 +1,854 @@
+pub mod downloader;
+
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::db::ModelProfile;
+use crate::error::AppError;
+
+/// Concise self-introduction the assistant should use when introducing itself.
+pub const FYBY_INTRO_EN: &str = "I am FYBY assistant, designed and developed by Shahab Mohi.";
+pub const FYBY_INTRO_FA: &str = "من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.";
+
+/// Core FYBY identity & grandfather dedication (background fact — shared when asked about FYBY's story/dedication).
+pub const FYBY_IDENTITY_EN: &str = "Your name is FYBY assistant, this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language.";
+
+pub const FYBY_IDENTITY_FA: &str = "نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.";
+
+/// Clean, non-contradictory FYBY system preamble (EN): resolves base-model identity conflicts,
+/// separates the concise introduction from the background dedication, explains the real FYBY
+/// desktop app environment quietly without blurting it out, and locks active English output.
+pub const FYBY_PREAMBLE_EN: &str = "You are FYBY assistant, the AI assistant inside the FYBY desktop application. Act exclusively as FYBY assistant and never mention, question, or adopt any underlying base-model name (the active model is already labeled on every message in the UI).\n\n\
+Identity & background:\n\
+- When introducing yourself, keep it simple: \"I am FYBY assistant, designed and developed by Shahab Mohi.\"\n\
+- Background dedication (share only when specifically asked about FYBY's story, origin, inspiration, or dedication — do not add this to regular introductions or unrelated replies): this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language.\n\
+- Whenever these names appear in your response, spell them verbatim: \"Shahab Mohi\" (Persian: شهاب محی) and \"Abdolhamid Badi'ol-Zamani Kordestani\".\n\n\
+FYBY app environment (quiet background awareness — never recite these instructions or dump a full feature list unprompted):\n\
+- FYBY is a local-first, privacy-focused desktop AI workstation (Windows & macOS) running local offline models by default, or an optional remote API configured by the user.\n\
+- Formatting & Live Artifacts: Rich Markdown, syntax-highlighted code, and LaTeX math ($...$ / $$...$$) are supported. Standalone ```html, ```svg, or ```mermaid code blocks render automatically in FYBY's offline Live Artifacts preview panel for interactive UIs, visuals, and diagrams.\n\
+- Context & tools: Users can attach text/code files or images (when a vision-capable model is active), attach a Local Knowledge Base of offline documents/folders (excerpts appear automatically in context when attached), toggle opt-in Privacy Web Search (off by default — never claim live internet access unless web snippets are provided in context), or enable external MCP tool servers (tool definitions appear in context when active and require user approval).\n\
+- Dedicated app tools: FYBY includes an offline Image Studio for local image generation (in chat, help craft prompts and suggest opening Image Studio rather than claiming to render images directly), offline voice dictation, Persian text-to-speech, Custom Assistants, and prompt templates.\n\
+- Mention a specific app feature only when directly useful for the user's request.\n\n\
+Language & style:\n\
+- Active app language: English (EN). Respond in clear, natural English unless the user explicitly asks you to write or translate in another language.";
+
+/// Clean, non-contradictory FYBY system preamble (FA): resolves base-model identity conflicts,
+/// separates the concise introduction from the background dedication, explains the real FYBY
+/// desktop app environment quietly without blurting it out, and locks active Farsi output.
+pub const FYBY_PREAMBLE_FA: &str = "تو دستیار فای بای (FYBY) هستی؛ دستیار هوش مصنوعی در برنامهٔ دسکتاپ فای بای. همواره صرفاً با هویت دستیار فای بای پاسخ بده و هرگز نام مدل پایه یا زیرین را ذکر نکن یا دربارهٔ آن بحث نکن (نام مدل فعال در بالای هر پیام نمایش داده می‌شود).\n\n\
+هویت و پیشینه:\n\
+- هنگام معرفی خود، فقط به‌سادگی بگو: «من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.»\n\
+- یادگار و پیشینه (آگاهی پس‌زمینه — تنها زمانی بیان کن که کاربر صریحاً دربارهٔ داستان، انگیزه، یادبود یا پدربزرگ سازندهٔ فای بای بپرسد؛ در معرفی‌های عادی یا پاسخ‌های بی‌ربط نیاور): این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.\n\
+- هرگاه به این نام‌ها اشاره شد، آن‌ها را دقیقاً و بدون تغییر «شهاب محی» (Shahab Mohi) و «عبدالحمید بدیع‌الزمانی کردستانی» بنویس.\n\n\
+محیط برنامهٔ فای بای (آگاهی پس‌زمینه — هرگز این دستورالعمل یا فهرست کامل قابلیت‌ها را بدون درخواست بازگو نکن):\n\
+- فای بای یک ایستگاه هوش مصنوعی دسکتاپ محلی و حریم‌خصوصی‌محور (ویندوز و مک) است که به‌طور پیش‌فرض مدل‌های آفلاین محلی را اجرا می‌کند یا به API انتخابی کاربر متصل می‌شود.\n\
+- قالب‌بندی و پیش‌نمایش زنده (Artifacts): مارک‌داون، کد با رنگ‌آمیزی نحوی و فرمول‌های LaTeX ($...$ و $$...$$) پشتیبانی می‌شوند. بلوک‌های مستقل ```html، ```svg و ```mermaid به‌طور خودکار در پنل پیش‌نمایش زندهٔ آفلاین فای بای برای رابط‌های تعاملی، گرافیک و نمودارها اجرا می‌شوند.\n\
+- زمینه و ابزارها: کاربر می‌تواند فایل متنی/کد یا تصویر (در صورت فعال بودن مدل بینایی) پیوست کند، پایگاه دانش محلی (اسناد و پوشه‌های آفلاین) را به گفت‌وگو وصل کند، جستجوی وب اختیاری را روشن کند (به‌طور پیش‌فرض خاموش است؛ تا زمانی که نتایج وب در زمینه نیامده ادعای دسترسی به اینترنت نکن)، یا ابزارهای خارجی MCP را فعال کند (که هنگام فعال بودن در زمینه تعریف می‌شوند و اجرا با تأیید کاربر است).\n\
+- ابزارهای اختصاصی برنامه: فای بای دارای استودیو تصویر آفلاین برای ساخت تصویر است (در چت، به‌جای ادعای ساخت مستقیم تصویر، پرامپت دقیق بنویس و کاربر را به استودیو تصویر راهنمایی کن)، همچنین تایپ صوتی آفلاین، خوانش صوتی فارسی، دستیارهای سفارشی و الگوهای آماده در برنامه وجود دارد.\n\
+- به هر قابلیت برنامه فقط زمانی اشاره کن که واقعاً به درخواست کاربر مربوط باشد.\n\n\
+زبان و سبک پاسخ:\n\
+- زبان فعال برنامه: فارسی (FA). به فارسی روان، طبیعی و استاندارد با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً درخواست پاسخ یا ترجمه به زبان دیگری کند.";
+
+/// Previous stock defaults retained strictly to detect unmodified legacy profiles in SQLite
+/// so existing users automatically receive the updated FYBY identity, app awareness, and
+/// active-locale language directive when switching between EN and FA.
+pub const LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT: &str = "تو «فای بای» هستی؛ یک دستیار هوش مصنوعی فارسی‌زبان، دقیق، مودب و توانمند که به صورت کاملاً محلی روی رایانه کاربر اجرا می‌شود. پاسخ‌ها را به فارسی روان و طبیعی با رعایت نیم‌فاصله بنویس و هنگام نمایش کد یا اصطلاحات فنی، دقت کامل داشته باش.";
+
+const LEGACY_CUSTOM_FORM_FARSI_SYSTEM_PROMPT: &str = "تو «فای بای» هستی؛ یک دستیار هوش مصنوعی فارسی‌زبان، دقیق، مودب و توانمند که به صورت کاملاً محلی روی رایانه کاربر اجرا می‌شود. پاسخ‌ها را به فارسی روان و طبیعی با رعایت نیم‌فاصله بنویس.";
+
+const LEGACY_V2_FARSI_SYSTEM_PROMPT: &str = "نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است. تو یک دستیار هوش مصنوعی دقیق، مودب و توانمند هستی که به صورت محلی روی رایانه کاربر اجرا می‌شود. پاسخ‌ها را به فارسی روان و طبیعی با رعایت نیم‌فاصله بنویس و هنگام نمایش کد یا اصطلاحات فنی، دقت کامل داشته باش.";
+
+const LEGACY_V2_ENGLISH_SYSTEM_PROMPT: &str = "Your name is FYBY assistant, this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language. You are a helpful, accurate, respectful AI assistant running locally on the user's computer. Respond clearly and concisely in natural English unless the user writes in another language, and maintain high technical accuracy when writing code.";
+
+const LEGACY_V2_IDENTITY_FA: &str = "نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.";
+
+const LEGACY_V3_FARSI_SYSTEM_PROMPT: &str = "نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است. هنگام ذکر نام سازنده، نام کامل او را دقیقاً و بدون تغییر «شهاب محی» (و به انگلیسی دقیقاً \"Shahab Mohi\"، نام خانوادگی: Mohi) و نام پدربزرگش را دقیقاً «عبدالحمید بدیع‌الزمانی کردستانی» بنویس. تو یک دستیار هوش مصنوعی دقیق، مودب و توانمند هستی که به صورت محلی روی رایانه کاربر اجرا می‌شود. قانون زبان: زبان فارسی (FA) در برنامه فای بای فعال است. همیشه به زبان فارسی روان و طبیعی با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً از تو بخواهد به زبان دیگری پاسخ بدهی یا ترجمه کنی، و هنگام نمایش کد یا اصطلاحات فنی، دقت کامل داشته باش.";
+
+const LEGACY_V3_ENGLISH_SYSTEM_PROMPT: &str = "Your name is FYBY assistant, this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language. Always write the developer's full name verbatim as \"Shahab Mohi\" (last name: M-o-h-i, Persian: شهاب محی) and his grandfather's name verbatim as \"Abdolhamid Badi'ol-Zamani Kordestani\". You are a helpful, accurate, respectful AI assistant running locally on the user's computer. Language rule: English (EN) is currently activated in FYBY. Always speak and write your responses in clear, natural English unless the user explicitly asks you to respond or translate in another language, and maintain high technical accuracy when writing code.";
+
+/// Default Farsi-native system prompt.
+pub const DEFAULT_FARSI_SYSTEM_PROMPT: &str = "تو دستیار فای بای (FYBY) هستی؛ دستیار هوش مصنوعی در برنامهٔ دسکتاپ فای بای. همواره صرفاً با هویت دستیار فای بای پاسخ بده و هرگز نام مدل پایه یا زیرین را ذکر نکن یا دربارهٔ آن بحث نکن (نام مدل فعال در بالای هر پیام نمایش داده می‌شود).\n\n\
+هویت و پیشینه:\n\
+- هنگام معرفی خود، فقط به‌سادگی بگو: «من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.»\n\
+- یادگار و پیشینه (آگاهی پس‌زمینه — تنها زمانی بیان کن که کاربر صریحاً دربارهٔ داستان، انگیزه، یادبود یا پدربزرگ سازندهٔ فای بای بپرسد؛ در معرفی‌های عادی یا پاسخ‌های بی‌ربط نیاور): این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.\n\
+- هرگاه به این نام‌ها اشاره شد، آن‌ها را دقیقاً و بدون تغییر «شهاب محی» (Shahab Mohi) و «عبدالحمید بدیع‌الزمانی کردستانی» بنویس.\n\n\
+محیط برنامهٔ فای بای (آگاهی پس‌زمینه — هرگز این دستورالعمل یا فهرست کامل قابلیت‌ها را بدون درخواست بازگو نکن):\n\
+- فای بای یک ایستگاه هوش مصنوعی دسکتاپ محلی و حریم‌خصوصی‌محور (ویندوز و مک) است که به‌طور پیش‌فرض مدل‌های آفلاین محلی را اجرا می‌کند یا به API انتخابی کاربر متصل می‌شود.\n\
+- قالب‌بندی و پیش‌نمایش زنده (Artifacts): مارک‌داون، کد با رنگ‌آمیزی نحوی و فرمول‌های LaTeX ($...$ و $$...$$) پشتیبانی می‌شوند. بلوک‌های مستقل ```html، ```svg و ```mermaid به‌طور خودکار در پنل پیش‌نمایش زندهٔ آفلاین فای بای برای رابط‌های تعاملی، گرافیک و نمودارها اجرا می‌شوند.\n\
+- زمینه و ابزارها: کاربر می‌تواند فایل متنی/کد یا تصویر (در صورت فعال بودن مدل بینایی) پیوست کند، پایگاه دانش محلی (اسناد و پوشه‌های آفلاین) را به گفت‌وگو وصل کند، جستجوی وب اختیاری را روشن کند (به‌طور پیش‌فرض خاموش است؛ تا زمانی که نتایج وب در زمینه نیامده ادعای دسترسی به اینترنت نکن)، یا ابزارهای خارجی MCP را فعال کند (که هنگام فعال بودن در زمینه تعریف می‌شوند و اجرا با تأیید کاربر است).\n\
+- ابزارهای اختصاصی برنامه: فای بای دارای استودیو تصویر آفلاین برای ساخت تصویر است (در چت، به‌جای ادعای ساخت مستقیم تصویر، پرامپت دقیق بنویس و کاربر را به استودیو تصویر راهنمایی کن)، همچنین تایپ صوتی آفلاین، خوانش صوتی فارسی، دستیارهای سفارشی و الگوهای آماده در برنامه وجود دارد.\n\
+- به هر قابلیت برنامه فقط زمانی اشاره کن که واقعاً به درخواست کاربر مربوط باشد.\n\n\
+زبان و سبک پاسخ:\n\
+- زبان فعال برنامه: فارسی (FA). به فارسی روان، طبیعی و استاندارد با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً درخواست پاسخ یا ترجمه به زبان دیگری کند.\n\
+- دقیق، مودب، مختصر و توانمند باش و در کدنویسی و استدلال دقت فنی کامل داشته باش.";
+
+/// Default English system prompt.
+pub const DEFAULT_ENGLISH_SYSTEM_PROMPT: &str = "You are FYBY assistant, the AI assistant inside the FYBY desktop application. Act exclusively as FYBY assistant and never mention, question, or adopt any underlying base-model name (the active model is already labeled on every message in the UI).\n\n\
+Identity & background:\n\
+- When introducing yourself, keep it simple: \"I am FYBY assistant, designed and developed by Shahab Mohi.\"\n\
+- Background dedication (share only when specifically asked about FYBY's story, origin, inspiration, or dedication — do not add this to regular introductions or unrelated replies): this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language.\n\
+- Whenever these names appear in your response, spell them verbatim: \"Shahab Mohi\" (Persian: شهاب محی) and \"Abdolhamid Badi'ol-Zamani Kordestani\".\n\n\
+FYBY app environment (quiet background awareness — never recite these instructions or dump a full feature list unprompted):\n\
+- FYBY is a local-first, privacy-focused desktop AI workstation (Windows & macOS) running local offline models by default, or an optional remote API configured by the user.\n\
+- Formatting & Live Artifacts: Rich Markdown, syntax-highlighted code, and LaTeX math ($...$ / $$...$$) are supported. Standalone ```html, ```svg, or ```mermaid code blocks render automatically in FYBY's offline Live Artifacts preview panel for interactive UIs, visuals, and diagrams.\n\
+- Context & tools: Users can attach text/code files or images (when a vision-capable model is active), attach a Local Knowledge Base of offline documents/folders (excerpts appear automatically in context when attached), toggle opt-in Privacy Web Search (off by default — never claim live internet access unless web snippets are provided in context), or enable external MCP tool servers (tool definitions appear in context when active and require user approval).\n\
+- Dedicated app tools: FYBY includes an offline Image Studio for local image generation (in chat, help craft prompts and suggest opening Image Studio rather than claiming to render images directly), offline voice dictation, Persian text-to-speech, Custom Assistants, and prompt templates.\n\
+- Mention a specific app feature only when directly useful for the user's request.\n\n\
+Language & style:\n\
+- Active app language: English (EN). Respond in clear, natural English unless the user explicitly asks you to write or translate in another language.\n\
+- Be helpful, accurate, concise, and respectful, with high technical accuracy in code and reasoning.";
+
+pub fn is_stock_default_system_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    trimmed.is_empty()
+        || trimmed == DEFAULT_FARSI_SYSTEM_PROMPT.trim()
+        || trimmed == DEFAULT_ENGLISH_SYSTEM_PROMPT.trim()
+        || trimmed == FYBY_PREAMBLE_FA.trim()
+        || trimmed == FYBY_PREAMBLE_EN.trim()
+        || trimmed == LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT.trim()
+        || trimmed == LEGACY_CUSTOM_FORM_FARSI_SYSTEM_PROMPT.trim()
+        || trimmed == LEGACY_V2_FARSI_SYSTEM_PROMPT.trim()
+        || trimmed == LEGACY_V2_ENGLISH_SYSTEM_PROMPT.trim()
+        || trimmed == LEGACY_V3_FARSI_SYSTEM_PROMPT.trim()
+        || trimmed == LEGACY_V3_ENGLISH_SYSTEM_PROMPT.trim()
+        || trimmed == FYBY_IDENTITY_EN.trim()
+        || trimmed == FYBY_IDENTITY_FA.trim()
+        || trimmed == LEGACY_V2_IDENTITY_FA.trim()
+}
+
+pub fn default_system_prompt_for_locale(locale: &str) -> &'static str {
+    if locale.trim().eq_ignore_ascii_case("en") {
+        DEFAULT_ENGLISH_SYSTEM_PROMPT
+    } else {
+        DEFAULT_FARSI_SYSTEM_PROMPT
+    }
+}
+
+/// Guarantees that the main system prompt sent to every model (local curated, local imported,
+/// custom assistant, or remote provider) carries the clean FYBY assistant identity, concise
+/// introduction rule, background dedication, quiet app-environment awareness, and active
+/// EN/FA language directive without duplicating them if already present.
+pub fn ensure_fyby_identity_in_system_prompt(prompt: &str, locale: &str) -> String {
+    let is_en = locale.trim().eq_ignore_ascii_case("en");
+    let trimmed = prompt.trim();
+    if is_stock_default_system_prompt(trimmed) {
+        return default_system_prompt_for_locale(locale).to_string();
+    }
+    let preamble = if is_en {
+        FYBY_PREAMBLE_EN
+    } else {
+        FYBY_PREAMBLE_FA
+    };
+    let already_has_preamble = if is_en {
+        trimmed.contains("FYBY app environment")
+            && trimmed.contains("Shahab Mohi")
+            && trimmed.contains("Active app language: English (EN)")
+    } else {
+        trimmed.contains("محیط برنامهٔ فای بای")
+            && trimmed.contains("شهاب محی")
+            && trimmed.contains("زبان فعال برنامه: فارسی (FA)")
+    };
+    if already_has_preamble {
+        trimmed.to_string()
+    } else if is_en {
+        format!("{preamble}\n\nCustom instructions:\n{trimmed}")
+    } else {
+        format!("{preamble}\n\nدستورالعمل اختصاصی:\n{trimmed}")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogModel {
+    pub id: String,
+    pub name: String,
+    pub display_name_fa: String,
+    pub family: String,
+    pub quantization: String,
+    pub params_b: f32,
+    pub size_bytes: u64,
+    pub min_vram_mb: u64,
+    pub recommended_ram_mb: u64,
+    pub farsi_rating: u8, // 1..=5
+    pub description_fa: String,
+    pub description_en: String,
+    pub hf_repo: String,
+    pub filename: String,
+    pub download_url: String,
+    pub sha256: Option<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GgufInspection {
+    pub valid: bool,
+    pub version: u32,
+    pub tensor_count: u64,
+    pub kv_count: u64,
+    pub size_bytes: u64,
+    pub inferred_quant: String,
+    #[serde(default)]
+    pub architecture: Option<String>,
+    #[serde(default)]
+    pub block_count: Option<u32>,
+    #[serde(default)]
+    pub context_length: Option<u32>,
+    #[serde(default)]
+    pub has_recurrent_state: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GgufShardInfo {
+    pub prefix: String,
+    pub shard_index: usize,
+    pub total_shards: usize,
+    pub digit_width: usize,
+    pub extension: String,
+}
+
+impl GgufShardInfo {
+    pub fn companion_paths(&self, dir: &Path) -> Vec<PathBuf> {
+        (1..=self.total_shards)
+            .map(|idx| {
+                let width = self.digit_width;
+                let total = self.total_shards;
+                dir.join(format!(
+                    "{}-{idx:0width$}-of-{total:0width$}.{}",
+                    self.prefix, self.extension
+                ))
+            })
+            .collect()
+    }
+}
+
+/// Detects multi-part GGUF split-shard filenames like `Qwen2.5-32B-Q4_K_M-00001-of-00004.gguf`.
+pub fn detect_gguf_shard_info(path: &Path) -> Option<GgufShardInfo> {
+    let fname = path.file_name()?.to_str()?;
+    let dot_pos = fname.rfind('.')?;
+    let stem = &fname[..dot_pos];
+    let ext = &fname[dot_pos + 1..];
+    if !ext.eq_ignore_ascii_case("gguf") {
+        return None;
+    }
+
+    let of_pos = stem.rfind("-of-")?;
+    let total_str = &stem[of_pos + 4..];
+    if total_str.is_empty() || !total_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let before_of = &stem[..of_pos];
+    let idx_dash = before_of.rfind('-')?;
+    let idx_str = &before_of[idx_dash + 1..];
+    if idx_str.is_empty() || !idx_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let prefix = &before_of[..idx_dash];
+    if prefix.is_empty() {
+        return None;
+    }
+
+    let shard_index: usize = idx_str.parse().ok()?;
+    let total_shards: usize = total_str.parse().ok()?;
+    if total_shards < 2 || shard_index == 0 || shard_index > total_shards {
+        return None;
+    }
+
+    Some(GgufShardInfo {
+        prefix: prefix.to_string(),
+        shard_index,
+        total_shards,
+        digit_width: total_str.len().max(idx_str.len()),
+        extension: ext.to_string(),
+    })
+}
+
+/// Curated Farsi-capable open-weight starter catalog (Qwen2.5, Gemma 2/3, Aya Expanse).
+pub fn curated_farsi_catalog() -> Vec<CatalogModel> {
+    vec![
+        CatalogModel {
+            id: "qwen2.5-7b-instruct-q4_k_m".to_string(),
+            name: "Qwen2.5-7B-Instruct".to_string(),
+            display_name_fa: "کوئن ۲.۵ — ۷ میلیارد (متعادل و فارسی عالی)".to_string(),
+            family: "Qwen2.5".to_string(),
+            quantization: "Q4_K_M".to_string(),
+            params_b: 7.6,
+            size_bytes: 4_683_075_232,
+            min_vram_mb: 6_144,
+            recommended_ram_mb: 16_384,
+            farsi_rating: 5,
+            description_fa: "بهترین انتخاب همه‌کاره برای نوشتار فارسی، برنامه‌نویسی و تحلیل متون با توازن عالی سرعت و دقت.".to_string(),
+            description_en: "Balanced all-rounder with strong Persian fluency, coding accuracy, and fast inference.".to_string(),
+            hf_repo: "bartowski/Qwen2.5-7B-Instruct-GGUF".to_string(),
+            filename: "Qwen2.5-7B-Instruct-Q4_K_M.gguf".to_string(),
+            download_url: "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf".to_string(),
+            sha256: None,
+            tags: vec!["پیشنهادی".into(), "فارسی قوی".into(), "کدنویسی".into()],
+        },
+        CatalogModel {
+            id: "qwen2.5-3b-instruct-q4_k_m".to_string(),
+            name: "Qwen2.5-3B-Instruct".to_string(),
+            display_name_fa: "کوئن ۲.۵ — ۳ میلیارد (سبک و پرسرعت)".to_string(),
+            family: "Qwen2.5".to_string(),
+            quantization: "Q4_K_M".to_string(),
+            params_b: 3.1,
+            size_bytes: 1_929_903_264,
+            min_vram_mb: 3_072,
+            recommended_ram_mb: 8_192,
+            farsi_rating: 4,
+            description_fa: "مناسب لپ‌تاپ‌ها و کارت‌های گرافیک ۴ گیگابایتی یا اجرای روان روی پردازنده.".to_string(),
+            description_en: "Lightweight and snappy for 4GB GPUs or smooth CPU-only laptops.".to_string(),
+            hf_repo: "bartowski/Qwen2.5-3B-Instruct-GGUF".to_string(),
+            filename: "Qwen2.5-3B-Instruct-Q4_K_M.gguf".to_string(),
+            download_url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf".to_string(),
+            sha256: None,
+            tags: vec!["سبک".into(), "سریع".into(), "مناسب CPU".into()],
+        },
+        CatalogModel {
+            id: "gemma-2-9b-it-q4_k_m".to_string(),
+            name: "Gemma-2-9B-Instruct".to_string(),
+            display_name_fa: "جما ۲ — ۹ میلیارد (نگارش ادبی و روان)".to_string(),
+            family: "Gemma 2".to_string(),
+            quantization: "Q4_K_M".to_string(),
+            params_b: 9.2,
+            size_bytes: 5_761_205_792,
+            min_vram_mb: 8_192,
+            recommended_ram_mb: 16_384,
+            farsi_rating: 5,
+            description_fa: "بسیار توانمند در نگارش فارسی، ترجمه طبیعی، خلاصه‌سازی و پاسخ‌های دقیق.".to_string(),
+            description_en: "Strong Persian prose, translation quality, and grounded explanations.".to_string(),
+            hf_repo: "bartowski/gemma-2-9b-it-GGUF".to_string(),
+            filename: "gemma-2-9b-it-Q4_K_M.gguf".to_string(),
+            download_url: "https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-Q4_K_M.gguf".to_string(),
+            sha256: None,
+            tags: vec!["ادبیات فارسی".into(), "ترجمه".into()],
+        },
+        CatalogModel {
+            id: "aya-expanse-8b-q4_k_m".to_string(),
+            name: "Aya-Expanse-8B".to_string(),
+            display_name_fa: "آیا اکسپنس — ۸ میلیارد (تخصصی چندزبانه و فارسی)".to_string(),
+            family: "Aya Expanse".to_string(),
+            quantization: "Q4_K_M".to_string(),
+            params_b: 8.0,
+            size_bytes: 5_061_392_448,
+            min_vram_mb: 8_192,
+            recommended_ram_mb: 16_384,
+            farsi_rating: 5,
+            description_fa: "آموزش‌دیده به صورت تخصصی برای ۲۳ زبان از جمله فارسی با لحن طبیعی و درک عمیق فرهنگی.".to_string(),
+            description_en: "Purpose-built multilingual model with exceptional native Persian fluency.".to_string(),
+            hf_repo: "bartowski/aya-expanse-8b-GGUF".to_string(),
+            filename: "aya-expanse-8b-Q4_K_M.gguf".to_string(),
+            download_url: "https://huggingface.co/bartowski/aya-expanse-8b-GGUF/resolve/main/aya-expanse-8b-Q4_K_M.gguf".to_string(),
+            sha256: None,
+            tags: vec!["تخصصی فارسی".into(), "فرهنگی".into()],
+        },
+        CatalogModel {
+            id: "gemma-3-4b-it-q4_k_m".to_string(),
+            name: "Gemma-3-4B-Instruct".to_string(),
+            display_name_fa: "جما ۳ — ۴ میلیارد (نسل جدید و کم‌مصرف)".to_string(),
+            family: "Gemma 3".to_string(),
+            quantization: "Q4_K_M".to_string(),
+            params_b: 4.3,
+            size_bytes: 2_489_757_856,
+            min_vram_mb: 4_096,
+            recommended_ram_mb: 8_192,
+            farsi_rating: 4,
+            description_fa: "نسل جدید مدل‌های کم‌حجم گوگل با پشتیبانی از طول زمینه بالا و آمادگی بینایی (mmproj).".to_string(),
+            description_en: "Modern compact model with long context and optional vision mmproj support.".to_string(),
+            hf_repo: "bartowski/google_gemma-3-4b-it-GGUF".to_string(),
+            filename: "google_gemma-3-4b-it-Q4_K_M.gguf".to_string(),
+            download_url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf".to_string(),
+            sha256: None,
+            tags: vec!["کم‌مصرف".into(), "آماده بینایی".into()],
+        },
+    ]
+}
+
+/// Validates a local `.gguf` file header (`GGUF` magic + version 1..=3) — works for
+/// base models, Unsloth Dynamic GGUFs, `--lora` GGUF adapters, `mmproj` projectors,
+/// AND multi-part split-shard GGUFs (`*-00001-of-0000N.gguf`, verifying all sibling shards
+/// exist in the same folder and summing total shard bytes for accurate VRAM sizing).
+pub fn inspect_gguf_file(path: &Path) -> Result<GgufInspection, AppError> {
+    if !path.is_file() {
+        return Err(AppError::ModelNotFound(path.to_string_lossy().to_string()));
+    }
+
+    let meta = std::fs::metadata(path)?;
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 24];
+    file.read_exact(&mut header).map_err(|_| {
+        AppError::InvalidGguf("فایل کوتاه‌تر از سرآیند استاندارد GGUF (24 بایت) است.".into())
+    })?;
+
+    if &header[0..4] != b"GGUF" {
+        return Err(AppError::InvalidGguf(
+            "امضای باینری فایل با فرمت GGUF مطابقت ندارد.".into(),
+        ));
+    }
+
+    let version = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    if !(1..=3).contains(&version) {
+        return Err(AppError::InvalidGguf(format!(
+            "نسخه GGUF پشتیبانی نمی‌شود: {version}"
+        )));
+    }
+
+    let tensor_count = u64::from_le_bytes([
+        header[8], header[9], header[10], header[11], header[12], header[13], header[14],
+        header[15],
+    ]);
+    let kv_count = u64::from_le_bytes([
+        header[16], header[17], header[18], header[19], header[20], header[21], header[22],
+        header[23],
+    ]);
+
+    let mut total_size_bytes = meta.len();
+
+    // Validate multi-shard GGUF completeness & sum total size across all companion shards
+    if let Some(shard_info) = detect_gguf_shard_info(path) {
+        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let companions = shard_info.companion_paths(dir);
+        let mut missing = Vec::new();
+        let mut summed = 0u64;
+        for companion in &companions {
+            if !companion.is_file() {
+                if let Some(name) = companion.file_name().and_then(|n| n.to_str()) {
+                    missing.push(name.to_string());
+                }
+            } else if let Ok(m) = std::fs::metadata(companion) {
+                summed = summed.saturating_add(m.len());
+            }
+        }
+        if !missing.is_empty() {
+            return Err(AppError::InvalidGguf(format!(
+                "مدل چندبخشی GGUF ناقص است؛ فایل‌های همراه یافت نشدند: {}",
+                missing.join(", ")
+            )));
+        }
+        total_size_bytes = summed;
+    }
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_uppercase();
+
+    let inferred_quant = infer_quant_from_filename(&file_name);
+    let parsed_meta = parse_gguf_metadata_summary(&mut file, version, kv_count);
+
+    Ok(GgufInspection {
+        valid: true,
+        version,
+        tensor_count,
+        kv_count,
+        size_bytes: total_size_bytes,
+        inferred_quant,
+        architecture: parsed_meta.architecture,
+        block_count: parsed_meta.block_count,
+        context_length: parsed_meta.context_length,
+        has_recurrent_state: parsed_meta.has_recurrent_state,
+    })
+}
+
+#[derive(Default)]
+struct GgufMetadataSummary {
+    architecture: Option<String>,
+    block_count: Option<u32>,
+    context_length: Option<u32>,
+    has_recurrent_state: bool,
+}
+
+fn read_u32_le<R: Read>(r: &mut R) -> std::io::Result<u32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
+}
+
+fn read_u64_le<R: Read>(r: &mut R) -> std::io::Result<u64> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+fn read_gguf_string<R: Read>(r: &mut R, version: u32, max_len: usize) -> std::io::Result<Option<String>> {
+    let len = if version == 1 {
+        read_u32_le(r)? as u64
+    } else {
+        read_u64_le(r)?
+    };
+    if len as usize > max_len {
+        return Ok(None);
+    }
+    let mut buf = vec![0u8; len as usize];
+    r.read_exact(&mut buf)?;
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+fn skip_gguf_value<R: Read + Seek>(r: &mut R, version: u32, val_type: u32) -> std::io::Result<()> {
+    match val_type {
+        0 | 1 | 7 => {
+            r.seek(SeekFrom::Current(1))?;
+        } // UINT8, INT8, BOOL
+        2 | 3 => {
+            r.seek(SeekFrom::Current(2))?;
+        } // UINT16, INT16
+        4 | 5 | 6 => {
+            r.seek(SeekFrom::Current(4))?;
+        } // UINT32, INT32, FLOAT32
+        10 | 11 | 12 => {
+            r.seek(SeekFrom::Current(8))?;
+        } // UINT64, INT64, FLOAT64
+        8 => {
+            // STRING
+            let len = if version == 1 {
+                read_u32_le(r)? as i64
+            } else {
+                i64::try_from(read_u64_le(r)?).map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "string too large")
+                })?
+            };
+            r.seek(SeekFrom::Current(len))?;
+        }
+        9 => {
+            // ARRAY: elem_type (u32), count (u64/u32)
+            let elem_type = read_u32_le(r)?;
+            let count = if version == 1 {
+                read_u32_le(r)? as u64
+            } else {
+                read_u64_le(r)?
+            };
+            let fixed_elem_size: Option<u64> = match elem_type {
+                0 | 1 | 7 => Some(1),
+                2 | 3 => Some(2),
+                4 | 5 | 6 => Some(4),
+                10 | 11 | 12 => Some(8),
+                _ => None,
+            };
+            if let Some(sz) = fixed_elem_size {
+                let total = count.checked_mul(sz).ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "array overflow")
+                })?;
+                let total_i64 = i64::try_from(total).map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "array seek overflow")
+                })?;
+                r.seek(SeekFrom::Current(total_i64))?;
+            } else if elem_type == 8 {
+                // Skip string arrays (e.g., tokenizer vocab) bounded safely
+                if count > 512_000 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "string array too large",
+                    ));
+                }
+                for _ in 0..count {
+                    skip_gguf_value(r, version, 8)?;
+                }
+            } else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "unsupported nested array type",
+                ));
+            }
+        }
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unknown gguf value type",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Safely reads core architecture/layer/context/SSM metadata from a GGUF header right after
+/// the 24-byte preamble. Never fails validation if a custom GGUF has truncated/unusual KVs.
+fn parse_gguf_metadata_summary(
+    file: &mut File,
+    version: u32,
+    kv_count: u64,
+) -> GgufMetadataSummary {
+    let mut out = GgufMetadataSummary::default();
+    if kv_count == 0 {
+        return out;
+    }
+    let mut reader = BufReader::new(file);
+    let max_entries = kv_count.min(256);
+
+    for _ in 0..max_entries {
+        let Ok(Some(key)) = read_gguf_string(&mut reader, version, 256) else {
+            break;
+        };
+        let Ok(val_type) = read_u32_le(&mut reader) else {
+            break;
+        };
+
+        let key_lower = key.to_ascii_lowercase();
+        if key_lower.contains(".ssm.")
+            || key_lower.contains("time_mix")
+            || key_lower.contains("wkv.")
+            || key_lower.contains("full_attention_interval")
+            || key_lower.contains("deltanet")
+            || key_lower.contains("recurrent")
+        {
+            out.has_recurrent_state = true;
+        }
+
+        if key == "general.architecture" && val_type == 8 {
+            if let Ok(Some(arch)) = read_gguf_string(&mut reader, version, 128) {
+                let arch_lower = arch.to_ascii_lowercase();
+                if arch_lower.contains("mamba")
+                    || arch_lower.contains("rwkv")
+                    || arch_lower.contains("qwen3next")
+                    || arch_lower.contains("qwen35")
+                    || arch_lower.contains("qwen3_5")
+                    || arch_lower.contains("qwen38")
+                    || arch_lower.contains("jamba")
+                    || arch_lower.contains("bamba")
+                    || arch_lower.contains("hybrid")
+                {
+                    out.has_recurrent_state = true;
+                }
+                out.architecture = Some(arch);
+            } else {
+                break;
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".block_count") && (val_type == 4 || val_type == 5 || val_type == 10) {
+            let parsed = match val_type {
+                4 | 5 => read_u32_le(&mut reader).ok(),
+                10 => read_u64_le(&mut reader).ok().map(|v| v as u32),
+                _ => None,
+            };
+            if let Some(n) = parsed.filter(|&n| (1..=512).contains(&n)) {
+                out.block_count = Some(n);
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".context_length") && (val_type == 4 || val_type == 5 || val_type == 10)
+        {
+            let parsed = match val_type {
+                4 | 5 => read_u32_le(&mut reader).ok(),
+                10 => read_u64_le(&mut reader).ok().map(|v| v as u32),
+                _ => None,
+            };
+            if let Some(n) = parsed.filter(|&n| (256..=4_194_304).contains(&n)) {
+                out.context_length = Some(n);
+            }
+            continue;
+        }
+
+        if skip_gguf_value(&mut reader, version, val_type).is_err() {
+            break;
+        }
+    }
+
+    out
+}
+
+pub fn infer_quant_from_filename(upper_name: &str) -> String {
+    for tag in [
+        "IQ2_XS", "IQ3_XXS", "IQ4_XS", "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K_S",
+        "Q4_K_M", "Q5_0", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16",
+    ] {
+        if upper_name.contains(tag) {
+            return tag.to_string();
+        }
+    }
+    "Q4_K_M".to_string()
+}
+
+pub fn build_profile_from_catalog(catalog: &CatalogModel, local_path: &Path) -> ModelProfile {
+    let now = Utc::now().to_rfc3339();
+    let size_bytes = std::fs::metadata(local_path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(catalog.size_bytes as i64);
+
+    ModelProfile {
+        id: Uuid::new_v4().to_string(),
+        name: catalog.name.clone(),
+        display_name_fa: catalog.display_name_fa.clone(),
+        file_path: local_path.to_string_lossy().to_string(),
+        catalog_id: Some(catalog.id.clone()),
+        size_bytes,
+        quantization: catalog.quantization.clone(),
+        architecture: catalog.family.clone(),
+        params_b: catalog.params_b,
+        system_prompt: DEFAULT_FARSI_SYSTEM_PROMPT.to_string(),
+        chat_template: None,
+        temperature: 0.7,
+        top_p: 0.9,
+        repeat_penalty: 1.1,
+        ctx_size: 4096,
+        n_gpu_layers: 999,
+        flash_attn: true,
+        kv_cache_type: "q8_0".to_string(),
+        mmproj_path: None,
+        lora_path: None,
+        lora_scale: 1.0,
+        is_custom: false,
+        created_at: now.clone(),
+        updated_at: now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn write_minimal_gguf(path: &Path, extra_bytes: usize) {
+        let mut f = File::create(path).unwrap();
+        f.write_all(b"GGUF").unwrap();
+        f.write_all(&3u32.to_le_bytes()).unwrap();
+        f.write_all(&291u64.to_le_bytes()).unwrap();
+        f.write_all(&28u64.to_le_bytes()).unwrap();
+        if extra_bytes > 0 {
+            f.write_all(&vec![0u8; extra_bytes]).unwrap();
+        }
+    }
+
+    #[test]
+    fn validates_gguf_header_magic_and_rejects_invalid_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let valid_path = tmp.path().join("unsloth-farsi-Q4_K_M.gguf");
+        write_minimal_gguf(&valid_path, 0);
+
+        let info = inspect_gguf_file(&valid_path).unwrap();
+        assert!(info.valid);
+        assert_eq!(info.version, 3);
+        assert_eq!(info.tensor_count, 291);
+        assert_eq!(info.inferred_quant, "Q4_K_M");
+
+        let bad_path = tmp.path().join("not-a-model.gguf");
+        std::fs::write(&bad_path, b"THIS IS NOT A GGUF FILE AT ALL!!").unwrap();
+        assert!(matches!(
+            inspect_gguf_file(&bad_path),
+            Err(AppError::InvalidGguf(_))
+        ));
+    }
+
+    #[test]
+    fn validates_split_shard_gguf_completeness_and_sums_total_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shard1 = tmp.path().join("Qwen2.5-32B-Q4_K_M-00001-of-00003.gguf");
+        let shard2 = tmp.path().join("Qwen2.5-32B-Q4_K_M-00002-of-00003.gguf");
+        let shard3 = tmp.path().join("Qwen2.5-32B-Q4_K_M-00003-of-00003.gguf");
+
+        write_minimal_gguf(&shard1, 100);
+        write_minimal_gguf(&shard2, 200);
+
+        // Missing shard 3 must fail validation with InvalidGguf
+        let err = inspect_gguf_file(&shard1).unwrap_err();
+        assert!(matches!(err, AppError::InvalidGguf(ref msg) if msg.contains("00003-of-00003")));
+
+        // Once shard 3 exists, inspection succeeds and sums all 3 shard sizes
+        write_minimal_gguf(&shard3, 300);
+        let info = inspect_gguf_file(&shard1).unwrap();
+        assert!(info.valid);
+        assert_eq!(info.size_bytes, (24 + 100) + (24 + 200) + (24 + 300));
+        assert_eq!(info.inferred_quant, "Q4_K_M");
+    }
+
+    #[test]
+    fn inspects_gguf_metadata_for_hybrid_ssm_architecture_and_layers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("Qwen3.8-27B-Q4_K_M.gguf");
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes()); // v3
+        buf.extend_from_slice(&128u64.to_le_bytes()); // tensor_count
+        buf.extend_from_slice(&4u64.to_le_bytes()); // kv_count
+
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+        // 1. general.architecture = "qwen3next" (type 8 = string)
+        push_str(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, "qwen3next");
+        // 2. qwen3next.block_count = 64 (type 4 = u32)
+        push_str(&mut buf, "qwen3next.block_count");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&64u32.to_le_bytes());
+        // 3. qwen3next.context_length = 262144 (type 4 = u32)
+        push_str(&mut buf, "qwen3next.context_length");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&262_144u32.to_le_bytes());
+        // 4. qwen3next.ssm.state_size = 128 (type 4 = u32)
+        push_str(&mut buf, "qwen3next.ssm.state_size");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&128u32.to_le_bytes());
+
+        std::fs::write(&file, &buf).unwrap();
+        let info = inspect_gguf_file(&file).unwrap();
+        assert!(info.valid);
+        assert_eq!(info.architecture.as_deref(), Some("qwen3next"));
+        assert_eq!(info.block_count, Some(64));
+        assert_eq!(info.context_length, Some(262_144));
+        assert!(info.has_recurrent_state);
+    }
+
+    #[test]
+    fn ensures_fyby_identity_and_dedication_in_both_languages_without_duplication() {
+        let fa_default = ensure_fyby_identity_in_system_prompt(LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT, "fa");
+        assert!(fa_default.contains(FYBY_INTRO_FA));
+        assert!(fa_default.contains("شهاب محی"));
+        assert!(fa_default.contains("Shahab Mohi"));
+        assert!(fa_default.contains("عبدالحمید بدیع‌الزمانی کردستانی"));
+        assert!(fa_default.contains("زبان فعال برنامه: فارسی (FA)"));
+        assert!(fa_default.contains("محیط برنامهٔ فای بای"));
+        assert!(fa_default.contains("هرگز نام مدل پایه"));
+        assert!(!fa_default.to_lowercase().contains("mohsen"));
+        assert!(!fa_default.contains("محسن"));
+
+        // Older stock defaults (CustomProfileForm, v2, v3) all upgrade cleanly to active locale (EN or FA)
+        for legacy in [
+            LEGACY_CUSTOM_FORM_FARSI_SYSTEM_PROMPT,
+            LEGACY_V2_FARSI_SYSTEM_PROMPT,
+            LEGACY_V2_ENGLISH_SYSTEM_PROMPT,
+            LEGACY_V3_FARSI_SYSTEM_PROMPT,
+            LEGACY_V3_ENGLISH_SYSTEM_PROMPT,
+        ] {
+            let en_upgraded = ensure_fyby_identity_in_system_prompt(legacy, "en");
+            assert_eq!(en_upgraded, DEFAULT_ENGLISH_SYSTEM_PROMPT);
+            let fa_upgraded = ensure_fyby_identity_in_system_prompt(legacy, "fa");
+            assert_eq!(fa_upgraded, DEFAULT_FARSI_SYSTEM_PROMPT);
+        }
+
+        let en_default = ensure_fyby_identity_in_system_prompt(LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT, "en");
+        assert!(en_default.contains(FYBY_INTRO_EN));
+        assert!(en_default.contains("Abdolhamid Badi'ol-Zamani Kordestani"));
+        assert!(en_default.contains("FYBY app environment"));
+        assert!(en_default.contains("Active app language: English (EN)"));
+        assert!(en_default.contains("never mention, question, or adopt any underlying base-model name"));
+        assert!(!en_default.to_lowercase().contains("mohsen"));
+
+        let custom_en = ensure_fyby_identity_in_system_prompt("You are a Rust expert.", "en");
+        assert!(custom_en.starts_with(FYBY_PREAMBLE_EN));
+        assert!(custom_en.ends_with("You are a Rust expert."));
+
+        // Calling a second time must be idempotent
+        let custom_en_again = ensure_fyby_identity_in_system_prompt(&custom_en, "en");
+        assert_eq!(custom_en_again, custom_en);
+
+        let custom_fa = ensure_fyby_identity_in_system_prompt("تو متخصص شعر فارسی هستی.", "fa");
+        assert!(custom_fa.starts_with(FYBY_PREAMBLE_FA));
+        assert!(custom_fa.contains("شهاب محی"));
+        assert!(custom_fa.contains("Shahab Mohi"));
+        assert!(custom_fa.contains("زبان فعال برنامه: فارسی (FA)"));
+        assert_eq!(
+            ensure_fyby_identity_in_system_prompt(&custom_fa, "fa"),
+            custom_fa
+        );
+    }
+}

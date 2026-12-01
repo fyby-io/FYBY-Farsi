@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Search</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="9" height="8"><path d="M-.3 6Q2.2 6 4 3.3Q5.9 1.3 9.3.9M2.5 5Q2.4 3.6 1.2 3.2M5 2.5Q6.7 3.8 7.9 3.3" fill="none" stroke="#E6BA78" stroke-width=".48" opacity=".7"/><path d="m4.4 2.7.7-.9.7.7-.6 1Z" fill="#27686B"/></pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M10 2.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Zm0 3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z" fill="#321916" fill-rule="evenodd" stroke="#321916" stroke-width="2.5"/>
+    <path d="M10 2.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Zm0 3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z" fill="#6C252A" fill-rule="evenodd" stroke="#E6BA78" stroke-width="1.05"/>
+    <path d="M10 2.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Zm0 3a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="m14.4 15.8 1.4-1.4 5.5 4.7q.2.9-.8 1.9-.9.8-1.6.5Z" fill="#321916" fill-rule="evenodd" stroke="#321916" stroke-width="2.5"/>
+    <path d="m14.4 15.8 1.4-1.4 5.5 4.7q.2.9-.8 1.9-.9.8-1.6.5Z" fill="#27686B" fill-rule="evenodd" stroke="#E6BA78" stroke-width="1.05"/>
+    <path d="M5.8 8.4a4.9 4.9 0 0 1 2.8-2.8" fill="none" stroke="#EECCA2" stroke-width="0.72"/>
+  </g>
+</svg>

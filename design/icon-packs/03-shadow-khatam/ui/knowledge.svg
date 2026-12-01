@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Knowledge Base</title>
+  <g stroke-linejoin="bevel">
+    <!-- Lower walnut volume, with two brass bands across its spine. -->
+    <path d="m2.4 12.5 5.5-4.2 12.7 2 1 1v5.1l-5.4 4.5-13.3-2L2 17.6Z" fill="#5B3929" stroke="#241510" stroke-width="1.8"/>
+    <path d="m2.8 12.6 5.4-3.7 12.6 1.8-5.1 4Z" fill="#95634A" stroke="#B99C79" stroke-width=".65"/>
+    <path d="m3 13.8 12.6 2v3.8l-12.7-2Z" fill="#754837"/>
+    <path d="m5.3 14.3 1.4.2v3.7L5.3 18Zm6.3 1 1.3.2v3.7l-1.3-.3Z" fill="#C09F70"/>
+    <path d="m16 15.5 4.7-3.6q-.65 1.9 0 3.8l-4.7 3.9q-.65-1.8 0-4.1Z" fill="#CFB692"/>
+    <path d="m16.7 17.1 3.6-2.75" stroke="#8E6D4E" stroke-width=".56"/>
+    <path d="m2.7 18.1 13.4 2.2 5.1-4.3" fill="none" stroke="#D6BC95" stroke-width=".85"/>
+    <!-- Faceted rosewood top board and an ivory fore-edge. -->
+    <path d="m3.8 7.6 5.3-4.8 12.4 2 0 4.9-4.7 4.9-13.1-2.1-.6-1.1Z" fill="#684331" stroke="#241510" stroke-width="1.75"/>
+    <path d="m4 8.3 12.6 2q-.75 1.2.1 2.9l-12.9-2q.65-1.55.2-2.9Z" fill="#E0C7A2"/>
+    <path d="m5 10.1 10.6 1.7" stroke="#977654" stroke-width=".55"/>
+    <path d="m16.9 10 4-3.8v3.1l-4 4.1Z" fill="#976049"/>
+    <path d="m3.8 7.6 5.4-4.7 12.1 2-4.6 4.9Z" fill="#714631" stroke="#E4CCA7" stroke-width=".85"/>
+    <!-- Ivory, ebony and walnut triangles meet at a brass pin. -->
+    <path d="m8.3 6.6 3-1.7 4.7.6 1.4 1.3-3.1 1.5-4-.6Z" fill="#32271F"/>
+    <path d="m8.3 6.6 4.6-.2-1.6-1.5Zm4.6-.2 1.4 1.9 3.1-1.5Z" fill="#DDC59F"/>
+    <path d="m11.3 4.9 4.7.6-3.1.9Z" fill="#AA7450"/>
+    <path d="m7 8.35 2.7.42-.1 6.55-1.24-1.48-1.58.92Z" fill="#8C4834" stroke="#E0BA8F" stroke-width=".58"/>
+  </g>
+</svg>

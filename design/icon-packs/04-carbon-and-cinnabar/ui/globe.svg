@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Globe</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="5.1" height="5.1">
+      <rect width="5.1" height="5.1" fill="#BD4531"/>
+      <path d="m-.5 4.2 3-2.1m1.1-.9 1.7-1.1" stroke="#EDC09B" stroke-width=".52"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="square">
+    <path d="M12 2.8C17.4 2.8 21.2 6.6 21.2 12S17.4 21.2 12 21.2 2.8 17.4 2.8 12 6.6 2.8 12 2.8Z" fill="none" stroke="#331C1D" stroke-width="4"/>
+    <path d="M12 2.8C17.4 2.8 21.2 6.6 21.2 12S17.4 21.2 12 21.2 2.8 17.4 2.8 12 6.6 2.8 12 2.8Z" fill="none" stroke="#F3DCB3" stroke-width="2.45"/>
+    <path d="M12 2.8C17.4 2.8 21.2 6.6 21.2 12S17.4 21.2 12 21.2 2.8 17.4 2.8 12 6.6 2.8 12 2.8Z" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+    <path d="M12 3C6.8 7.3 6.8 16.7 12 21 17.2 16.7 17.2 7.3 12 3ZM3.2 12H20.8" fill="none" stroke="#331C1D" stroke-width="2.65"/>
+    <path d="M12 3C6.8 7.3 6.8 16.7 12 21 17.2 16.7 17.2 7.3 12 3ZM3.2 12H20.8" fill="none" stroke="#F3DCB3" stroke-width="1.48"/>
+  </g>
+</svg>

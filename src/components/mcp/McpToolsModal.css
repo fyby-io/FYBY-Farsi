@@ -1,0 +1,230 @@
+/* MCP Tool Servers Modal & Inline Tool Approval Card
+   Harmonized with FYBY's Black Carpet, Cream Carpet, and Plain Dark themes. */
+
+.fyby-mcp-dialog {
+  width: min(94vw, 56rem);
+  height: min(86vh, 45rem);
+}
+
+.fyby-mcp-card {
+  border-radius: var(--fb-radius-popover);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-inset-well) 72%, transparent);
+  padding: 0.85rem 1rem;
+}
+
+.fyby-mcp-input {
+  border-radius: var(--fb-radius-field);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 78%, transparent);
+  color: var(--fb-ink-primary);
+  padding: 0.48rem 0.7rem;
+  font-size: 0.78rem;
+}
+
+.fyby-mcp-input:focus {
+  outline: none;
+  border-color: var(--fb-gold);
+}
+
+.fyby-mcp-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--fb-radius-pill);
+  border: 1px solid var(--fb-gold-hairline);
+  background: color-mix(in srgb, var(--fb-gold) 12%, transparent);
+  padding: 0.1rem 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--fb-gold-bright);
+}
+
+.fyby-mcp-pill.is-teal {
+  border-color: color-mix(in srgb, var(--fb-turquoise-bright) 48%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+.fyby-mcp-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 70%, transparent);
+  padding: 0.22rem 0.55rem;
+  font-size: 0.7rem;
+  color: var(--fb-ink-primary);
+}
+
+.fyby-mcp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: var(--fb-radius-field);
+  border: 1px solid var(--fb-border-subtle);
+  background: var(--fb-surface);
+  color: var(--fb-ink-primary);
+  padding: 0.38rem 0.75rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.fyby-mcp-btn:hover:not(:disabled) {
+  border-color: var(--fb-gold);
+  background: var(--fb-surface-hover);
+}
+
+.fyby-mcp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fyby-mcp-btn.is-primary {
+  border-color: color-mix(in srgb, var(--fb-gold) 58%, transparent);
+  background: linear-gradient(180deg, #882b36, #641424);
+  color: #fff2dc;
+}
+
+.fyby-mcp-btn.is-connected {
+  border-color: color-mix(in srgb, var(--fb-turquoise-bright) 52%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+.fyby-mcp-btn.is-danger {
+  color: #f39a9a;
+  border-color: rgba(220, 80, 80, 0.35);
+}
+
+.fyby-mcp-toggle {
+  border-radius: var(--fb-radius-pill);
+  border: 1px solid var(--fb-border-subtle);
+  background: var(--fb-surface);
+  color: var(--fb-ink-secondary);
+  padding: 0.35rem 0.9rem;
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.fyby-mcp-toggle.is-on {
+  border-color: color-mix(in srgb, var(--fb-turquoise-bright) 55%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+.fyby-mcp-approval-card {
+  border-radius: var(--fb-radius-popover);
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 55%, transparent);
+  background: color-mix(in srgb, var(--fb-modal-bg) 94%, transparent);
+  padding: 0.85rem 1rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-mcp-approval-card.wool-host {
+  border: 0;
+  background: transparent;
+  padding: 0.95rem 1.1rem;
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-mcp-approval-card {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--plain-surface);
+  box-shadow: var(--plain-shadow-float);
+}
+
+/* Explicit Carpet-theme overrides (on-cloth.css strips generic dialog surfaces) */
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-card {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 26%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 48%, transparent);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-input {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 30%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 68%, transparent);
+  color: var(--fb-ink-primary);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-btn:not(.is-primary):not(.is-connected) {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 30%, transparent);
+  background: color-mix(in srgb, var(--fb-surface) 75%, transparent);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-btn.is-primary {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 58%, transparent);
+  background: linear-gradient(180deg, #882b36, #641424);
+  color: #fff2dc;
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-toggle {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 36%, transparent);
+  background: color-mix(in srgb, var(--fb-surface) 75%, transparent);
+  color: var(--fb-ink-primary);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-toggle.is-on {
+  border: 1px solid color-mix(in srgb, var(--fb-turquoise-bright) 55%, transparent);
+  background: var(--fb-turquoise-soft);
+  color: var(--fb-turquoise-bright);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog select.fyby-mcp-input {
+  direction: ltr;
+  text-align: left;
+  padding-inline: 0.7rem;
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-tool-chip {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 24%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 56%, transparent);
+}
+
+/* Cream Carpet Light Theme overrides */
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-card {
+  border-color: rgba(138, 93, 46, 0.28);
+  background: rgba(250, 243, 230, 0.84);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-input {
+  border-color: rgba(138, 93, 46, 0.34);
+  background: rgba(255, 252, 246, 0.94);
+  color: #231618;
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-tool-chip {
+  border-color: rgba(138, 93, 46, 0.28);
+  background: rgba(255, 251, 243, 0.9);
+  color: #231618;
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-pill {
+  color: #6b4319;
+  border-color: rgba(138, 93, 46, 0.38);
+  background: rgba(186, 134, 62, 0.16);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-pill.is-teal,
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-toggle.is-on,
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-btn.is-connected {
+  color: #135d67;
+  border-color: rgba(19, 93, 103, 0.42);
+  background: rgba(19, 93, 103, 0.12);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-btn.is-danger {
+  color: #9e2a2b;
+  border-color: rgba(158, 42, 43, 0.36);
+}
+
+/* Plain Dark Theme overrides */
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-mcp-card {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1a1c24;
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-mcp-input {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #13151c;
+}

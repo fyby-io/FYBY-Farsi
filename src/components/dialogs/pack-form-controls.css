@@ -1,0 +1,95 @@
+.pack-select-field {
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.pack-checkbox-field {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.pack-select-arrow, .pack-checkbox-check, .pack-summary-arrow { display: none; }
+
+[data-pack-search]::-webkit-search-cancel-button { display: none; }
+.pack-search-clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  border-radius: var(--fb-radius-tag);
+}
+
+/* The OS supplies its own marks in forced-colors mode. Keep the native
+   elements in every theme so keyboard behavior and labels stay intact. */
+@media (forced-colors: none) {
+  /* The atlas columns follow the four vector packs, Kashan, then Plain.
+     Paint only the native subcontrols. The browser still handles visibility,
+     hit testing, repeat, min/max, keyboard input and the suggestions popup. */
+  .fyby-dialog { --field-arrow-column: 80%; }
+  [data-icon-pack="03-shadow-khatam"] .fyby-dialog { --field-arrow-column: 0%; }
+  [data-icon-pack="04-carbon-and-cinnabar"] .fyby-dialog { --field-arrow-column: 20%; }
+  [data-icon-pack="06-midnight-brocade"] .fyby-dialog { --field-arrow-column: 40%; }
+  [data-icon-pack="07-carpet-toranj"] .fyby-dialog { --field-arrow-column: 60%; }
+  html.plain .fyby-dialog { --field-arrow-column: 100%; }
+  .fyby-dialog input[type=number]::-webkit-inner-spin-button {
+    appearance: none;
+    width: .9em;
+    height: 1.2em;
+    background: url('../../assets/artwork/native-field-arrows.webp') var(--field-arrow-column) center / 600% 100% no-repeat;
+  }
+  .fyby-dialog input[list]::-webkit-calendar-picker-indicator {
+    appearance: none;
+    /* Chromium sets the native disclosure marker in the shadow inline style. */
+    list-style: none !important;
+    background: url('../../assets/artwork/native-field-arrows.webp') var(--field-arrow-column) bottom / 600% 200% no-repeat;
+  }
+
+  :root .fyby-app-shell :is(.fyby-dialog, .fyby-floating-bar) .pack-select-field > select {
+    appearance: none;
+    /* Reserve the arrow slot even when a theme sets physical field padding. */
+    padding-inline-end: 1.75rem !important;
+  }
+  .pack-select-arrow {
+    display: grid;
+    position: absolute;
+    inset-inline-end: .5rem;
+    inset-block: 0;
+    align-items: center;
+    pointer-events: none;
+  }
+  .pack-select-arrow > * { direction: ltr; rotate: 90deg; }
+
+  .pack-summary { display: flex; align-items: center; gap: .45rem; list-style: none; }
+  .pack-summary::-webkit-details-marker { display: none; }
+  .pack-summary-arrow { display: inline-flex; flex: none; }
+  .pack-summary-arrow > * { direction: ltr; }
+  .pack-summary-arrow:dir(rtl) > * { rotate: 180deg; }
+  details[open] > .pack-summary > .pack-summary-arrow > * { rotate: 90deg; }
+
+  .pack-checkbox-field > input {
+    appearance: none;
+    margin: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    border: 1px solid currentColor;
+    border-radius: var(--fb-radius-tag);
+    color: var(--fb-ink-secondary);
+    background: var(--fb-surface);
+    cursor: pointer;
+  }
+  .pack-checkbox-field > input:disabled { cursor: default; opacity: .6; }
+  .pack-checkbox-field > input:checked + .pack-checkbox-check {
+    display: grid;
+    position: absolute;
+    inset: 0;
+    place-items: center;
+    pointer-events: none;
+  }
+}

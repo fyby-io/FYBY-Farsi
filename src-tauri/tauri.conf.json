@@ -1,0 +1,84 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FYBY",
+  "version": "0.1.0",
+  "identifier": "io.fyby.farsi",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "فای بای — FYBY",
+        "width": 1340,
+        "height": 880,
+        "minWidth": 360,
+        "minHeight": 420,
+        "center": true,
+        "resizable": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#0E0B0B"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: https://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob: data:; frame-src 'self' data: blob:; child-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "dmg"],
+    "shortDescription": "FYBY (فای بای) — Offline Farsi-first desktop AI station",
+    "longDescription": "Farsi-first, offline-capable desktop AI chat station powered by local GGUF models and Piper Persian TTS.",
+    "category": "Productivity",
+    "copyright": "Copyright © 2026 Shahab Mohi (FYBY)",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "resources": {
+      "resources/bin": "bin"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/nsis-sidebar.bmp",
+        "headerImage": "icons/nsis-header.bmp",
+        "installerHooks": "nsis/hooks.nsh",
+        "displayLanguageSelector": true,
+        "languages": ["Farsi", "English"],
+        "installMode": "currentUser",
+        "compression": "lzma"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "dmg": {
+        "background": "icons/dmg-background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 195
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 195
+        }
+      }
+    }
+  }
+}

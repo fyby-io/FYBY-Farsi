@@ -1,0 +1,79 @@
+.fyby-dialog {
+  --dialog-margin: clamp(10px, 2.8vmin, 32px);
+  --dialog-width: 56rem;
+  position: fixed;
+  inset: 0;
+  width: min(var(--dialog-width), calc(100% - 2 * var(--dialog-margin)));
+  max-width: none;
+  max-height: calc(100dvh - 2 * var(--dialog-margin));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--fb-gold);
+  border-radius: var(--fb-radius-dialog);
+  color: var(--fb-ink-primary);
+  color-scheme: dark;
+}
+html.light .fyby-dialog { color-scheme: light; }
+.fyby-dialog[open] { display: flex; flex-direction: column; animation: none; }
+.fyby-dialog [role="tabpanel"] > .fyby-enter { animation: none; }
+.fyby-dialog[data-width="medium"] { --dialog-width: 43rem; }
+.fyby-dialog[data-width="narrow"] { --dialog-width: 38rem; }
+.fyby-dialog::backdrop { background: rgb(6 4 5 / 78%); }
+.fyby-dialog h2 { font-size: clamp(1.05rem, 1.65vw, 1.35rem); line-height: 1.45; }
+.fyby-dialog h2:focus { outline: none; }
+.fyby-dialog .overflow-y-auto { min-height: 0; overscroll-behavior: contain; }
+.fyby-dialog input:not([type="checkbox"]), .fyby-dialog textarea, .fyby-dialog select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--fb-ink-primary);
+}
+.fyby-dialog :is(input[type="text"], input[type="number"], input[type="password"], input[type="url"], textarea, select) {
+  border: 1px solid #a38976;
+}
+html.light .fyby-dialog :is(input[type="text"], input[type="number"], input[type="password"], input[type="url"], textarea, select) {
+  border-color: #755a40;
+}
+.fyby-dialog .fyby-dialog-nav {
+  display: flex;
+  flex: none;
+  gap: .3rem;
+  padding: .45rem clamp(.65rem, 2vw, 1.5rem);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--fb-border-subtle);
+}
+.fyby-dialog-nav button { white-space: nowrap; padding: .55rem .8rem; font-size: .82rem; }
+.fyby-dialog .fyby-dialog-heading { flex: none; min-width: 0; }
+.fyby-dialog-heading > div { min-width: 0; }
+.fyby-dialog .fyby-dialog-heading > button { min-width: 2.6rem; min-height: 2.6rem; }
+.fyby-dialog .text-ink-muted { color: var(--fb-ink-secondary); }
+.fyby-dialog :is(input, textarea, select, button, summary):focus-visible {
+  outline: var(--fb-focus-width) solid var(--fb-gold);
+  outline-offset: var(--fb-focus-offset);
+}
+.fyby-dialog summary { min-block-size: 2.25rem; align-content: center; }
+.fyby-dialog details[open] summary { border-bottom: 1px solid var(--fb-border-subtle); padding-bottom: .7rem; }
+.fyby-dialog [hidden] { display: none; }
+.fyby-dialog label:has(input:focus-visible) { outline: var(--fb-focus-width) solid var(--fb-gold); outline-offset: var(--fb-focus-offset); }
+@media (max-width: 640px) {
+  .fyby-dialog .fyby-dialog-nav {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: .35rem;
+  }
+  .fyby-dialog-nav button { justify-content: center; min-height: 2.6rem; padding: .35rem .18rem; font-size: .73rem; white-space: normal; }
+  .fyby-dialog-nav button :is(svg, .pack-glyph) { display: none; }
+  .fyby-dialog .fyby-dialog-heading { padding: .8rem 1rem; gap: .65rem; }
+  .fyby-dialog .fyby-dialog-heading > div { gap: .65rem; }
+  .fyby-dialog > .overflow-y-auto { padding: .8rem; }
+  .fyby-dialog .fyby-card, .fyby-dialog .fyby-card-interactive { min-width: 0; }
+  .fyby-dialog .fyby-card { padding: .8rem; }
+  .fyby-dialog button:not([role=tab]) { min-height: 2.35rem; }
+  .fyby-dialog :is(input:not([type=checkbox]), textarea, select) { font-size: max(16px, 1rem); }
+}
+@media (max-height: 480px) {
+  .fyby-dialog .fyby-dialog-heading { padding-block: .4rem; }
+  .fyby-dialog .fyby-dialog-heading p { display: none; }
+}

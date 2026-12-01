@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Attachment</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="4.5" height="3.9">
+      <rect width="4.5" height="3.9" fill="#925638"/>
+      <path d="M0 0h2.25L1.13 1.95ZM2.25 0H4.5L3.38 1.95Z" fill="#613923"/>
+      <path d="m1.13 1.95 1.12 1.95H0Z" fill="#D3B285"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="round">
+    <path d="M19.9 10.9 11.7 19.1C6.6 24.2-.1 17.5 5 12.4L13.8 3.6C17.2.2 21.9 4.9 18.5 8.3L9.6 17.2C8 18.8 5.8 16.6 7.4 15L15.4 7" fill="none" stroke="#241510" stroke-width="4"/>
+    <path d="M19.9 10.9 11.7 19.1C6.6 24.2-.1 17.5 5 12.4L13.8 3.6C17.2.2 21.9 4.9 18.5 8.3L9.6 17.2C8 18.8 5.8 16.6 7.4 15L15.4 7" fill="none" stroke="#E4CCA7" stroke-width="2.45"/>
+    <path d="M19.9 10.9 11.7 19.1C6.6 24.2-.1 17.5 5 12.4L13.8 3.6C17.2.2 21.9 4.9 18.5 8.3L9.6 17.2C8 18.8 5.8 16.6 7.4 15L15.4 7" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+  </g>
+</svg>

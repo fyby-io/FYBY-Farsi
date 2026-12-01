@@ -1,0 +1,360 @@
+/* Tactile TopBar theme dropdown menu. Native wool + stitched welt in both
+   carpet themes; crisp obsidian sheet in Plain Dark. */
+.fyby-app-shell .studio-topbar .theme-menu__trigger {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 8px;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms ease, color 150ms ease;
+}
+.fyby-app-shell .studio-topbar .theme-menu__trigger:active {
+  transform: scale(0.97);
+}
+.theme-menu__trigger-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.theme-menu__chevron {
+  display: flex;
+  direction: ltr;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(90deg);
+  opacity: 0.72;
+  transition: transform 170ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms ease;
+}
+.theme-menu__trigger[aria-expanded="true"] .theme-menu__chevron {
+  transform: rotate(270deg);
+  opacity: 1;
+}
+
+.theme-menu__panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 8px);
+  z-index: 55;
+  width: 304px;
+  max-width: calc(100vw - 1.5rem);
+  border-radius: var(--fb-radius-popover);
+  overflow: hidden;
+  transform-origin: top right;
+  animation: fybyThemeMenuIn 165ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.theme-menu__panel:dir(rtl) {
+  transform-origin: top left;
+}
+@keyframes fybyThemeMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.theme-menu__inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px 10px;
+}
+
+.theme-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 8px 9px;
+  margin-bottom: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--fb-gold);
+  border-bottom: 1px solid var(--fb-border-subtle);
+}
+.theme-menu__current-tag {
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--fb-ink-muted);
+}
+
+.theme-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: var(--fb-radius-field);
+  border: 1px solid transparent;
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+  text-align: start;
+  text-decoration: none;
+  color: var(--fb-ink-primary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 150ms ease,
+    transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item:active {
+  transform: scale(0.985);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item:hover {
+    background-color: rgba(196, 156, 93, 0.12);
+    border-color: rgba(214, 174, 116, 0.28);
+    background-image: none;
+    text-decoration: none;
+    color: var(--fb-ink-primary);
+  }
+  html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item:hover {
+    background-color: rgba(112, 73, 14, 0.09);
+    border-color: rgba(112, 73, 14, 0.28);
+  }
+}
+
+.fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item[data-active="true"] {
+  background-color: rgba(196, 156, 93, 0.16);
+  border-color: rgba(232, 186, 124, 0.48);
+}
+html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item[data-active="true"] {
+  background-color: rgba(112, 73, 14, 0.13);
+  border-color: rgba(112, 73, 14, 0.46);
+}
+
+/* Miniature theme preview swatches */
+.theme-menu__swatch {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 34px;
+  border-radius: var(--fb-radius-small);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+}
+.theme-menu__swatch-bar {
+  display: block;
+  width: 68%;
+  height: 2.5px;
+  border-radius: var(--fb-radius-trim);
+}
+.theme-menu__swatch-line {
+  display: block;
+  width: 44%;
+  height: 2px;
+  border-radius: var(--fb-radius-trim);
+  opacity: 0.78;
+}
+.theme-menu__swatch-dot {
+  position: absolute;
+  inset-inline-end: 5px;
+  bottom: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--fb-radius-circle);
+}
+
+/* Dark Black Carpet swatch */
+.theme-menu__swatch[data-swatch-theme="dark"] {
+  background:
+    radial-gradient(circle at 80% 78%, rgba(142, 25, 40, 0.65), transparent 65%),
+    #110f0e url('../../assets/carpet/gabbeh-natural.webp') center / 58px repeat;
+  border: 1.5px solid rgba(226, 178, 114, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 170, 0.14), 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+.theme-menu__swatch[data-swatch-theme="dark"] .theme-menu__swatch-bar {
+  background: #f5d69a;
+}
+.theme-menu__swatch[data-swatch-theme="dark"] .theme-menu__swatch-line {
+  background: #d8c3a8;
+}
+.theme-menu__swatch[data-swatch-theme="dark"] .theme-menu__swatch-dot {
+  background: #a51c30;
+  box-shadow: 0 0 0 1px rgba(244, 214, 150, 0.55);
+}
+
+/* Light Cream Carpet swatch */
+.theme-menu__swatch[data-swatch-theme="light"] {
+  background:
+    radial-gradient(circle at 80% 78%, rgba(128, 34, 42, 0.24), transparent 65%),
+    #e7ddc8 url('../../assets/carpet/gabbeh-ivory-natural.webp') center / 58px repeat;
+  border: 1.5px solid rgba(112, 73, 14, 0.52);
+  box-shadow: inset 0 0 0 1px rgba(255, 250, 240, 0.55), 0 2px 6px rgba(42, 26, 14, 0.22);
+}
+.theme-menu__swatch[data-swatch-theme="light"] .theme-menu__swatch-bar {
+  background: #5a3614;
+}
+.theme-menu__swatch[data-swatch-theme="light"] .theme-menu__swatch-line {
+  background: #6c533e;
+}
+.theme-menu__swatch[data-swatch-theme="light"] .theme-menu__swatch-dot {
+  background: #801b29;
+  box-shadow: 0 0 0 1px rgba(112, 73, 14, 0.35);
+}
+
+/* Plain Dark obsidian swatch */
+.theme-menu__swatch[data-swatch-theme="plain"] {
+  background:
+    linear-gradient(145deg, #0b0b0e 0%, #000000 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+.theme-menu__swatch[data-swatch-theme="plain"] .theme-menu__swatch-bar {
+  background: #ffffff;
+}
+.theme-menu__swatch[data-swatch-theme="plain"] .theme-menu__swatch-line {
+  background: #e0a463;
+}
+.theme-menu__swatch[data-swatch-theme="plain"] .theme-menu__swatch-dot {
+  background: #a92032;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.theme-menu__copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.theme-menu__name {
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--fb-ink-primary);
+}
+.theme-menu__desc {
+  font-size: 0.69rem;
+  line-height: 1.35;
+  color: var(--fb-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-menu__check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--fb-radius-circle);
+  color: transparent;
+  background: transparent;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.theme-menu__item[data-active="true"] .theme-menu__check {
+  background: rgba(232, 186, 124, 0.22);
+  color: var(--fb-gold-bright);
+  box-shadow: inset 0 0 0 1px rgba(232, 186, 124, 0.45);
+}
+html.light:not(.plain) .theme-menu__item[data-active="true"] .theme-menu__check {
+  background: rgba(112, 73, 14, 0.16);
+  color: var(--fb-gold);
+  box-shadow: inset 0 0 0 1px rgba(112, 73, 14, 0.38);
+}
+
+/* Carpet stitched divider inside header */
+html:not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host .theme-menu__header {
+  border-bottom-color: transparent;
+  background: var(--stitch-run-h) left bottom / 56px 3.5px repeat-x;
+}
+
+/* Plain dark overrides */
+html.plain[data-theme="plain"] .fyby-app-shell #fyby-theme-menu,
+html.plain[data-theme="plain"] .fyby-app-shell #fyby-theme-menu.wool-host {
+  background: var(--plain-surface);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius);
+  box-shadow: var(--plain-shadow-float);
+}
+html.plain[data-theme="plain"] .fyby-app-shell #fyby-theme-menu .theme-menu__inner {
+  padding: 10px 8px 8px;
+}
+html.plain[data-theme="plain"] .fyby-app-shell #fyby-theme-menu .theme-menu__header {
+  color: var(--plain-ink-muted);
+  border-bottom-color: var(--plain-line);
+}
+html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item {
+  border-radius: var(--fb-radius-control);
+  color: var(--plain-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item:hover {
+    background-color: var(--plain-hover);
+    border-color: var(--plain-line);
+    color: #ffffff;
+  }
+}
+html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item[data-active="true"] {
+  background-color: var(--plain-raised);
+  border-color: var(--plain-gold-line);
+}
+html.plain[data-theme="plain"] .fyby-app-shell #fyby-theme-menu .theme-menu__item[data-active="true"] .theme-menu__check {
+  background: var(--plain-gold);
+  color: #000000;
+  box-shadow: none;
+}
+html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu-btn[aria-expanded="true"] {
+  background: var(--plain-raised);
+  color: var(--plain-ink);
+}
+
+@media (max-width: 600px) {
+  .theme-menu__trigger {
+    gap: 2px;
+    padding-inline: 5px;
+  }
+  .theme-menu__chevron {
+    width: 10px;
+    height: 10px;
+  }
+  .theme-menu__panel {
+    width: 262px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-menu__panel {
+    animation: fybyFadeIn 120ms ease both;
+  }
+  .theme-menu__trigger,
+  .theme-menu__chevron,
+  .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .theme-menu__panel,
+  html:not(.plain) .fyby-app-shell #fyby-theme-menu.wool-host {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .theme-menu__item[data-active="true"] {
+    outline: var(--fb-focus-width) solid Highlight;
+  }
+}

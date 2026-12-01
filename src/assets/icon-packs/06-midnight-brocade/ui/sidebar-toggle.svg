@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Toggle sidebar</title>
+  <defs>
+    <pattern id="fyby-mb-sidebar-toggle-inlay" patternUnits="userSpaceOnUse" width="5" height="4.3"><path d="m.4 2.4 1.6-1m.8 2.7 1.6-1" fill="none" stroke="#A66986" stroke-width=".62" stroke-linecap="round"/></pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M3.1 4.7h17.8v14.6H3.1Z" fill="#271521" fill-rule="evenodd" stroke="#271521" stroke-width="2.5"/>
+    <path d="M3.1 4.7h17.8v14.6H3.1Z" fill="#3A1F36" fill-rule="evenodd" stroke="#D8A5B6" stroke-width="1.05"/>
+    <path d="M14.4 5.1h6v13.8h-6Z" fill="#271521" fill-rule="evenodd" stroke="#271521" stroke-width="2.5"/>
+    <path d="M14.4 5.1h6v13.8h-6Z" fill="#A66986" fill-rule="evenodd" stroke="#D8A5B6" stroke-width="1.05"/>
+    <path d="M14.4 5.1h6v13.8h-6Z" fill="url(#fyby-mb-sidebar-toggle-inlay)" fill-rule="evenodd"/>
+    <path d="M6 8.1h4.6M6 10.8h2.6" fill="none" stroke="#D8A5B6" stroke-width="1.15"/>
+  </g>
+</svg>

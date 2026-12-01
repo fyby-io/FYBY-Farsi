@@ -1,0 +1,265 @@
+/* Fabrics stay at thread scale. The photographed welt keeps its four bends
+   while the straight runs fit the contour of the component. */
+:root {
+  --stitch-atlas: url('../../assets/carpet/composer-stitch.webp');
+  --thread-run: url('../../assets/carpet/thread-run.webp');
+  --tray-photo-black-chrome: url('../../assets/materials/black-chrome.webp');
+  --trim-engraving-photo: var(--tray-photo-copper);
+  --field-wool: url('../../assets/carpet/gabbeh-wool.webp');
+  --velvet-body: #361715;
+  --velvet-light: #492720eb;
+  --velvet-shadow: #301614e8;
+}
+html[data-icon-pack="08-plush-kashan"] {
+  --velvet-body: #3b0407;
+  --velvet-light: #590510eb;
+  --velvet-shadow: #2e0204e8;
+}
+.fyby-app-shell {
+  --fb-ink-primary: #f4e7ce;
+  --fb-ink-secondary: #e9d1bb;
+  --fb-ink-muted: #d0b6a6;
+  --fb-ink-on-accent: #fff4df;
+  --fb-gold: #ecb99f;
+  --fb-gold-bright: #fbd7b6;
+  --fb-gold-active: #d99b83;
+  --fb-gold-hairline: #a27a4963;
+  --fb-border-subtle: #bb926044;
+  --fb-border-strong: #9a805e;
+  --fb-canvas: #171111;
+  --fb-chrome: #1e1413;
+  --fb-canvas-deep: #100f0e;
+  --fb-inset-well: #1b1413;
+  --fb-surface: #241917;
+  --fb-surface-hover: #39241e;
+  --fb-surface-elevated: #372725;
+  --fb-turquoise: #5a5542;
+  --fb-turquoise-bright: #d9c8a2;
+  --fb-turquoise-soft: #64533c46;
+  --fb-card-bg: none;
+  --fb-card-hover-bg: linear-gradient(90deg,#c49c5d1c,#c49c5d08);
+  --fb-modal-bg: #111110;
+  --felt: linear-gradient(122deg,#3c1d2055,#13090752 48%,#28131050), var(--field-wool) 0 0 / 225px auto, #171010;
+  --instrument-ink: #f7e3be;
+}
+html.light .fyby-app-shell {
+  --fb-ink-primary: #fff2d5;
+  --fb-ink-secondary: #f0dfbc;
+  --fb-ink-muted: #ddc8a6;
+  --fb-gold: #f1cf96;
+  --fb-inset-well: #24211b;
+  --fb-surface: #302a22;
+  --fb-surface-hover: #4e4130;
+  --felt: linear-gradient(130deg,#643d363e,#351f1a40), var(--field-wool) 0 0 / 225px auto, #241816;
+  --instrument-ink: #fff2d1;
+}
+:is(.studio-topbar,.writing-tools,.studio-composer,.welcome-library) { color: var(--instrument-ink); }
+.topbar-identity, .topbar-preferences {
+  padding: 2px 4px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.topbar-tool,.topbar-language,.topbar-telemetry { min-height: 38px; }
+.topbar-preferences { gap: 4px; }
+.topbar-title { border-inline-start: 1px solid #b6946261; padding-inline-start: 10px; }
+.writing-tools { position: fixed; margin: 0; inset: auto; top: calc(var(--carpet-gutter) + 48px); inset-inline-end: max(20px,4.5vmin); }
+.writing-tools:popover-open { display: grid; z-index: 25; gap: 5px; min-width: 12rem; max-width: min(23rem,85vw); padding: 10px; border-radius: var(--fb-radius-field); border: 1px solid #997a53; background: var(--felt); }
+.writing-tools button { display: flex; gap: 8px; align-items: center; min-height: 40px; max-width: 100%; margin: 0; padding-inline: 8px; text-align: start; color: #f3dfbc; }
+.writing-tools button:hover { background-color: #413324; }
+.writing-tools .composer-voice[aria-pressed=true] { color: #ffe5aa; text-decoration: underline; text-underline-offset: 4px; }
+.studio-composer-wrap { width: 92%; padding: 5px 0 clamp(12px,4.3vh,50px); }
+.studio-composer {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 0.9vw, 14px);
+  border: none;
+  border-radius: var(--fb-radius-composer);
+  background: transparent;
+  box-shadow: none;
+  padding: clamp(7px,1.15vh,13px) clamp(10px,1.35vw,19px);
+}
+.studio-composer::before, .fyby-dialog::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0 solid transparent;
+  border-image: var(--stitch-atlas) 45 48 / 23px 25px / 0 round;
+  pointer-events: none;
+}
+.studio-composer:focus-within { box-shadow: 0 0 0 1px #a78350, 0 3px 8px #070503aa; }
+.studio-composer textarea { flex: 1; min-width: 0; padding-inline: clamp(7px,1vw,16px); font-size: clamp(1rem,1.4vw,1.25rem); line-height: 1.8rem; height: 1.8rem; color: var(--instrument-ink); }
+.studio-composer textarea::placeholder { color: var(--instrument-ink); opacity: .93; }
+.studio-composer textarea:placeholder-shown { overflow-y: hidden; }
+.studio-composer:lang(fa) textarea:placeholder-shown {
+  font-family: 'Arabic Typesetting','Traditional Arabic','Noto Naskh Arabic','Vazirmatn Variable',serif;
+  font-weight: 400; font-size: clamp(1.3125rem,2.2vw,2rem);
+}
+.studio-composer .composer-send { flex: none; display: grid; place-items: center; border: 0; padding: 0; width: clamp(46px,6vw,82px); aspect-ratio: 256/200; background: none; box-shadow: none; border-radius: var(--fb-radius-send-key); }
+.composer-send .composer-send-key { display: block; width: 100%; height: 100%; object-fit: contain; }
+.composer-send-key:dir(ltr), .send-glyph:dir(rtl) { transform: scaleX(-1); }
+.studio-composer .composer-send:disabled { filter: brightness(.87); cursor: default; }
+.studio-composer .composer-send:active:enabled { transform: translateY(1px); filter: brightness(.91); }
+.studio-composer #fyby-stop-btn { background: var(--velvet-body); border: 1px solid #d5ac73; }
+.welcome-library { background: none; border: 0; box-shadow: none; border-radius: 0; }
+.welcome-starter, .welcome-starter:nth-child(even) { border-inline: 0; border-block-start: 1px solid #aa815e50; }
+.welcome-starter:hover, .welcome-starter:focus-visible { background-color: #a58a5a1b; }
+.welcome-tools { padding-block: 6px; }
+.welcome-starter { padding-block: 11px 9px; }
+.welcome-tools h2 { color: #f2deb6; }
+.fyby-sidebar-shell[data-tray-finish] { border: 0; }
+.fyby-sidebar-shell .fyby-velvet-btn, .fyby-app-shell .fyby-velvet-btn {
+  background: linear-gradient(var(--velvet-light),var(--velvet-shadow)),var(--field-wool) center / 145px auto, var(--velvet-body);
+  color: #fff2d8; box-shadow: inset 0 0 0 1px #a55a4c80,0 2px 3px #08040377;
+  border: 1px solid #ae7758;
+}
+.tray-inlay {
+  height: 12px;
+  margin-inline: 11px;
+  border: 0;
+  background: none;
+  position: relative;
+}
+.tray-inlay::before,.metal-rule { content: ''; display: block; height: 1px; width: 100%; background: linear-gradient(90deg,transparent,#9e794f 18%,#a98657 70%,transparent); }
+.tray-inlay[data-finish] { background: none; }
+.tray-inlay::before { position: absolute; top: 50%; }
+:is([data-trim-finish=stitched]) { --rule-image: var(--thread-run); --rule-height: 3px; --rule-size: 83px 4.5px; }
+:is([data-trim-finish=plain]) { --rule-image: linear-gradient(90deg,transparent,#a18152 18%,#a48658 74%,transparent); --rule-height: 1px; --rule-size: 100% 100%; }
+:is([data-trim-finish=engraved]) { --rule-image: var(--trim-engraving-photo); --rule-height: 5px; --rule-size: auto 38px; }
+.metal-rule,.tray-inlay::before,.fyby-dialog .fyby-gold-rule,.fyby-sidebar-shell .fyby-gold-rule {
+  flex: none; height: var(--rule-height,2px); border: 0;
+  background: var(--rule-image,var(--thread-run)) center / var(--rule-size,83px 4.5px) repeat-x;
+  mask-image: linear-gradient(90deg,transparent,#000 11%,#000 89%,transparent);
+}
+.tray-inlay[data-finish] { background: none; }
+.sidebar-content > .tray-inlay { margin-inline: 0; }
+.tray-inlay::after {
+  content: ''; position: absolute; inset: auto 0 -8px; height: 24px;
+  background: var(--trim-engraving-photo) center 48% / cover;
+  mask-image: radial-gradient(ellipse 18% 64% at 0 65%,#000 0 18%,transparent 98%),radial-gradient(ellipse 18% 64% at 100% 65%,#000 0 18%,transparent 98%);
+  opacity: var(--inlay-opacity,0);
+}
+[data-trim-finish=engraved] { --inlay-opacity: .85; }
+[data-trim-finish=plain],[data-trim-finish=stitched] { --inlay-opacity: 0; }
+@media (max-width:600px) {
+  .studio-topbar { margin-inline: clamp(24px,7vw,42px); min-height: 46px; gap: 2px; }
+  .topbar-title strong { font-size: .79rem; }
+  .topbar-preferences { gap: 0; padding: 0; }
+  .topbar-language,.topbar-tool { padding-inline: 5px; min-width: 30px; }
+  .studio-composer-wrap { width: calc(100% - 16px); margin-inline: 16px 0; padding: 3px 0 clamp(7px,2.7vh,32px); }
+  .studio-composer { padding: 0 7px; gap: 4px; }
+  .studio-composer .composer-send { min-height: 44px; width: 46px; }
+  .composer-send .composer-send-key { width: 37px; height: auto; }
+  .studio-composer .composer-send .pack-glyph { scale: 1; }
+  .studio-composer textarea { font-size: 1rem; }
+  .studio-composer::before { inset-block: 2px; border-image-width: 15px 16px; }
+  .welcome-starter { padding-block: 8px; }
+}
+@media (max-height:480px) {
+  .studio-composer-wrap { padding-block-end: 2px; }
+  .studio-topbar { min-height: 40px; }
+}
+
+.fyby-app-shell .fyby-dialog {
+  background: var(--felt);
+  border: 0;
+  padding: 5px;
+  color-scheme: dark;
+  box-shadow: 0 14px 45px #000a;
+}
+.fyby-dialog::before { border-image-width: 15px 17px; opacity: .88; z-index: 2; }
+.fyby-dialog::backdrop { background: #050403a8; }
+.fyby-dialog .fyby-dialog-heading { background: none; }
+.fyby-dialog .fyby-dialog-heading h2 { color: var(--instrument-ink); font-weight: 600; }
+.fyby-dialog .fyby-card, .fyby-dialog .fyby-card-interactive, .fyby-dialog .fyby-inset-well {
+  background: #100e0c2e; border-radius: var(--fb-radius-control); border-color: #ae926243; box-shadow: none;
+}
+.fyby-dialog .fyby-card { border: 0; border-block-end: 1px solid #a3855d6b; border-radius: 0; }
+.fyby-dialog .fyby-card-interactive:hover, .fyby-dialog .fyby-nav-item:hover { background: #a98b5224; }
+.fyby-dialog .fyby-card-interactive[data-active=true] { background: #6d382a40; border-color: #ba935f; }
+.fyby-dialog .fyby-card-interactive::before { display: none; }
+.fyby-dialog > :is([role=tabpanel], .overflow-y-auto) { background: transparent; }
+.fyby-dialog input:not([type]), .fyby-dialog :is(input[type=text],input[type=url],input[type=password],input[type=number],textarea,select) {
+  background: #0c0b099c;
+  color: #f7e7c8; border: 1px solid #ae936d;
+  box-shadow: inset 0 1px 3px #0009; font-size: max(.8rem,1em);
+}
+.fyby-dialog option { color: #f7e7c8; background: #211c16; }
+.fyby-dialog .fyby-segmented-control,.fyby-dialog .fyby-dialog-nav { background: #14120e44; box-shadow: none; }
+.fyby-dialog .fyby-segmented-tab { color: #dfcfb2; }
+.fyby-dialog .fyby-segmented-tab[data-active=true] { color: #ffe4b1; background: #753f2c44; border-color: #ba9864; }
+.fyby-dialog .fyby-gold-pill,.fyby-dialog .fyby-teal-pill {
+  color: #f2dbb6; background: #392d22; border-color: #96764e; box-shadow: none;
+}
+.fyby-dialog .fyby-teal-btn,.fyby-floating-bar .fyby-teal-btn {
+  color: #fff0cc; background: #403522; border-color: #ac8e5e; box-shadow: inset 0 1px 1px #fae5bc26;
+}
+.fyby-dialog .fyby-progress-fill { background: var(--thread-run) center / 92px 5px repeat-x; box-shadow: none; }
+.fyby-dialog .material-studio-options label { border-radius: var(--fb-radius-small); background: #14120f52; }
+.fyby-dialog .material-studio-options label:has(:checked) { background: #79533826; }
+.fyby-dialog .material-samples button[aria-pressed=true] { background: var(--velvet-body); color: #fff0d3; }
+.fyby-app-shell .fyby-floating-bar,.fyby-app-shell .studio-toast { background: var(--felt); color: var(--fb-ink-primary); border-color: #997b54; box-shadow: 0 3px 13px #08060480; }
+.studio-toast[data-tone=error],.fyby-app-shell .fyby-danger-card { background: linear-gradient(#421d22ca,#33161bca),var(--field-wool) center / 200px auto; color: #fff1d9; border-color: #c07973; }
+.fyby-app-shell .fyby-code-card-header { background: var(--fb-code-header); }
+.fyby-app-shell .fyby-code-card { border-color: var(--fb-code-border); box-shadow: none; }
+.fyby-dialog .fyby-tabular-nums { font-variant-numeric: tabular-nums; }
+.fyby-dialog .voice-speed-presets button,.fyby-dialog .voice-speed-current { font-size: .82rem; }
+.fyby-dialog .export-totals { font-size: .85rem; }
+.fyby-dialog .export-totals .text-ink-muted { font-size: .76rem; }
+html.light .fyby-app-shell .topbar-title strong,html.light .fyby-dialog-heading h2 { color: #ffe9be; }
+html.light .fyby-dialog .fyby-segmented-tab[data-active=true] {
+  color: #321e17; background: #efd9b6; border-color: #e3bf8d; box-shadow: inset 0 1px 1px #ffeed1;
+}
+html.light .fyby-app-shell .fyby-gold-pill { color: #ffe9bd; }
+
+/* The compact glyph and the face it rests in can be changed independently. */
+[data-control-finish=flat] { --key-bg: transparent; --key-border: transparent; --key-shadow: none; --key-press: #ac8a4d25; }
+[data-control-finish=mounted] {
+  --key-bg: linear-gradient(115deg,#1d1914a1,#191815db),var(--tray-patina) center / 110px;
+  --key-border: #997f5f; --key-shadow: inset 0 1px 1px #e4cfad4a,0 1px 2px #030201a8; --key-press: #453b2d;
+}
+[data-control-finish=plush] {
+  --key-bg: linear-gradient(125deg,#57332972,#28161975),var(--field-wool) 28% 62% / 80px auto;
+  --key-border: #98685396; --key-shadow: inset 0 1px 2px #ffe1ad1b,0 1px 2px #0008; --key-press: #381b17;
+}
+.material-control,.studio-topbar .topbar-tool,.message-actions button,.fyby-dialog .fyby-ghost-btn,.fyby-dialog .fyby-segmented-tab,
+.fyby-app-shell .history-actions button {
+  background: var(--key-bg); border: 1px solid var(--key-border); box-shadow: var(--key-shadow); border-radius: var(--fb-radius-small);
+}
+.material-control:active,.studio-topbar .topbar-tool:active,.message-actions button:active,.fyby-app-shell .history-actions button:active,
+.fyby-dialog :is(.fyby-ghost-btn,.fyby-segmented-tab):active {
+  background: var(--key-press); box-shadow: inset 0 1px 3px #070504ad;
+}
+@media (forced-colors:active) {
+  .studio-composer:lang(fa) textarea::placeholder { color: GrayText; }
+  .studio-composer,.fyby-app-shell .fyby-dialog { border: 1px solid CanvasText; }
+  .fyby-dialog input[type=range] { appearance: auto; }
+}
+@media (min-width:60rem) {
+  .fyby-app-shell:has(> #fyby-sidebar:not([inert])) .welcome-library { margin-inline-end: clamp(20px,6vw,98px); }
+}
+.studio-topbar .topbar-language {
+  background: var(--key-bg); border-radius: var(--fb-radius-small);
+  border: 1px solid var(--key-border); box-shadow: var(--key-shadow);
+}
+.fyby-app-shell .fyby-sidebar-shell[data-tray-finish=carpet] {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.fyby-app-shell dialog:has(> .fyby-sidebar-shell[data-tray-finish=carpet]) {
+  border: 0;
+  border-radius: 0;
+  inset-block: 0;
+  inset-inline-start: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  background: #090807;
+  box-shadow: 3px 0 18px #0005;
+}

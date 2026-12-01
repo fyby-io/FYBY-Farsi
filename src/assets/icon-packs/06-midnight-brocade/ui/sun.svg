@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Light theme</title>
+  <defs>
+    <pattern id="fyby-mb-sun-inlay" patternUnits="userSpaceOnUse" width="5" height="4.3"><path d="m.4 2.4 1.6-1m.8 2.7 1.6-1" fill="none" stroke="#A66986" stroke-width=".62" stroke-linecap="round"/></pattern>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 2.4v2.3m0 14.6v2.3M2.4 12h2.3m14.6 0h2.3M5 5l1.6 1.6m10.8 10.8L19 19m0-14-1.6 1.6M6.6 17.4 5 19" fill="none" stroke="#271521" stroke-width="4.05"/>
+    <path d="M12 2.4v2.3m0 14.6v2.3M2.4 12h2.3m14.6 0h2.3M5 5l1.6 1.6m10.8 10.8L19 19m0-14-1.6 1.6M6.6 17.4 5 19" fill="none" stroke="#D8A5B6" stroke-width="1.65"/>
+    <path d="M12 7.3a4.7 4.7 0 1 1 0 9.4 4.7 4.7 0 0 1 0-9.4Z" fill="#271521" fill-rule="evenodd" stroke="#271521" stroke-width="2.5"/>
+    <path d="M12 7.3a4.7 4.7 0 1 1 0 9.4 4.7 4.7 0 0 1 0-9.4Z" fill="#A66986" fill-rule="evenodd" stroke="#D8A5B6" stroke-width="1.05"/>
+    <path d="M12 7.3a4.7 4.7 0 1 1 0 9.4 4.7 4.7 0 0 1 0-9.4Z" fill="url(#fyby-mb-sun-inlay)" fill-rule="evenodd"/>
+  </g>
+</svg>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Knowledge Base</title>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- Padded silk bindings and sewn signatures turn around the spine. -->
+    <path d="m3.3 12.1 4.8-3.4 12.5 1.9q1 .2.9 1.5l.1 3.5q0 .9-.7 1.5l-4.5 3.6-12.9-1.9q-1.4-.2-1.4-1.7v-3.4q0-.9 1.2-1.6Z" fill="#684159" stroke="#271521" stroke-width="1.9"/>
+    <path d="m3 12.7 4.9-3.3 13 1.8-5 4.1Z" fill="#AC788F" stroke="#D8A8BA" stroke-width=".67"/>
+    <path d="m16.4 15.6 4.4-3.5q-.5 1.9 0 3.4l-4.4 3.6q-.65-1.8 0-3.5Z" fill="#C199AA"/>
+    <path d="m16.95 17.05 3.25-2.58" stroke="#825B73" stroke-width=".52"/>
+    <path d="m2.9 13.7 12.7 2v3.9l-12.5-1.9q-.5-1.4-.2-4Z" fill="#76465D"/>
+    <path d="m5 14.4-.15 2.8m1.1-2.65-.1 2.8m6-1.95-.1 2.8m1-.2.07-2.5" stroke="#BC8DA4" stroke-width=".72"/>
+    <path d="M3.1 18.3 16 20.1l5.1-4" fill="none" stroke="#D1A2B8" stroke-width=".88"/>
+    <path d="m4.05 7.3 4.4-3.9q.65-.7 1.75-.52l10.7 1.7q.95.15.85 1.2v3.4q0 .7-.6 1.2l-3.8 3.75-12.6-1.85q-1.4-.2-1.5-1.8V8.7q0-.85.8-1.4Z" fill="#654055" stroke="#271521" stroke-width="1.8"/>
+    <path d="m4.1 8.7 12.7 1.73q-.7 1.35 0 2.75L4.3 11.35q-.6-.8-.2-2.65Z" fill="#E3C6CE"/>
+    <path d="m4.9 10.1 10.5 1.56" stroke="#AD8B99" stroke-width=".55"/>
+    <path d="m16.9 10 4-3.55v3.05l-4 3.75Z" fill="#95647C"/>
+    <path d="m4 7.65 4.8-4.27q.5-.45 1.2-.37l11 1.75q.5.12.2.45l-4.3 4.35Z" fill="#75495F" stroke="#E0B8C7" stroke-width=".85"/>
+    <!-- A single silver-rose cypress with fan stitches on the top board. -->
+    <path d="M9.15 7.1q2.8-2.25 7.7-2.15-1.5 2.7-4.9 2.65Z" fill="#D4A8BB"/>
+    <path d="m9.75 7.2 5.3-1.45m-2.7 1.05-.55-.42m1.6.01.23-.7m.24.66.8.27" fill="none" stroke="#6E455C" stroke-width=".49"/>
+    <path d="m5.9 7 1.4-1.2m10.7.9 1.3-1.1" fill="none" stroke="#BC8FA6" stroke-width=".53"/>
+    <path d="m7.3 8.35 2.7.34-.24 6.3-1.1-1.3-1.68.7Z" fill="#A1698B" stroke="#E4BDCA" stroke-width=".63"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Warning</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="5.1" height="5.1">
+      <rect width="5.1" height="5.1" fill="#BD4531"/>
+      <path d="m-.5 4.2 3-2.1m1.1-.9 1.7-1.1" stroke="#EDC09B" stroke-width=".52"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="square">
+    <path d="M10.9 16.1a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.15"/>
+    <path d="M11 3.8Q12 2.1 13 3.8L21.1 18.5Q21.9 20.1 20.1 20.1H3.9Q2.1 20.1 2.9 18.5Z" fill="none" stroke="#331C1D" stroke-width="4"/>
+    <path d="M10.9 16.1a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0Z" fill="url(#material)" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="0.8"/>
+    <path d="M11 3.8Q12 2.1 13 3.8L21.1 18.5Q21.9 20.1 20.1 20.1H3.9Q2.1 20.1 2.9 18.5Z" fill="none" stroke="#F3DCB3" stroke-width="2.45"/>
+    <path d="M11 3.8Q12 2.1 13 3.8L21.1 18.5Q21.9 20.1 20.1 20.1H3.9Q2.1 20.1 2.9 18.5Z" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+    <path d="M12 8.7V12.5" fill="none" stroke="#331C1D" stroke-width="2.65"/>
+    <path d="M12 8.7V12.5" fill="none" stroke="#F3DCB3" stroke-width="1.48"/>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Download</title>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 3.8v11.4m-4.4-4.4 4.4 4.5 4.4-4.5" fill="none" stroke="#321916" stroke-width="4.6"/>
+    <path d="M12 3.8v11.4m-4.4-4.4 4.4 4.5 4.4-4.5" fill="none" stroke="#E6BA78" stroke-width="2.2"/>
+    <path d="M3.4 15.7h2.3v2.8h12.6v-2.8h2.3v5.1H3.4Z" fill="#321916" fill-rule="evenodd" stroke="#321916" stroke-width="2.5"/>
+    <path d="M3.4 15.7h2.3v2.8h12.6v-2.8h2.3v5.1H3.4Z" fill="#27686B" fill-rule="evenodd" stroke="#E6BA78" stroke-width="1.05"/>
+  </g>
+</svg>

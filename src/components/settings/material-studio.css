@@ -1,0 +1,249 @@
+/* The preview and palette share one scrolling surface. On narrow screens each
+   composition retains its readable size and all controls remain reachable. */
+.material-studio {
+  --studio-line: color-mix(in srgb, var(--fb-gold) 45%, transparent);
+  --studio-tint: color-mix(in srgb, var(--fb-gold) 9%, transparent);
+  --studio-ink: var(--fb-ink-primary);
+  --studio-muted: var(--fb-ink-secondary);
+  container: material-studio / inline-size;
+  flex: 1 1 auto; min-block-size: 0; min-inline-size: 0;
+  overflow: auto; overscroll-behavior: contain;
+  padding: clamp(.82rem, 2vw, 1.4rem);
+  color: var(--studio-ink);
+}
+.material-studio-title, .material-studio-toolbar, .material-transfer,
+.material-studio-scenes figcaption { display: flex; align-items: center; flex-wrap: wrap; }
+.material-studio-title { justify-content: space-between; gap: .65rem 1rem; margin-block-end: .95rem; }
+.material-studio h3 { color: var(--studio-ink); font-size: 1.17rem; font-weight: 700; line-height: 1.5; }
+.material-studio-title p { margin: .12rem 0 0; color: var(--studio-muted); font-size: .82rem; }
+.material-studio-toolbar { gap: .45rem .65rem; }
+.material-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: .18rem;
+  padding: .16rem;
+  border-radius: var(--fb-radius-field);
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 30%, transparent);
+  background: color-mix(in srgb, var(--fb-gold) 5%, transparent);
+}
+.fyby-app-shell .fyby-dialog .material-studio .material-theme-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 34px;
+  padding: .24rem .62rem;
+  border-radius: var(--fb-radius-control);
+  font-size: .78rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--studio-muted);
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.fyby-app-shell .fyby-dialog .material-studio .material-theme-switch button[aria-pressed=true] {
+  color: var(--studio-ink);
+  background-color: color-mix(in srgb, var(--fb-gold) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-gold) 42%, transparent);
+}
+.material-theme-dot {
+  width: .85rem;
+  height: .85rem;
+  flex: none;
+  border-radius: var(--fb-radius-tag);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-gold) 45%, transparent);
+}
+.material-theme-dot[data-sample="dark"] {
+  background: #171210 url('../../assets/carpet/gabbeh-natural.webp') center / 40px;
+}
+.material-theme-dot[data-sample="light"] {
+  background: #ece3d2 url('../../assets/carpet/gabbeh-ivory-natural.webp') center / 40px;
+}
+.material-studio-workbench { display: grid; align-items: start; gap: 1.1rem; }
+.material-studio-preview { min-width: 0; }
+.material-studio-controls { display: grid; align-content: start; gap: 1.05rem; min-width: 0; }
+.material-studio .material-samples { display: inline-flex; align-items: center; gap: .12rem; }
+.fyby-app-shell .fyby-dialog .material-studio :is(.material-samples button, .material-compare-toggle, .material-transfer button, .material-apply-preview) {
+  display: inline-flex; justify-content: center; align-items: center; gap: .3em;
+  min-height: 40px; padding: .3rem .65rem; border-radius: var(--fb-radius-field);
+  font-size: .84rem; font-weight: 650; line-height: 1.4;
+  color: var(--studio-muted);
+}
+.fyby-app-shell .fyby-dialog .material-studio .material-samples button { min-width: 44px; min-height: 44px; padding: .4rem .85rem; font-size: .98rem; }
+.fyby-app-shell .fyby-dialog .material-studio button[aria-pressed=true] { color: var(--studio-ink); background-color: var(--studio-tint); }
+.material-studio-scenes { display: grid; gap: .8rem; }
+.material-studio-scenes figure { margin: 0; min-width: 0; }
+.material-studio-scenes figcaption { justify-content: space-between; gap: .45rem; min-height: 36px; margin-block-end: .18rem; color: var(--studio-ink); font-weight: 650; }
+.material-studio-scenes figcaption strong { color: var(--fb-gold); font-size: .78rem; }
+.fyby-app-shell .fyby-dialog .material-studio .material-apply-preview { color: var(--fb-gold); min-height: 34px; }
+.material-studio-scene {
+  position: relative; isolation: isolate; width: 100%; min-height: 11.8rem;
+  height: clamp(12rem, 26vh, 15rem); overflow: hidden;
+  border-radius: var(--fb-radius-popover); background-color: var(--fb-canvas);
+}
+.material-studio-scene::after { z-index: 2; }
+.material-studio .material-preview {
+  box-sizing: border-box; height: 100%; min-width: 0; min-height: 0; padding: .7rem;
+  gap: .7rem; align-items: stretch;
+}
+.material-studio .preview-tray { flex: 0 0 29%; gap: .26rem; padding: .45rem .2rem; min-width: 0; }
+.material-studio .preview-tray > span[lang] { line-height: 1.2; }
+.material-studio .preview-tray .art-mount { max-width: none; max-height: none; }
+.material-studio .preview-transcript { display: grid; flex: 1; gap: .24rem; align-self: center; min-inline-size: 0; align-content: center; font-size: .9rem; }
+.material-studio .preview-transcript > div { margin: 0; }
+.material-studio .preview-byline { display: flex; align-items: center; gap: .42rem; }
+.material-studio .preview-byline .art-mount > img { scale: 1; }
+.material-studio .preview-byline b { font-size: .74rem; }
+.material-studio .preview-transcript p { color: var(--fb-ink-primary); font-size: .92rem; line-height: 1.5; margin: 0; }
+.material-studio .preview-actions { display: flex; gap: .2rem; align-items: center; }
+.material-studio .preview-control { display: inline-grid; place-items: center; width: 2.45rem; height: 2.45rem; border-radius: var(--fb-radius-field); }
+.material-studio .preview-transcript > .metal-rule { width: 100%; margin-block: .15rem; }
+.material-studio .preview-compose { justify-content: space-between; align-items: center; gap: .4rem; min-width: 0; }
+.material-studio .preview-compose > span { font-size: .69rem; color: var(--fb-ink-secondary); }
+.material-studio .preview-compose .composer-send-key { flex: none; width: 3.2rem; height: auto; }
+.material-transfer { gap: .12rem .35rem; margin-block-start: .35rem; }
+.fyby-app-shell .fyby-dialog .material-transfer button:disabled { opacity: .48; cursor: default; }
+.material-studio-controls fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+.material-studio-controls legend { margin-block-end: .25rem; padding: 0; font-size: .98rem; font-weight: 700; color: var(--studio-ink); }
+.material-group-hint {
+  margin: 0 0 .5rem;
+  font-size: .76rem;
+  line-height: 1.45;
+  color: var(--studio-muted);
+}
+.material-studio-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .46rem; }
+.fyby-app-shell .fyby-dialog .material-studio .material-studio-options label {
+  position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; align-content: start; align-items: center;
+  gap: .38rem .25rem; min-width: 0; min-height: 5.5rem; padding: .42rem .52rem .48rem;
+  border-radius: var(--fb-radius-field); background-color: transparent; cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.fyby-app-shell .fyby-dialog .material-studio .material-studio-options label:has(:checked) {
+  color: var(--studio-ink);
+  background: var(--studio-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-gold) 36%, transparent);
+}
+.material-studio-options label::before { content: ''; position: absolute; inset: 0; border: 1px solid transparent; border-radius: inherit; border-image: var(--sewn-frame); opacity: .38; pointer-events: none; transition: opacity 140ms ease; }
+.material-studio-options label:has(:checked)::before { opacity: 1; }
+.material-studio-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.material-option-name { color: var(--studio-muted); font-size: .8rem; font-weight: 560; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
+.material-studio-options label:has(:checked) .material-option-name { color: var(--studio-ink); font-weight: 660; }
+.material-selected { inline-size: .95rem; color: var(--fb-gold); font-weight: 750; text-align: end; visibility: hidden; }
+.material-studio-options input:checked ~ .material-selected { visibility: visible; }
+.material-swatch {
+  position: relative; isolation: isolate; pointer-events: none; grid-column: 1 / -1;
+  display: grid; place-items: center; width: 100%; height: 3.65rem; border-radius: var(--fb-radius-control); overflow: hidden;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-gold) 22%, transparent);
+}
+html.light .material-swatch {
+  box-shadow:
+    inset 0 0 0 1px rgba(101, 64, 31, 0.24),
+    0 1px 2px rgba(48, 32, 18, 0.08);
+}
+.material-swatch .tray-surface { z-index: 0; border-radius: inherit; }
+.material-swatch .tray-surface::after { z-index: 1; }
+.material-swatch:is([data-swatch=carpet], [data-swatch=woven]) { background: var(--carpet-natural-wool); }
+.material-swatch:is([data-swatch=silk], [data-swatch=carpet][data-pile=silk]) { background: var(--carpet-grazing-wool); }
+.material-swatch:is([data-swatch=carpet], [data-swatch=woven], [data-swatch=silk])::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--carpet-black-dye); opacity: .3;
+}
+.material-swatch .metal-rule { width: 85%; }
+.material-studio .material-swatch .preview-control { width: 2.85rem; height: 2.85rem; }
+
+/* Compact Sidebar Surface quick-picker inside Settings -> Appearance */
+.appearance-tray-picker {
+  display: grid;
+  gap: .5rem;
+}
+.appearance-tray-picker__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .75rem;
+}
+.appearance-tray-picker__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75rem), 1fr));
+  gap: .45rem;
+}
+.appearance-tray-choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .35rem .25rem;
+  padding: .38rem .46rem .42rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 24%, transparent);
+  background: transparent;
+  color: var(--fb-ink-secondary);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.appearance-tray-choice:hover {
+  background: color-mix(in srgb, var(--fb-gold) 7%, transparent);
+  border-color: color-mix(in srgb, var(--fb-gold) 44%, transparent);
+}
+.appearance-tray-choice[data-active] {
+  color: var(--fb-ink-primary);
+  background: color-mix(in srgb, var(--fb-gold) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fb-gold) 62%, transparent);
+}
+.appearance-tray-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.appearance-tray-choice:has(input:focus-visible) {
+  outline: var(--fb-focus-width) solid var(--fb-gold);
+  outline-offset: var(--fb-focus-offset);
+}
+.appearance-tray-choice .material-swatch {
+  height: 2.35rem;
+  border-radius: var(--fb-radius-small);
+}
+.appearance-tray-choice__label {
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.appearance-tray-choice__check {
+  font-size: .76rem;
+  font-weight: 700;
+  color: var(--fb-gold);
+  opacity: 0;
+}
+.appearance-tray-choice[data-active] .appearance-tray-choice__check {
+  opacity: 1;
+}
+@container material-studio (min-width: 35rem) {
+  .material-studio-scenes:has(figure + figure) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .material-studio-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .material-studio-controls fieldset:has([data-material-axis=tray]) { grid-column: 1 / -1; }
+  .material-studio-options[data-material-axis=tray] { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@container material-studio (min-width: 45rem) {
+  .material-studio[data-comparing=false] .material-studio-workbench { grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); }
+  .material-studio[data-comparing=false] .material-studio-controls { grid-template-columns: minmax(0,1fr); }
+  .material-studio[data-comparing=false] [data-material-axis=tray] { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .material-studio[data-comparing=false] .material-studio-preview { position: sticky; inset-block-start: 0; }
+}
+@media (max-height: 540px) {
+  .material-studio[data-comparing=false] .material-studio-preview { position: static; }
+}
+@media (hover: hover) {
+  .fyby-app-shell .fyby-dialog .material-studio .material-studio-options label:hover {
+    background-color: color-mix(in srgb, var(--fb-gold) 5%, transparent);
+  }
+  .material-studio-options label:hover::before { opacity: .82; }
+}
+@media (forced-colors: active) {
+  .material-studio-options label::before { border: 1px solid ButtonText; border-image: none; opacity: 1; }
+  .material-studio-options label:has(:checked)::before { border: 2px solid Highlight; }
+  .material-selected { color: Highlight; }
+}

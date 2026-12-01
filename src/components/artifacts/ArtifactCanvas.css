@@ -1,0 +1,241 @@
+/* Live Interactive Artifacts Split Canvas
+   Harmonized with FYBY's Black Carpet, Cream Carpet, and Plain Dark themes. */
+
+.fyby-artifact-canvas {
+  flex: 0 1 clamp(21rem, 35vw, 33rem);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--fb-radius-popover);
+  border: 1px solid var(--fb-gold-hairline);
+  background: var(--fb-modal-bg);
+  box-shadow: var(--fb-specular-top), 0 10px 30px rgba(6, 3, 3, 0.32);
+  overflow: hidden;
+  z-index: 15;
+}
+
+/* Keep split layout roomy in Carpet & Plain themes when Artifact Canvas is open */
+.fyby-app-shell[data-artifact-open='true'] > #fyby-sidebar {
+  width: clamp(12.25rem, 15.5vw, 14.5rem);
+}
+
+.fyby-app-shell[data-artifact-open='true'] .studio-topbar {
+  margin-inline: clamp(4px, 1vw, 14px);
+}
+
+.fyby-app-shell[data-artifact-open='true'] .studio-composer-wrap {
+  width: 96%;
+}
+
+.fyby-app-shell[data-artifact-open='true'] .studio-composer {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 8px;
+}
+
+.fyby-app-shell[data-artifact-open='true'] .studio-composer textarea {
+  flex: 1 1 100%;
+  min-height: 1.8rem;
+}
+
+.fyby-app-shell[data-artifact-open='true'] [data-composer-tools] {
+  margin-inline-end: auto;
+}
+
+.fyby-app-shell[data-artifact-open='true'] #fyby-context-meter {
+  display: none;
+}
+
+.fyby-app-shell[data-artifact-open='true'] .studio-composer .composer-send {
+  width: clamp(42px, 4.6vw, 62px);
+}
+
+@media (max-width: 960px) {
+  .fyby-artifact-canvas {
+    position: fixed;
+    inset: 12px;
+    flex: none;
+    height: auto;
+    z-index: 45;
+  }
+}
+
+.fyby-artifact-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-inset-well) 72%, transparent);
+}
+
+.fyby-artifact-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid var(--fb-gold-hairline);
+  background: color-mix(in srgb, var(--fb-gold) 14%, transparent);
+  padding: 0.16rem 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--fb-gold-bright);
+}
+
+.fyby-artifact-tabs {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--fb-radius-field);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 55%, transparent);
+  padding: 0.12rem;
+}
+
+.fyby-artifact-tab {
+  border-radius: var(--fb-radius-control);
+  padding: 0.24rem 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--fb-ink-secondary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.fyby-artifact-tab[data-active='true'] {
+  background: color-mix(in srgb, var(--fb-gold) 22%, var(--fb-surface));
+  color: var(--fb-ink-primary);
+}
+
+.fyby-artifact-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 75%, transparent);
+  padding: 0.26rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--fb-ink-primary);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.fyby-artifact-action:hover {
+  border-color: var(--fb-gold);
+  background: var(--fb-surface-hover);
+}
+
+.fyby-artifact-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid var(--fb-border-subtle);
+  color: var(--fb-ink-secondary);
+}
+
+.fyby-artifact-close:hover {
+  border-color: var(--fb-gold);
+  color: var(--fb-ink-primary);
+  background: var(--fb-surface-hover);
+}
+
+.fyby-artifact-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--fb-canvas-deep);
+}
+
+.fyby-artifact-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.fyby-artifact-code {
+  flex: 1;
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: #f4ece1;
+  background: #100c0e;
+}
+
+.fyby-artifact-footer {
+  padding: 0.45rem 0.85rem;
+  border-top: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-inset-well) 65%, transparent);
+  font-size: 0.68rem;
+  color: var(--fb-ink-muted);
+}
+
+/* Cream Carpet Light Theme (transparent shell so WoolSurface carpet shows through) */
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-canvas {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: 0 12px 32px rgba(42, 22, 18, 0.18);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-header,
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-footer {
+  background: rgba(242, 231, 212, 0.42);
+  border-color: rgba(138, 93, 46, 0.24);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-badge {
+  color: #6b4319;
+  border-color: rgba(138, 93, 46, 0.4);
+  background: rgba(186, 134, 62, 0.16);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-tabs {
+  background: rgba(235, 222, 198, 0.7);
+  border-color: rgba(138, 93, 46, 0.28);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-tab[data-active='true'] {
+  background: rgba(255, 250, 241, 0.96);
+  color: #231618;
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-action {
+  background: rgba(255, 251, 244, 0.92);
+  border-color: rgba(138, 93, 46, 0.3);
+  color: #231618;
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-artifact-body {
+  background: #fbf6ec;
+}
+
+/* Plain Dark Theme */
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-artifact-canvas {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #14151a;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-artifact-header,
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-artifact-footer {
+  background: #191b22;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-artifact-action,
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-artifact-tabs {
+  background: #1f222c;
+  border-color: rgba(255, 255, 255, 0.12);
+}

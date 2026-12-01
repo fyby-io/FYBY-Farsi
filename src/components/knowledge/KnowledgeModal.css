@@ -1,0 +1,222 @@
+/* Zero-Embedding Local Knowledge Base Modal
+   Harmonized with FYBY's Black Carpet, Cream Carpet, and Plain Dark themes. */
+
+.fyby-knowledge-dialog {
+  width: min(94vw, 66rem);
+  height: min(86vh, 46rem);
+}
+
+.fyby-knowledge-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.fyby-knowledge-split {
+  display: grid;
+  grid-template-columns: minmax(15.5rem, 19rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .fyby-knowledge-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fyby-knowledge-panel {
+  border-radius: var(--fb-radius-panel);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-inset-well) 72%, transparent);
+  padding: 0.85rem;
+}
+
+.fyby-knowledge-col-item {
+  width: 100%;
+  text-align: start;
+  border-radius: var(--fb-radius-card);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 65%, transparent);
+  padding: 0.65rem 0.75rem;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.fyby-knowledge-col-item:hover {
+  border-color: var(--fb-gold-active);
+}
+
+.fyby-knowledge-col-item[data-selected='true'] {
+  border-color: var(--fb-gold);
+  background: color-mix(in srgb, var(--fb-gold) 14%, var(--fb-surface));
+}
+
+.fyby-knowledge-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  border-radius: var(--fb-radius-card);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 58%, transparent);
+  padding: 0.55rem 0.7rem;
+}
+
+.fyby-knowledge-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.85rem;
+  border-radius: var(--fb-radius-control);
+  border: 1px solid var(--fb-gold-hairline);
+  background: color-mix(in srgb, var(--fb-gold) 12%, transparent);
+  padding: 0.14rem 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fb-gold-bright);
+}
+
+.fyby-knowledge-hit-card {
+  border-radius: var(--fb-radius-popover);
+  border: 1px solid var(--fb-border-subtle);
+  background: color-mix(in srgb, var(--fb-surface) 65%, transparent);
+  padding: 0.75rem 0.9rem;
+}
+
+.fyby-knowledge-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  border-radius: var(--fb-radius-field);
+  border: 1px solid var(--fb-border-subtle);
+  background: var(--fb-surface);
+  color: var(--fb-ink-primary);
+  padding: 0.4rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.fyby-knowledge-action-btn:hover:not(:disabled) {
+  border-color: var(--fb-gold);
+  background: var(--fb-surface-hover);
+}
+
+/* Explicit Carpet-theme overrides (on-cloth.css strips generic dialog borders/backgrounds) */
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-panel {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 26%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 44%, transparent);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 24%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 52%, transparent);
+  color: var(--fb-ink-primary);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item[data-selected='true'] {
+  border-color: color-mix(in srgb, var(--fb-gold) 68%, transparent);
+  background: color-mix(in srgb, var(--fb-gold) 18%, var(--fb-canvas-deep));
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item[aria-pressed='true']::after {
+  content: none;
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-doc-row,
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-hit-card {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 22%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 46%, transparent);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-action-btn {
+  border: 1px solid color-mix(in srgb, var(--fb-gold) 32%, transparent);
+  background: color-mix(in srgb, var(--fb-canvas-deep) 56%, transparent);
+  color: var(--fb-ink-primary);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-action-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fb-gold) 68%, transparent);
+  background: color-mix(in srgb, var(--fb-gold) 16%, var(--fb-canvas-deep));
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-cta {
+  border: 1px solid rgba(235, 198, 134, 0.42);
+  background: linear-gradient(180deg, #7c1824 0%, #5b0e18 100%);
+  color: #fff6e8;
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-cta:hover:not(:disabled) {
+  background: linear-gradient(180deg, #911d2b 0%, #6d121e 100%);
+}
+
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-cta-attached {
+  border: 1px solid color-mix(in srgb, var(--fb-turquoise-bright) 55%, transparent);
+  background: color-mix(in srgb, var(--fb-turquoise) 30%, var(--fb-canvas-deep));
+  color: var(--fb-ink-primary);
+}
+
+/* Cream carpet refinements for crisp sepia legibility */
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-panel {
+  border-color: rgba(112, 73, 14, 0.24);
+  background: rgba(255, 250, 240, 0.48);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item,
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-doc-row,
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-hit-card,
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-action-btn {
+  border-color: rgba(112, 73, 14, 0.25);
+  background: rgba(255, 251, 243, 0.72);
+  color: var(--fb-ink-primary);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item[data-selected='true'] {
+  border-color: rgba(112, 73, 14, 0.62);
+  background: rgba(186, 138, 68, 0.22);
+}
+
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-knowledge-cta-attached {
+  border-color: rgba(26, 87, 97, 0.55);
+  background: rgba(26, 87, 97, 0.14);
+  color: #103a42;
+}
+
+/* Plain dark (OLED obsidian) overrides */
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-panel {
+  background: var(--plain-well);
+  border-color: var(--plain-line);
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item,
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-doc-row,
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-hit-card,
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-action-btn {
+  background: var(--plain-surface);
+  border-color: var(--plain-line);
+  color: var(--plain-ink);
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-col-item[data-selected='true'] {
+  background: var(--plain-raised);
+  border-color: var(--plain-gold);
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-cta {
+  background: var(--plain-crimson);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-knowledge-cta-attached {
+  background: var(--plain-teal-soft);
+  border: 1px solid var(--plain-teal-line);
+  color: var(--plain-teal-ink);
+}

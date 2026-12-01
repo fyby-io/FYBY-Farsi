@@ -1,0 +1,399 @@
+/* Plain dark studio dialogs (Settings, Models, Voices, Export, Confirm).
+   Pure obsidian shell + header, a recessed near-black scrolling body and
+   crisp section cards with exactly one 1px hairline each; nested tiles lose
+   their frames so a card never carries more than one visible border. */
+html.plain[data-theme=plain] .fyby-app-shell {
+  --plain-dialog-radius: var(--fb-radius-dialog);
+  --plain-card-radius: var(--fb-radius-popover);
+  --plain-body: #040405;
+  --plain-card: #0b0b0e;
+
+  /* ---------- Shell ---------- */
+  & .fyby-dialog.wool-host {
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: var(--plain-dialog-radius);
+    padding: 0;
+    background: var(--plain-surface);
+    color: var(--plain-ink);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .9), 0 30px 80px -10px rgba(0, 0, 0, .95);
+  }
+  & .writing-tools:popover-open,
+  & :is(.studio-toast, .fyby-floating-bar, .fyby-danger-card).wool-host {
+    border-radius: var(--plain-card-radius);
+  }
+  & .fyby-dialog::backdrop { background: rgba(0, 0, 0, .76); backdrop-filter: blur(4px); }
+
+  /* ---------- Header ---------- */
+  & .fyby-dialog .fyby-dialog-heading {
+    padding: clamp(.9rem, 2vh, 1.25rem) clamp(1rem, 2.3vw, 1.5rem);
+    border-block-end: 1px solid var(--plain-line);
+    background: transparent;
+    color: var(--plain-ink);
+  }
+  & .fyby-dialog .fyby-dialog-heading h2 {
+    color: #ffffff;
+    font-family: var(--font-sans);
+    font-size: clamp(1.05rem, 1.5vw, 1.25rem);
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: -.01em;
+  }
+  & .fyby-dialog .fyby-dialog-heading p { color: var(--plain-ink-secondary); line-height: 1.55; }
+  & .fyby-dialog-heading > .plain-glyph, & .fyby-dialog-heading > div > .plain-glyph {
+    box-sizing: border-box;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    padding: .6rem;
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: var(--fb-radius-field);
+    background: var(--plain-raised);
+    color: var(--plain-gold);
+    box-shadow: none;
+    filter: none;
+  }
+  & .fyby-dialog .fyby-dialog-heading > button {
+    display: grid;
+    place-items: center;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    border: 1px solid transparent;
+    border-radius: var(--fb-radius-field);
+    background: transparent;
+    color: var(--plain-ink-secondary);
+  }
+
+  /* ---------- Tabs: underline style with a burnished-gold indicator ---------- */
+  & .fyby-dialog .fyby-dialog-nav {
+    margin: 0;
+    gap: .15rem;
+    padding: 0 clamp(.75rem, 2vw, 1.35rem);
+    border-block-end: 1px solid var(--plain-line);
+    background: transparent;
+  }
+  & .fyby-dialog .fyby-dialog-nav button {
+    position: relative;
+    min-block-size: 2.75rem;
+    padding-inline: clamp(.5rem, 1.2vw, .9rem);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--plain-ink-muted);
+    font-weight: 600;
+    box-shadow: none;
+    transition: color 140ms ease;
+  }
+  & .fyby-dialog .fyby-dialog-nav button::after {
+    content: '';
+    position: absolute;
+    inset-inline: .5rem;
+    inset-block-end: -1px;
+    height: 2px;
+    border-radius: var(--fb-radius-trim) var(--fb-radius-trim) 0 0;
+    background: var(--plain-gold);
+    box-shadow: none;
+    opacity: 0;
+    transform: scaleX(.4);
+    transition: opacity 160ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1);
+  }
+  & .fyby-dialog .fyby-dialog-nav button[aria-selected=true] {
+    color: #ffffff;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+  & .fyby-dialog .fyby-dialog-nav button[aria-selected=true]::after { content: ''; opacity: 1; transform: none; }
+  & .fyby-dialog .fyby-dialog-nav button :is(svg, .plain-glyph) { opacity: 1; }
+
+  /* ---------- Body & section cards ---------- */
+  & .fyby-dialog > .overflow-y-auto, & .fyby-dialog > [class*="bg-chrome/"] { background: var(--plain-body); }
+  & .fyby-dialog .fyby-card {
+    padding: clamp(.85rem, 2vw, 1.15rem);
+    border: 1px solid var(--plain-line);
+    border-radius: var(--plain-card-radius);
+    background: var(--plain-card);
+    box-shadow: none;
+  }
+  & .fyby-dialog :is(h3, h4, summary, legend) { color: #ffffff; font-weight: 650; }
+  & .fyby-dialog h3 { font-size: .9rem; line-height: 1.55; }
+  & .fyby-dialog .fyby-card :is(h3 > svg, h3 > .plain-glyph, div:has(> h3) > :is(svg, .plain-glyph, .plain-symbol:not(img))) {
+    color: var(--plain-gold);
+  }
+  & .fyby-dialog .fyby-card .fyby-gold-rule-start { background: linear-gradient(90deg, var(--plain-line), transparent); }
+  & .fyby-dialog .fyby-card .fyby-gold-rule-start:dir(rtl) { background: linear-gradient(270deg, var(--plain-line), transparent); }
+
+  /* Nested tiles inside a card: tonal, not framed */
+  & .fyby-dialog .fyby-card :is(.fyby-card, .fyby-inset-well) {
+    border-color: var(--plain-line-faint);
+    background: #101013;
+    box-shadow: none;
+  }
+  & .fyby-dialog .fyby-card:has(> .switch-field) { padding-block: .55rem; }
+  & .fyby-dialog .fyby-card .fyby-card:has(> .switch-field) { background: #101013; }
+  & .fyby-dialog .fyby-inset-well {
+    border: 1px solid var(--plain-line-well);
+    border-radius: var(--radius-control);
+    background: var(--plain-well);
+    box-shadow: none;
+  }
+
+  /* ---------- Segmented controls ---------- */
+  & .fyby-dialog .fyby-segmented-control {
+    padding: .2rem;
+    gap: .15rem;
+    border: 1px solid var(--plain-line);
+    border-radius: var(--fb-radius-field);
+    background: var(--plain-well);
+    box-shadow: none;
+  }
+  & .fyby-dialog .fyby-segmented-control .fyby-segmented-tab {
+    border: 1px solid transparent;
+    border-radius: var(--fb-radius-control);
+    background: transparent;
+    color: var(--plain-ink-icon);
+    box-shadow: none;
+  }
+  & .fyby-dialog .fyby-segmented-control .fyby-segmented-tab:is([aria-pressed=true], [aria-selected=true], [data-active=true]) {
+    border-color: var(--plain-line-strong);
+    background: #18181d;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+  }
+  & .fyby-dialog :is(.material-compare-toggle, .material-samples button, .voice-speed-presets button):is([aria-pressed=true], [data-active=true]) {
+    border: 1px solid var(--plain-line-strong);
+    background: #18181d;
+    color: #ffffff;
+    box-shadow: none;
+  }
+
+  /* ---------- Selectable cards (icon packs, catalog rows) ---------- */
+  & .fyby-dialog .fyby-card-interactive {
+    border: 1px solid var(--plain-line);
+    border-radius: var(--plain-card-radius);
+    background: var(--plain-card);
+    box-shadow: none;
+  }
+  & .fyby-dialog .fyby-card .fyby-card-interactive { background: #101013; }
+  & .fyby-dialog .fyby-card-interactive::before { content: none; }
+  & .fyby-dialog .fyby-card-interactive[data-active=true] {
+    border-color: var(--plain-gold-line);
+    background: #121215;
+    color: var(--plain-ink);
+    box-shadow: inset 0 0 0 1px rgba(224, 164, 99, .18);
+  }
+  & .fyby-dialog .fyby-card-interactive :is(.brand-heading, h3) { color: #ffffff; }
+  & .fyby-dialog .fyby-card-interactive .text-gold { color: var(--plain-gold); }
+  & .fyby-dialog :is(.fyby-card-interactive, .theme-choice)[data-active] .text-ink-secondary { color: var(--plain-ink-secondary); }
+  & .fyby-dialog [data-icon-pack-option] .rounded-full.border { border: 1px solid var(--plain-line); background-image: none; }
+
+  /* ---------- Pills ---------- */
+  & .fyby-dialog :is(.fyby-gold-pill, .fyby-teal-pill) { border-radius: var(--fb-radius-pill); padding-inline: .55rem; }
+
+  /* ---------- Form fields (shadcn Input / Textarea / Select) ---------- */
+  & .fyby-dialog :is(input:not([type]), input[type=text], input[type=url], input[type=password], input[type=search],
+      input[type=number], textarea, select) {
+    border: 1px solid var(--input);
+    border-radius: var(--radius-control);
+    background: var(--plain-well);
+    padding: .42rem .7rem;
+    color: var(--plain-ink);
+    caret-color: var(--plain-gold);
+    box-shadow: none;
+    transition: border-color 140ms ease, box-shadow 160ms ease;
+  }
+  & .fyby-dialog :is(input, textarea)::placeholder { color: var(--plain-ink-muted); opacity: 1; }
+  & .fyby-dialog :is(input:not([type]), input[type=text], input[type=url], input[type=password], input[type=search],
+      input[type=number], textarea, select):focus-visible {
+    border-color: rgba(224, 164, 99, .55);
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, .14);
+  }
+  & .fyby-dialog .fyby-inset-well:focus-within {
+    border-color: rgba(224, 164, 99, .55);
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, .14);
+  }
+  & .fyby-dialog .fyby-inset-well :is(input, textarea) { border: 0; background: transparent; box-shadow: none; }
+  & .fyby-dialog [aria-invalid=true] { border-color: var(--destructive); border-style: solid; }
+  & .fyby-dialog option { color: var(--plain-ink); background: var(--plain-float); }
+  & .fyby-dialog label > input[type=checkbox] {
+    appearance: auto;
+    accent-color: var(--plain-crimson-hover);
+    background: none;
+    border-image: none;
+  }
+  & .fyby-dialog label > input[type=checkbox]::after { content: none; }
+  & .fyby-dialog :is(.fyby-progress-track, .fyby-progress-fill) {
+    border: 0; border-radius: var(--fb-radius-panel); box-shadow: none; filter: none;
+  }
+  & .fyby-dialog .fyby-progress-track { background: var(--plain-raised); }
+  & .fyby-dialog .fyby-progress-fill { background: var(--plain-teal-bright); }
+
+  /* ---------- Buttons ---------- */
+  & :is(.fyby-dialog, .fyby-floating-bar, .fyby-danger-card, .fyby-modal-shell) .fyby-velvet-btn {
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: var(--radius-control);
+    background: var(--plain-crimson);
+    color: var(--primary-foreground);
+    box-shadow: var(--plain-shadow-crimson);
+  }
+  & :is(.fyby-dialog, .fyby-floating-bar, .fyby-danger-card, .fyby-modal-shell) .fyby-teal-btn {
+    border: 1px solid var(--plain-teal-line);
+    border-radius: var(--radius-control);
+    background: var(--plain-teal-soft);
+    color: var(--plain-teal-ink);
+    box-shadow: none;
+  }
+  /* Outline (secondary) buttons */
+  & :is(.fyby-dialog, .fyby-modal-shell) .fyby-ghost-btn[class*="border"] {
+    border-color: rgba(255, 255, 255, .14);
+    background: var(--plain-raised);
+    color: var(--plain-ink);
+    box-shadow: none;
+  }
+  /* Destructive outline buttons */
+  & :is(.fyby-dialog, .fyby-modal-shell) :is(.fyby-ghost-btn, button)[class*="border-ruby"],
+  & .fyby-dialog button[class*="bg-ruby-soft"] {
+    border-color: var(--plain-crimson-line);
+    background: transparent;
+    color: #f0a3ae;
+    box-shadow: none;
+  }
+  & .fyby-dialog :is(div, span, p)[class*="border-ruby"] { border-color: var(--plain-crimson-line); }
+
+  /* ---------- Theme picker ---------- */
+  & .fyby-dialog .theme-picker__options { gap: .55rem; }
+  & .fyby-dialog .theme-choice {
+    gap: .65rem;
+    min-height: 3.25rem;
+    padding: .55rem .7rem;
+    border: 1px solid var(--plain-line);
+    border-radius: var(--radius-control);
+    color: var(--plain-ink-secondary);
+    background-color: var(--plain-card);
+    box-shadow: none;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  & .fyby-dialog .theme-choice[data-active] {
+    border-color: var(--plain-gold-line);
+    background-color: #121215;
+    color: #ffffff;
+  }
+  & .theme-choice .theme-choice__sample {
+    display: grid; align-content: center; justify-items: start; gap: 3px;
+    width: 2.35rem; height: 1.72rem; flex: none; padding-inline: .35rem;
+    border-radius: var(--fb-radius-small); border: 1px solid var(--plain-line-strong);
+  }
+  & .theme-choice__sample[data-sample=plain] {
+    background:
+      radial-gradient(circle at 78% 72%, var(--plain-crimson-hover) 0 .22rem, transparent .24rem),
+      #000000;
+  }
+  & .theme-choice__sample[data-sample=plain]::before, & .theme-choice__sample[data-sample=plain]::after {
+    content: ''; width: 60%; height: 2px; border-radius: var(--fb-radius-trim); background: var(--plain-ink);
+  }
+  & .theme-choice__sample[data-sample=plain]::after { width: 38%; background: var(--plain-gold); }
+  & .theme-choice[data-active] .theme-choice__check {
+    display: grid; place-items: center; flex: none; inline-size: 1.15rem; block-size: 1.15rem;
+    border: 0; border-radius: var(--fb-radius-circle); background: var(--plain-gold); color: #000000; font-size: .7rem; font-weight: 800;
+  }
+  & .theme-choice:has(input:focus-visible) { outline: var(--fb-focus-width) solid var(--ring); outline-offset: var(--fb-focus-offset); }
+
+  /* ---------- Switch: crisp, tactile petrol-teal ON, zero glow ---------- */
+  & .switch-field {
+    --switch-off: #1f1f24;
+    --switch-on: var(--plain-teal);
+    --switch-grip: #ffffff;
+    --switch-off-grip: #a1a1aa;
+    --switch-edge: rgba(255, 255, 255, .16);
+    --switch-focus: var(--ring);
+  }
+  & .switch-field__track::before { content: none; background: none; }
+  & .switch-field__thumb { box-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
+  & .switch-field input:checked + .switch-field__track {
+    box-shadow: inset 0 0 0 1px rgba(69, 176, 191, .55);
+  }
+  & .switch-field__description { color: var(--plain-ink-muted); }
+
+  /* ---------- Writing tools popover ---------- */
+  & .writing-tools:popover-open { gap: .2rem; padding: .35rem; }
+  & .writing-tools button { border-radius: var(--fb-radius-control); min-height: 2.6rem; gap: .7rem; }
+  & .writing-tools .plain-glyph, & .studio-toast > .plain-glyph { color: var(--plain-ink-icon); }
+  & .writing-tools .composer-voice[aria-pressed=true] {
+    border: 1px solid var(--plain-teal-line);
+    background: var(--plain-teal-soft);
+    color: var(--plain-teal-ink);
+    box-shadow: none;
+    text-decoration: none;
+  }
+  & .writing-tools .composer-voice[aria-pressed=true] .plain-glyph { color: var(--plain-teal-bright); }
+}
+
+@media (forced-colors: none) {
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog input[type=range] {
+    --range-rail: rgba(255, 255, 255, .18);
+    --range-knob: #ffffff;
+  }
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog input[type=range]::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, .25), 0 1px 3px rgba(0, 0, 0, .8);
+  }
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog input[type=range]::-moz-range-thumb {
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, .25), 0 1px 3px rgba(0, 0, 0, .8);
+  }
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog input[type=range]::-moz-range-progress {
+    height: 4px; border-radius: var(--fb-radius-trim); background: var(--plain-gold);
+  }
+}
+
+@media (hover: hover) {
+  html.plain[data-theme=plain] .fyby-app-shell {
+    & .fyby-dialog .fyby-dialog-nav button:enabled:hover:not([aria-selected=true]) { color: #ffffff; background: transparent; }
+    & .fyby-dialog .fyby-dialog-heading > button:enabled:hover { background: var(--plain-hover); color: var(--plain-ink); }
+    & .fyby-dialog .theme-choice:hover:not([data-active]) { border-color: var(--plain-line-strong); background-color: #101013; }
+    & .fyby-dialog .fyby-card-interactive:enabled:hover:not([data-active=true]) {
+      background: #101013; border-color: var(--plain-line-strong); transform: none;
+    }
+    & .fyby-dialog .fyby-segmented-control .fyby-segmented-tab:enabled:hover:not([aria-pressed=true]):not([data-active=true]) {
+      color: #ffffff; background: rgba(255, 255, 255, .05);
+    }
+    & :is(.fyby-dialog, .fyby-modal-shell) .fyby-ghost-btn:enabled:hover { background: var(--plain-hover); color: var(--plain-ink); }
+    & :is(.fyby-dialog, .fyby-modal-shell) .fyby-ghost-btn[class*="border"]:enabled:hover { border-color: var(--plain-line-strong); }
+    & :is(.fyby-dialog, .fyby-modal-shell) :is(.fyby-ghost-btn, button)[class*="border-ruby"]:enabled:hover,
+    & .fyby-dialog button[class*="bg-ruby-soft"]:enabled:hover {
+      background: rgba(142, 25, 40, .2); border-color: rgba(224, 86, 106, .55); color: #fff;
+    }
+    & :is(.fyby-dialog, .fyby-floating-bar, .fyby-danger-card, .fyby-modal-shell) .fyby-velvet-btn:enabled:hover {
+      background: var(--plain-crimson-hover);
+      box-shadow: var(--fb-shadow-velvet-hover);
+    }
+    & :is(.fyby-dialog, .fyby-floating-bar, .fyby-danger-card, .fyby-modal-shell) .fyby-teal-btn:enabled:hover {
+      background: rgba(28, 106, 117, .28); border-color: rgba(69, 176, 191, .6); color: #b4e6ed; filter: none;
+    }
+    & .fyby-dialog .writing-tools button:enabled:hover, & .writing-tools button:enabled:hover { background: var(--plain-hover); }
+  }
+}
+
+@media (max-width: 640px) {
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog {
+    & .fyby-dialog-nav { gap: .1rem; padding-inline: .45rem; overflow-x: auto; }
+    & .fyby-dialog-nav button { padding-inline: .45rem; white-space: nowrap; }
+    & .theme-picker__options { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
+    & .theme-choice {
+      display: grid; align-content: start; justify-items: start; gap: .42rem;
+      min-height: 4.6rem; padding: .55rem .48rem; line-height: 1.35; overflow-wrap: anywhere;
+    }
+    & .theme-choice__check { position: absolute; inset-block-start: .42rem; inset-inline-end: .35rem; }
+  }
+}
+@media (max-height: 480px) {
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog .fyby-dialog-heading { padding-block: .4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.plain[data-theme=plain] .fyby-app-shell .fyby-dialog .fyby-dialog-nav button::after { transition: none; }
+}
+@media (forced-colors: active) {
+  html.plain[data-theme=plain] .fyby-app-shell {
+    & .fyby-dialog :is(.theme-choice[data-active], button[aria-pressed=true], .fyby-card-interactive[data-active=true]),
+    & .writing-tools .composer-voice[aria-pressed=true] { border: 2px solid Highlight; }
+    & .fyby-dialog .fyby-dialog-nav button[aria-selected=true]::after { background: Highlight; forced-color-adjust: none; }
+    & .fyby-dialog .theme-choice__check { color: ButtonText; background: ButtonFace; }
+  }
+}

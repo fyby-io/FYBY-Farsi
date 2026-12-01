@@ -1,0 +1,70 @@
+/* These timings belong to the surfaces carrying an interaction. Text, streaming
+   output and virtualized rows keep their position throughout. */
+:root {
+  --motion-settle: cubic-bezier(.2, .72, .2, 1);
+  --motion-quick: 120ms;
+  --motion-panel: 180ms;
+}
+
+.fyby-app-shell .message-byline .message-avatar { flex: none; }
+.fyby-app-shell .message-byline .message-avatar > img { scale: 1; }
+
+.theme-picker { min-width: 0; }
+.theme-picker__options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .45rem; }
+.theme-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  padding: .5rem .65rem;
+  border-radius: var(--fb-radius-control);
+  font-weight: 600;
+  color: var(--fb-ink-secondary);
+  cursor: pointer;
+}
+.theme-choice input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+.theme-choice:has(input:focus-visible) { outline: var(--fb-focus-width) solid var(--fb-gold); outline-offset: var(--fb-focus-offset); }
+.theme-choice__sample { width: 1.5rem; height: 1.5rem; flex: none; border-radius: var(--fb-radius-small); }
+.theme-choice__sample[data-sample="dark"] { background: #191514 url('../../assets/carpet/gabbeh-natural.webp') center / 55px; }
+.theme-choice__sample[data-sample="light"] { background: #e7ddc8 url('../../assets/carpet/gabbeh-ivory-natural.webp') center / 55px; }
+.theme-choice__sample[data-sample="plain"] { background: #000; border: 1px solid var(--fyby-thread-coral); }
+.theme-choice__check { margin-inline-start: auto; opacity: 0; }
+.theme-choice[data-active] { color: var(--fb-ink-primary); background-color: var(--fb-surface-hover); }
+.theme-choice[data-active] .theme-choice__check { opacity: 1; }
+html:not(.plain) .theme-choice[data-active]::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  border: 1px solid transparent; border-image: var(--stitch-frame-image) 30 / 8px / 0 round;
+}
+html.plain .theme-choice { border: 1px solid var(--fb-border-strong); }
+html.plain .theme-choice[data-active] { border-color: var(--fb-gold); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .fyby-app-shell .fyby-dialog[open] {
+    transition: opacity var(--motion-panel) var(--motion-settle), translate var(--motion-panel) var(--motion-settle);
+    opacity: 1; translate: 0 0;
+  }
+  .fyby-app-shell .fyby-dialog[open]::backdrop { opacity: 1; transition: opacity var(--motion-panel) ease-out; }
+  @starting-style {
+    .fyby-app-shell .fyby-dialog[open] { opacity: 0; translate: 0 6px; }
+    .fyby-app-shell .fyby-dialog[open]::backdrop { opacity: 0; }
+  }
+  .fyby-app-shell .fyby-dialog[open][data-closing] {
+    opacity: 0; translate: 0 3px; transition-duration: var(--dialog-exit); pointer-events: none;
+  }
+  .fyby-app-shell .fyby-dialog[open][data-closing]::backdrop { opacity: 0; transition-duration: var(--dialog-exit); }
+  .fyby-app-shell .writing-tools {
+    opacity: 0; translate: 0 -3px;
+    transition: opacity var(--motion-quick) ease-out, translate var(--motion-quick) var(--motion-settle),
+      display var(--motion-quick) allow-discrete, overlay var(--motion-quick) allow-discrete;
+  }
+  .fyby-app-shell .writing-tools:popover-open { opacity: 1; translate: 0 0; }
+  @starting-style { .fyby-app-shell .writing-tools:popover-open { opacity: 0; translate: 0 -3px; } }
+  .fyby-app-shell .studio-toast { animation: fyby-notice-in 150ms var(--motion-settle); }
+  @keyframes fyby-notice-in { from { opacity: 0; translate: 0 4px; } }
+  .fyby-app-shell .carpet-background::after, .fyby-app-shell .carpet-background__hem { transition-duration: 270ms; transition-timing-function: var(--motion-settle); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fyby-app-shell :is(.fyby-dialog, .fyby-enter, .fyby-rise, .studio-toast, .conversation-drawer, .writing-tools) { animation: none; transition: none; }
+  .fyby-app-shell .carpet-background::after, .fyby-app-shell .carpet-background__hem { transition: none; }
+}

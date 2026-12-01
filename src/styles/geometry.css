@@ -1,0 +1,32 @@
+/* Shared geometry for Tailwind utilities, authored styles and the carpet frames.
+   Percent-based shapes retain their silhouette as their hit area changes. */
+:root {
+  --fb-radius-trim: .125rem;
+  --fb-radius-tag: .25rem;
+  --fb-radius-small: .375rem;
+  --fb-radius-control: .5rem;
+  --fb-radius-field: .625rem;
+  --fb-radius-card: .75rem;
+  --fb-radius-popover: .875rem;
+  --fb-radius-panel: 1rem;
+  --fb-radius-large: 1.5rem;
+  --fb-radius-dialog: clamp(1rem, 2vmin, 1.4375rem);
+  --fb-radius-composer: clamp(.9375rem, 2.1vw, 1.5rem);
+  --fb-radius-pill: 9999px;
+  --fb-radius-circle: 50%;
+  --fb-radius-send-key: 25%;
+  --fb-focus-width: 2px;
+  --fb-focus-offset: 2px;
+  --fb-hit-compact: 2.75rem;
+  --fb-row-inset: .375rem;
+  --fb-stitch-fine: .5px;
+  --fb-stitch-field-focus: 1px;
+  --fb-stitch-inset: 1px;
+  --fb-stitch-ink: #b76b34;
+  --fb-stitch-wash: rgb(183 107 52 / 11%);
+}
+
+html.light {
+  --fb-stitch-ink: #85451e;
+  --fb-stitch-wash: rgb(133 69 30 / 7%);
+}

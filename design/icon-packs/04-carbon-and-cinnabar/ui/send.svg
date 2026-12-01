@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Send</title>
+  <defs>
+    <pattern id="inlay" patternUnits="userSpaceOnUse" width="6" height="8"><path d="m0 8 3-2.3m1.6-1.1 1.4-1" fill="none" stroke="#F2D8B2" stroke-width=".45" opacity=".68"/></pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="square">
+    <path d="m2.1 16.6 5.2-4.2L3.4 4.2q4.4 1.1 10.2 7l4.2-.9q1.9-2.2 3.2.4l1.1.8-2.8.9Q13.4 17.1 6 19l2.2-3.2Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.5"/>
+    <path d="m2.1 16.6 5.2-4.2L3.4 4.2q4.4 1.1 10.2 7l4.2-.9q1.9-2.2 3.2.4l1.1.8-2.8.9Q13.4 17.1 6 19l2.2-3.2Z" fill="#9C3028" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="1.05"/>
+    <path d="m2.1 16.6 5.2-4.2L3.4 4.2q4.4 1.1 10.2 7l4.2-.9q1.9-2.2 3.2.4l1.1.8-2.8.9Q13.4 17.1 6 19l2.2-3.2Z" fill="url(#inlay)" fill-rule="evenodd"/>
+    <path d="M4.7 5.4q6.2 3.2 9.4 6.9L9.9 11Z" fill="#F2D8B2"/>
+    <path d="M8 16.8q6.2-1.8 10.5-4.6" fill="none" stroke="#F3DCB3" stroke-width="1"/>
+  </g>
+</svg>

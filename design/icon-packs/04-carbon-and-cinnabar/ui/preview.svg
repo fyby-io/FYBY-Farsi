@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Preview</title>
+  <defs>
+    <pattern id="material" patternUnits="userSpaceOnUse" width="5.1" height="5.1">
+      <rect width="5.1" height="5.1" fill="#BD4531"/>
+      <path d="m-.5 4.2 3-2.1m1.1-.9 1.7-1.1" stroke="#EDC09B" stroke-width=".52"/>
+    </pattern>
+  </defs>
+  <g stroke-linejoin="bevel" stroke-linecap="square">
+    <path d="M9.4 7.9 16.3 12 9.4 16.1Z" fill="#331C1D" fill-rule="evenodd" stroke="#331C1D" stroke-width="2.15"/>
+    <path d="M4.8 4.6H19.2L21 6.4V17.6L19.2 19.4H4.8L3 17.6V6.4Z" fill="none" stroke="#331C1D" stroke-width="4"/>
+    <path d="M9.4 7.9 16.3 12 9.4 16.1Z" fill="url(#material)" fill-rule="evenodd" stroke="#F3DCB3" stroke-width="0.8"/>
+    <path d="M4.8 4.6H19.2L21 6.4V17.6L19.2 19.4H4.8L3 17.6V6.4Z" fill="none" stroke="#F3DCB3" stroke-width="2.45"/>
+    <path d="M4.8 4.6H19.2L21 6.4V17.6L19.2 19.4H4.8L3 17.6V6.4Z" fill="none" stroke="url(#material)" stroke-width="1.28"/>
+  </g>
+</svg>

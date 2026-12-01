@@ -1,0 +1,226 @@
+.fyby-app-shell {
+  --carpet-gutter: clamp(10px, 2.3vmin, 27px);
+  --carpet-radius: 0px;
+  --reading-width: 52rem;
+  width: 100%;
+  height: 100dvh;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  overflow: hidden;
+  gap: clamp(8px, 1vw, 18px);
+  padding: var(--carpet-gutter) max(var(--carpet-gutter), env(safe-area-inset-right))
+    max(var(--carpet-gutter), env(safe-area-inset-bottom)) max(var(--carpet-gutter), env(safe-area-inset-left));
+  padding-top: max(var(--carpet-gutter), env(safe-area-inset-top));
+  color: var(--fb-ink-primary);
+}
+.fyby-app-shell > .carpet-background { z-index: -1; border-radius: 0; }
+/* The frame atlas and the welcome layout share a physical scale. The compact
+   layout clears the end caps horizontally at the top and vertically below
+   the composer, so the typing line can still use almost the full width. */
+.fyby-app-shell[data-scene=welcome] {
+  --welcome-frame-unit: min(calc(19vw / 564), calc(100dvh / 1436));
+  --welcome-corner-width: calc(564 * var(--welcome-frame-unit));
+  --welcome-corner-height: calc(652 * var(--welcome-frame-unit));
+  --welcome-cap-inset: max(0px, calc(var(--welcome-corner-width) + 8px - var(--carpet-gutter)));
+}
+.fyby-app-shell[data-scene=welcome] > .carpet-background::after {
+  --source-pixel: var(--welcome-frame-unit);
+}
+.fyby-app-shell[data-scene=welcome] .carpet-background__hem {
+  inset-inline: calc(520 * var(--welcome-frame-unit));
+}
+.studio-topbar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  margin-inline: clamp(10px, 4vmin, 35px);
+  justify-content: space-between;
+}
+.topbar-identity, .topbar-preferences {
+  display: flex; gap: 5px; align-items: center; min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--fb-gold-hairline);
+  border-radius: var(--fb-radius-card);
+  background: var(--fb-chrome-bg);
+  box-shadow: var(--fb-specular-top), 0 4px 14px #06030338;
+}
+.topbar-preferences { flex: none; }
+.topbar-title { padding-inline: 5px; min-width: 0; margin-inline-end: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; }
+.topbar-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .92rem; font-weight: 650; }
+.topbar-title button { display: inline-flex; align-items: center; gap: 5px; justify-self: start; min-width: 0; max-width: 100%; font-size: .73rem; color: var(--fb-ink-secondary); }
+.topbar-title button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-title i, .sidebar-tool i { inline-size: 6px; block-size: 6px; flex: none; border-radius: var(--fb-radius-circle); background: var(--fb-ink-muted); }
+.topbar-title i[data-ready="true"], .sidebar-tool i { background: var(--fb-turquoise-bright); }
+.topbar-title small { color: var(--fb-gold); }
+.topbar-tool, .topbar-language, .topbar-telemetry { display: grid; place-items: center; height: 36px; flex-shrink: 0; padding-inline: 8px; border-radius: var(--fb-radius-small); }
+.sidebar-toggle-glyph:dir(rtl) { transform: scaleX(-1); }
+.topbar-language { font-size: .82rem; }
+.topbar-telemetry { display: flex; gap: 6px; max-width: 200px; font-size: .75rem; color: var(--fb-ink-secondary); overflow: hidden; }
+.studio-topbar button:hover { background: var(--fb-surface-hover); }
+.sidebar-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sidebar-signature { font-family: var(--font-display); font-size: 1.9rem; line-height: 1.3; color: var(--fb-gold); }
+.sidebar-imprint { font-family: var(--font-mono); font-size: .66rem; letter-spacing: .18em; color: var(--fb-ink-secondary); text-align: match-parent; }
+.sidebar-empty { display: grid; justify-items: center; gap: 10px; margin-block: 18px; padding: 12px 6px; color: var(--fb-ink-secondary); font-size: .81rem; }
+.sidebar-tool { width: 100%; display: flex; align-items: center; gap: 12px; text-align: start; padding: 4px 8px; border-radius: var(--fb-radius-control); font-size: .84rem; }
+.sidebar-tool i { margin-inline-start: auto; }
+.sidebar-mode { text-align: center; padding-top: 5px; font-size: .71rem; color: var(--fb-ink-muted); }
+.history-actions { display: flex; flex: none; gap: 2px; align-items: center; }
+@media (hover: hover) and (pointer: fine) {
+  .history-actions { opacity: 0; }
+  .group:hover > .history-actions, .group:focus-within > .history-actions { opacity: 1; }
+}
+@media (max-width: 820px) { .topbar-telemetry { display: none; } }
+@media (max-height: 560px) {
+  .sidebar-content { overflow-y: auto; overscroll-behavior: contain; }
+  .sidebar-history { min-height: 82px; max-height: 135px; flex: 1 0 82px; }
+  .sidebar-tool > .art-mount { width: 25px !important; height: 25px !important; }
+}
+
+.fyby-user-bubble[data-editing="true"] { width: min(100%, 32rem); }
+.fyby-user-bubble, .fyby-assistant-bubble, .fyby-prose { overflow-wrap: anywhere; }
+.fyby-prose > div:not(.fyby-thinking-block) { min-width: 0; max-width: 100%; overflow-x: auto; }
+.fyby-prose code:not(pre code) { max-width: 100%; }
+.fyby-prose .fyby-code-card pre { overflow-wrap: normal; }
+.fyby-user-bubble button, .fyby-assistant-bubble button { min-height: 32px; min-width: 32px; }
+@media (pointer: coarse) {
+  .history-actions button, .fyby-user-bubble button, .fyby-assistant-bubble button { min-height: 38px; min-width: 38px; }
+}
+
+.studio-welcome { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.welcome-page {
+  min-height: 100%;
+  inline-size: min(100%, var(--reading-width));
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  padding-inline: clamp(3px, .8vw, 14px);
+}
+.welcome-crest {
+  position: relative;
+  flex: 1 0 clamp(115px, 23dvh, 220px);
+  margin: clamp(3px, 1.2dvh, 13px) 0;
+}
+.welcome-crest img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.welcome-library, .studio-composer {
+  border: 1px solid var(--fb-gold-hairline);
+  border-radius: var(--fb-radius-popover);
+  background: var(--fb-card-bg);
+  box-shadow: var(--fb-specular-top), 0 6px 24px #0904035c;
+}
+.welcome-library { overflow: hidden; }
+.welcome-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 16px; }
+.welcome-tools h2 { font-size: 1.05rem; font-weight: 650; color: var(--fb-ink-primary); }
+.welcome-shortcuts { display: flex; align-items: center; gap: 10px; }
+.welcome-shortcuts button, .composer-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.welcome-shortcuts button { min-height: 34px; border-radius: var(--fb-radius-tag); color: var(--fb-gold); font-size: .77rem; }
+.welcome-shortcuts button:hover, .composer-model:hover, .composer-voice:hover { background: var(--fb-surface-hover); }
+.welcome-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.welcome-starter { position: relative; display: flex; align-items: center; min-width: 0; text-align: start; gap: 12px; padding: 12px 16px; border-block-start: 1px solid var(--fb-border-subtle); }
+.welcome-starter:nth-child(even) { border-inline-start: 1px solid var(--fb-border-subtle); }
+.welcome-starter:hover, .welcome-starter:focus-visible { background-color: var(--fb-surface-hover); }
+.starter-copy { display: grid; gap: 3px; min-width: 0; }
+.starter-copy strong { color: var(--fb-ink-primary); font-size: .88rem; font-weight: 650; line-height: 1.55; }
+.starter-copy > span { color: var(--fb-ink-secondary); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .75rem; }
+.studio-composer-wrap { flex: none; width: min(100%, var(--reading-width)); margin-inline: auto; padding: clamp(6px, 1dvh, 12px) clamp(3px, .8vw, 14px) 0; }
+.studio-composer { padding: 9px 12px 8px; background: var(--fb-modal-bg); }
+.studio-composer:focus-within { border-color: var(--fb-gold-active); }
+.studio-composer textarea { display: block; width: 100%; height: 1.75rem; max-height: min(24dvh, 10.5rem); padding: 0 4px; resize: none; overflow-y: auto; background: transparent; font-size: 1rem; line-height: 1.75rem; }
+.studio-composer textarea::placeholder { color: var(--fb-ink-muted); }
+.composer-controls { display: flex; gap: 6px; align-items: center; padding-block-start: 5px; }
+.composer-controls button { min-height: 34px; min-width: 0; padding-inline: 9px; border-radius: var(--fb-radius-small); font-size: .77rem; }
+.composer-model { max-width: 60%; color: var(--fb-ink-secondary); }
+.composer-model > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.composer-model small { font-size: .69rem; color: var(--fb-gold); }
+.composer-voice { margin-inline-start: auto; color: var(--fb-ink-secondary); }
+.composer-voice[aria-pressed="true"] { color: var(--fb-turquoise-bright); background: var(--fb-turquoise-soft); }
+.composer-controls .composer-send { color: #fff2dc; font-weight: 650; background: linear-gradient(#882b36, #641424); border: 1px solid #c998648a; padding-inline: 14px; }
+.composer-send:enabled:hover { filter: brightness(1.18); }
+.composer-send:disabled { background: var(--fb-surface-hover); color: var(--fb-ink-muted); border-color: var(--fb-border-subtle); }
+.studio-toasts { position: fixed; z-index: 60; inset-inline-end: max(14px, 2vmin); inset-block-end: max(12px, env(safe-area-inset-bottom)); width: min(23rem, calc(100vw - 28px)); display: grid; gap: 6px; pointer-events: none; }
+.studio-toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: .85rem; border-radius: var(--fb-radius-control); }
+.studio-toast > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.studio-toast button { padding: 8px; }
+.fyby-app-shell :is(button, input, select, textarea, a):focus-visible { outline: var(--fb-focus-width) solid var(--fb-gold); outline-offset: var(--fb-focus-offset); }
+.welcome-starter:focus-visible, .studio-composer textarea:focus-visible { outline-offset: -2px; }
+@media (max-width: 600px) {
+  .welcome-crest img { width: min(100%, 82vw); margin-inline: auto; }
+  .welcome-tools { padding: 7px 9px; }
+  .welcome-tools h2 { font-size: .9rem; }
+  .welcome-shortcuts { gap: 7px; }
+  .welcome-shortcuts button { gap: 3px; font-size: .71rem; }
+  .welcome-shortcuts img { display: none; }
+  .welcome-starter { gap: 7px; padding: 10px 8px; }
+  .welcome-starter > .art-mount { width: 38px !important; height: 38px !important; }
+  .starter-copy strong { font-size: .79rem; }
+  .starter-copy > span { display: none; }
+  .studio-composer { padding: 7px 8px; }
+  .composer-voice > span { display: none; }
+  .composer-controls button { min-height: 36px; }
+}
+@media (max-height: 520px) {
+  .welcome-crest { flex-basis: 95px; margin-block: 4px; }
+  .welcome-starter { padding-block: 5px; }
+  .studio-toasts { inset-block-end: 6px; }
+}
+
+@media (min-width: 60rem) {
+  .fyby-app-shell > #fyby-sidebar {
+    width: clamp(15rem, 20vw, 18rem);
+    height: calc(100% - 2 * clamp(10px, 3.5vmin, 38px));
+    align-self: center;
+    margin-inline-start: clamp(5px, 1.3vmin, 16px);
+  }
+  /* At welcome scale the outer roses occupy the corners. Put navigation and
+     type in the open field, leaving the full floral layout visible behind them. */
+  .fyby-app-shell[data-scene=welcome] > #fyby-sidebar[data-tray-finish=carpet] {
+    height: min(78%, max(32rem, 60vh));
+    margin-inline-start: min(14.3vw, 20vh);
+    width: clamp(13.5rem, 17.5vw, 16rem);
+  }
+  .fyby-app-shell[data-scene=welcome] > main {
+    margin-inline: var(--welcome-cap-inset);
+  }
+  .fyby-app-shell[data-scene=welcome]:has(> #fyby-sidebar:not([inert])) > main {
+    margin-inline-start: 0;
+  }
+  .fyby-app-shell[data-scene=welcome]:has(> #fyby-sidebar[data-tray-finish=carpet]:not([inert])) .welcome-library {
+    margin-inline: 0;
+  }
+  .fyby-app-shell[data-scene=welcome] .studio-topbar {
+    margin-inline: 0;
+  }
+}
+@media (max-width:600px) {
+  .welcome-tools { padding-inline: 19px; }
+}
+@media (width < 60rem), (max-width: 64rem) and (max-height: 35rem) {
+  .fyby-app-shell[data-scene=welcome] {
+    --welcome-frame-unit: min(calc(16vw / 564), calc(14dvh / 652));
+    --welcome-rail-inset: max(6px, calc(134 * var(--welcome-frame-unit) + 11px - var(--carpet-gutter)));
+  }
+  .fyby-app-shell[data-scene=welcome] > main {
+    margin-inline: 0;
+  }
+  .fyby-app-shell[data-scene=welcome] .studio-topbar {
+    margin-inline: var(--welcome-cap-inset);
+  }
+  .fyby-app-shell[data-scene=welcome] .welcome-page,
+  .fyby-app-shell[data-scene=welcome] .studio-composer-wrap {
+    width: min(var(--reading-width), calc(100% - 2 * var(--welcome-rail-inset)));
+    margin-inline: auto;
+  }
+  .fyby-app-shell[data-scene=welcome] .studio-composer-wrap {
+    padding-block-end: max(5px, calc(var(--welcome-corner-height) + 7px - var(--carpet-gutter)));
+  }
+}
+@media (min-width: 36rem) and (max-width: 64rem) and (max-height: 35rem) and (orientation: landscape) {
+  .welcome-crest { flex-basis: clamp(64px, 18dvh, 95px); margin-block: 3px; }
+  .welcome-starters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .welcome-starter { gap: 8px; padding-inline: 8px; }
+  .welcome-starter > .art-mount { width: 36px !important; height: 36px !important; }
+  .starter-copy > span { display: none; }
+}

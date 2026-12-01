@@ -1,0 +1,46 @@
+/* The mobile drawer leaves the native modal state on dismissal. The discrete
+   display and overlay transitions keep the outgoing pixels on the top layer. */
+@media (prefers-reduced-motion: no-preference) {
+  .fyby-app-shell > .conversation-drawer {
+    --drawer-rest: calc(-100% - 8px);
+    --drawer-time: 210ms;
+    --drawer-ease: cubic-bezier(.4, 0, .25, 1);
+    translate: var(--drawer-rest) 0;
+    transition: translate var(--drawer-time) var(--drawer-ease),
+      display var(--drawer-time) allow-discrete, overlay var(--drawer-time) allow-discrete;
+  }
+  .fyby-app-shell > .conversation-drawer:dir(rtl) { --drawer-rest: calc(100% + 8px); }
+  .fyby-app-shell > .conversation-drawer[open] {
+    --drawer-time: 300ms;
+    --drawer-ease: cubic-bezier(.19, .83, .23, 1);
+    translate: 0 0;
+  }
+  .fyby-app-shell > .conversation-drawer::backdrop {
+    opacity: 0;
+    transition: opacity 210ms ease-out, display 210ms allow-discrete, overlay 210ms allow-discrete;
+  }
+  .fyby-app-shell > .conversation-drawer[open]::backdrop { opacity: 1; }
+  .fyby-app-shell > .conversation-drawer:not([open]),
+  .fyby-app-shell > .conversation-drawer:not([open])::backdrop { pointer-events: none; }
+  @starting-style {
+    .fyby-app-shell > .conversation-drawer[open] { translate: var(--drawer-rest) 0; }
+    .fyby-app-shell > .conversation-drawer[open]::backdrop { opacity: 0; }
+  }
+}
+
+@media (min-width: 60rem) and (prefers-reduced-motion: no-preference) {
+  /* The carpet welcome has a larger inset on the side freed by the rail.
+     Match its curve to the rail travel so the reading area expands steadily. */
+  .fyby-app-shell[data-scene=welcome] {
+    --rail-layout-duration: 300ms;
+    --rail-layout-ease: cubic-bezier(.19, .83, .23, 1);
+  }
+  .fyby-app-shell[data-scene=welcome]:has(> #fyby-sidebar[inert]) {
+    --rail-layout-duration: 240ms;
+    --rail-layout-ease: cubic-bezier(.42, 0, .22, 1);
+  }
+  .fyby-app-shell[data-scene=welcome] > main,
+  .fyby-app-shell[data-scene=welcome] .welcome-library {
+    transition: margin-inline var(--rail-layout-duration) var(--rail-layout-ease);
+  }
+}

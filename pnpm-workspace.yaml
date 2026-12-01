@@ -1,0 +1,4 @@
+minimumReleaseAgeExclude:
+  - '@tauri-apps/api@2.13.0'
+allowBuilds:
+  esbuild: true

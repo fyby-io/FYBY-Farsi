@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in FYBY Farsi
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **FYBY Farsi (فای بای فارسی)**! Please include your platform and GPU/model details below so we can reproduce the issue quickly.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System & Architecture
+      options:
+        - Windows x64
+        - macOS Apple Silicon (arm64)
+        - macOS Intel (x64)
+        - Building from source (Linux / other)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: FYBY Version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware & Model (if applicable)
+      placeholder: e.g. RTX 4070 12 GB (Vulkan/CUDA), Apple M3 Pro 18 GB, Qwen3-14B-Q4_K_M.gguf
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open FYBY...
+        2. Go to...
+        3. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Message or Logs
+      description: Paste any error card text or console output (please remove any personal API keys).
+      render: text

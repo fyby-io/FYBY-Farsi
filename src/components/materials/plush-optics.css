@@ -1,0 +1,34 @@
+/* Increase the artwork inside its existing slot. Individual scale composes
+   with directional mirroring, icon rotation, and the plush contact shadow. */
+[data-control-finish] {
+  --plush-enlargement: 1.2432;
+}
+[data-control-finish=plush] {
+  --glyph-scale: calc(1.13 * var(--plush-enlargement));
+}
+[data-control-finish=flat] {
+  --glyph-scale: calc(.90 * var(--plush-enlargement));
+}
+[data-control-finish=mounted] {
+  --glyph-scale: var(--plush-enlargement);
+}
+
+/* Action glyphs already have a finish-specific scale in on-cloth.css. Their
+   more specific selector applies the combined scale defined above. */
+.fyby-app-shell :where(.pack-glyph, .art-mount > img, .composer-send > img) {
+  scale: var(--plush-enlargement, 1);
+}
+
+/* Phone keys already have room around the illustration. On a desktop the
+   master fills the button, so extend its clickable area into the existing
+   composer padding without taking width from the text field. */
+@media (min-width: 601px) {
+  .fyby-app-shell .studio-composer .composer-send {
+    --key-art-width: clamp(46px, 6vw, 82px);
+    --key-hit-padding: calc(var(--key-art-width) * (var(--plush-enlargement) - 1) / 2);
+    box-sizing: content-box;
+    width: var(--key-art-width);
+    padding: var(--key-hit-padding);
+    margin: calc(0px - var(--key-hit-padding));
+  }
+}

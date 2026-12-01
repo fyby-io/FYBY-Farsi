@@ -1,0 +1,157 @@
+/* Plain dark welcome: pure pitch-black stage, no blooms or gradient type.
+   The obsidian-and-copper F mark sits beside crisp white type; starters are
+   sharp hairline cards whose border, background and icon warm on hover. */
+html.plain[data-theme=plain] .fyby-app-shell .studio-welcome {
+  position: relative;
+  isolation: isolate;
+  background: #000000;
+  container: welcome / inline-size;
+
+  & .welcome-page {
+    gap: clamp(1.25rem, 3.8dvh, 2.4rem);
+    padding-block: clamp(1.25rem, 3.8dvh, 2.5rem);
+  }
+
+  & .welcome-crest {
+    justify-content: center;
+    gap: .8rem;
+    color: #ffffff;
+    font-size: clamp(1.6rem, 3.3vw, 2.25rem);
+    font-weight: 700;
+    letter-spacing: -.01em;
+  }
+  & .welcome-crest .plain-symbol:not(img) { color: var(--plain-gold); filter: none; }
+  & .welcome-crest :is(.plain-symbol-img, img.plain-symbol, img[data-brand-role=symbol]) {
+    background: none;
+    mask: none;
+    -webkit-mask: none;
+    filter: none;
+    box-shadow: none;
+  }
+  & .welcome-crest > span:not(.plain-symbol) {
+    background: none;
+    color: #ffffff;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    text-shadow: none;
+  }
+
+  & .welcome-tools {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+    padding-block-end: .7rem;
+  }
+  & .welcome-tools h2 {
+    color: var(--plain-ink-secondary);
+    font-size: .9rem;
+    font-weight: 600;
+    line-height: 1.6;
+  }
+
+  & .welcome-shortcuts { flex-wrap: wrap; gap: .4rem; }
+  & .welcome-shortcuts button {
+    gap: .4rem;
+    padding-inline: .75rem;
+    min-height: 2.1rem;
+    border: 1px solid rgba(255, 255, 255, .13);
+    border-radius: var(--fb-radius-pill);
+    color: var(--plain-ink-secondary);
+    background: #08080a;
+    font-size: .8rem;
+    font-weight: 560;
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+  }
+  & .welcome-shortcuts button:active { transform: scale(.97); }
+  & .welcome-shortcuts .plain-glyph { width: .95rem; height: .95rem; color: var(--plain-ink-icon); transition: color 140ms ease; }
+
+  & .welcome-starters { gap: .6rem; }
+  & .welcome-starter, & .welcome-starter:nth-child(even) {
+    align-items: flex-start;
+    gap: .8rem;
+    padding: 1rem 1.05rem;
+    border: 1px solid rgba(255, 255, 255, .11);
+    border-radius: var(--radius);
+    background: #08080a;
+    box-shadow: none;
+    transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+  }
+  & .welcome-starter:active { transform: scale(.985); }
+  /* Unboxed monochrome icon: no gold tile, no padding, no border */
+  & .welcome-starter .plain-glyph {
+    box-sizing: content-box;
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    padding: 0;
+    margin: .2rem 0 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--plain-ink-icon);
+    transition: color 160ms ease;
+  }
+
+  & .starter-copy { gap: .25rem; }
+  & .starter-copy strong {
+    color: #ffffff;
+    font-size: .95rem;
+    font-weight: 620;
+    line-height: 1.6;
+  }
+  & .starter-copy > span {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: .83rem;
+    line-height: 1.7;
+    color: var(--plain-ink-body);
+  }
+
+  @media (hover: hover) {
+    & .welcome-starter:enabled:hover {
+      background: #0e0e11;
+      border-color: rgba(255, 255, 255, .24);
+      box-shadow: none;
+      transform: none;
+    }
+    & .welcome-starter:enabled:hover .plain-glyph { color: var(--plain-gold); }
+    & .welcome-starter:enabled:hover .starter-copy > span { color: var(--plain-ink-secondary); }
+    & .welcome-shortcuts button:enabled:hover {
+      background: var(--plain-raised);
+      border-color: rgba(255, 255, 255, .24);
+      color: #ffffff;
+    }
+    & .welcome-shortcuts button:enabled:hover .plain-glyph { color: var(--plain-gold); }
+  }
+
+  @container welcome (max-width: 32rem) {
+    & .welcome-page { gap: 1.1rem; padding-block: 1rem; }
+    & .welcome-starter, & .welcome-starter:nth-child(even) { flex-direction: column; padding: .8rem; gap: .5rem; }
+  }
+
+  @media (max-height: 34rem) {
+    & .welcome-page { gap: .6rem; padding-block: .55rem; }
+    & .welcome-tools { padding-block-end: .4rem; }
+    & .welcome-starter, & .welcome-starter:nth-child(even) { flex-direction: row; align-items: center; padding: .55rem; gap: .55rem; }
+    & .welcome-starter .plain-glyph { margin: 0; }
+    & .starter-copy strong { font-size: .88rem; }
+    & .starter-copy > span { display: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & :is(.welcome-starter, .welcome-shortcuts button, .plain-glyph) { transition: none; }
+  }
+}
+
+@media (forced-colors: active) {
+  html.plain[data-theme=plain] .fyby-app-shell .studio-welcome .welcome-crest > span:not(.plain-symbol) {
+    -webkit-text-fill-color: CanvasText;
+    background: none;
+  }
+}

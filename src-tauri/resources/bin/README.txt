@@ -1,0 +1,27 @@
+Place bundled runtime sidecar binaries here before running `pnpm tauri build`,
+or populate this directory automatically using the platform sidecar scripts:
+
+- Windows x64: `.\scripts\fetch-sidecars.ps1` (or `pnpm build:win`)
+- macOS (Apple Silicon arm64 / Intel x64): `bash ./scripts/fetch-sidecars.sh [--arch arm64|x64]` (or `pnpm build:mac`)
+
+Bundled payloads:
+1. Local LLM Inference (llama.cpp):
+   - Windows: `llama-server.exe` + ggml / Vulkan / CPU runtime DLLs (`ggml.dll`, `ggml-base.dll`, `ggml-cpu-*.dll`, `ggml-vulkan.dll`, `llama.dll`, `llama-server-impl.dll`, `llama-common.dll`, etc.)
+   - macOS:   `llama-server` + Metal / CPU runtime `.dylib` libraries (`libllama*.dylib`, `libggml*.dylib`, `libllama-server-impl.dylib`, and `*.metal` if present)
+
+2. Local Persian TTS (zero-Python CPU-only Piper ONNX):
+   - Windows: `piper.exe`, `onnxruntime.dll`, `piper_phonemize.dll`, `espeak-ng.dll`, `libtashkeel_model.ort`, and `espeak-ng-data/`
+   - macOS:   `piper`, `libonnxruntime*.dylib`, `libpiper_phonemize*.dylib`, `libespeak-ng*.dylib`, `libtashkeel_model.ort`, and `espeak-ng-data/`
+   - FYBY automatically passes `--espeak_data` pointing to `espeak-ng-data/`.
+
+Runtime user data directories (relocatable via `FYBY_DATA_DIR`):
+- Windows default: `%LOCALAPPDATA%\FYBY\`
+- macOS default:   `~/Library/Application Support/FYBY/`
+
+Subdirectories inside the runtime data folder:
+- `bin/`            Local override directory for `llama-server(.exe)`, `piper(.exe)`, and `espeak-ng-data/`
+- `backends/cuda/`  Windows-only on-demand NVIDIA CUDA 12.4 pack (requires NVIDIA driver >= 550.54; no CUDA Toolkit needed):
+                    includes BOTH CUDA runtime DLLs (`cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`)
+                    AND the matching CUDA-compiled `llama-server.exe` + `ggml-cuda.dll` + `manifest.json`.
+                    Used exclusively when the CUDA backend is selected; Vulkan/CPU launches remain isolated.
+- `tts/`            Downloadable Persian ONNX voice models (`fa_IR-mana-medium`, `amir`, `ganji`, `gyro`).

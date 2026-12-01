@@ -1,0 +1,144 @@
+/* Direct controls on the carpet stay unboxed in both color themes and every control finish. */
+.conversation-rail {
+  --rail-ink: #fff6e9;
+  --rail-muted: #e1d4bf;
+  --rail-accent: #f6dca1;
+  position: relative;
+  isolation: isolate;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--rail-ink);
+}
+.conversation-rail > .rail-flow {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  padding: clamp(.75rem, 1.5vmin, 1.4rem) clamp(.6rem, 1.25vw, 1.4rem);
+  text-shadow: 0 1px 3px #120b08;
+}
+.conversation-rail :is(button, input) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.conversation-rail button { cursor: pointer; }
+.conversation-rail :is(input, button):focus-visible {
+  outline: var(--fb-focus-width) solid #fff0b9;
+  outline-offset: -1px;
+  border-radius: var(--fb-radius-tag);
+}
+.conversation-rail .rail-heading {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 3.2rem;
+  margin-bottom: clamp(.8rem, 2.2vh, 1.6rem);
+}
+.rail-brand { display: grid; line-height: 1; }
+.rail-brand span { color: var(--rail-accent); font: 400 1.75rem/1.3 var(--font-display); }
+.rail-brand bdi { color: var(--rail-muted); font: 600 .66rem/1.4 var(--font-mono); letter-spacing: .14em; text-align: start; }
+.conversation-rail .rail-close { display: grid; place-items: center; margin-inline-start: auto; width: 2.75rem; height: 2.75rem; }
+.conversation-rail .rail-link {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: .65rem;
+  width: 100%;
+  min-height: var(--fb-hit-compact);
+  padding: .25rem .2rem;
+  font-size: .9rem;
+  line-height: 1.45;
+}
+.conversation-rail .rail-new { font-weight: 700; }
+.conversation-rail :is(.rail-link, .rail-thread, .rail-result):is(:hover,:focus-visible) > span,
+.conversation-rail .rail-thread[aria-current] .rail-thread-title {
+  text-decoration: underline;
+  text-underline-offset: .24em;
+  text-decoration-thickness: 1px;
+}
+.rail-search { display: flex; flex: none; align-items: center; gap: .45rem; margin-block: .3rem .65rem; padding-inline: .2rem; }
+html:not(.plain) .conversation-rail :is(.rail-search, .rail-history-row, .rail-result) {
+  padding-inline: var(--fb-row-inset);
+}
+.conversation-rail .rail-search input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  min-height: 2.55rem;
+  padding-inline: .2rem;
+  color: var(--rail-ink);
+  font-size: .84rem;
+  appearance: none;
+}
+.rail-search input::placeholder { color: var(--rail-muted); opacity: 1; }
+.rail-search input::-webkit-search-cancel-button { display: none; }
+.rail-search button, .rail-history-actions button, .rail-rename button { display: grid; place-items: center; min-width: 2rem; min-height: 2.35rem; }
+.rail-history { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.rail-history ul, .rail-history li { list-style: none; margin: 0; padding: 0; }
+.rail-history-group + .rail-history-group { margin-top: 1.1rem; }
+.rail-history-group h2 { margin: .4rem .2rem .2rem; color: var(--rail-accent); font-size: .78rem; font-weight: 600; line-height: 1.5; }
+.rail-empty { margin: .45rem .25rem; color: var(--rail-muted); font-size: .85rem; line-height: 1.7; }
+.rail-history-row, .rail-rename { display: flex; align-items: center; gap: .15rem; min-width: 0; }
+.conversation-rail .rail-thread { display: flex; align-items: center; flex: 1; min-width: 0; min-height: 2.6rem; gap: .4rem; padding-inline: .2rem; color: var(--rail-muted); font-size: .85rem; }
+.rail-thread-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-rail .rail-thread[aria-current] { color: var(--rail-ink); font-weight: 700; }
+.rail-stars { display: inline-flex; flex: none; align-items: center; gap: 2px; font-size: .72rem; font-variant-numeric: tabular-nums; color: var(--rail-accent); }
+.rail-stream { color: var(--rail-accent); }
+.rail-history-actions { display: flex; flex: none; }
+@media (hover: hover) and (pointer: fine) {
+  .rail-history-actions { opacity: 0; max-width: 0; overflow: hidden; pointer-events: none; }
+  .rail-history-row:is(:hover,:focus-within) .rail-history-actions { opacity: 1; max-width: 12rem; pointer-events: auto; }
+}
+.rail-rename { width: 100%; }
+.conversation-rail .rail-rename input {
+  flex: 1; width: 0; min-width: 0; min-height: 2.5rem; padding: .25rem .2rem;
+  border-bottom: 1px solid var(--rail-accent); color: var(--rail-ink); font-size: .87rem;
+}
+.conversation-rail .rail-result { display: grid; gap: .1rem; width: 100%; padding: .4rem .2rem; min-height: var(--fb-hit-compact); font-size: .87rem; }
+.rail-result span, .rail-result small { overflow-wrap: anywhere; }
+.rail-result small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--rail-muted); font-size: .77rem; }
+.rail-tools { display: grid; flex: none; gap: .1rem; margin-top: clamp(.7rem, 1.7vh, 1.4rem); }
+.conversation-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline: 0 auto;
+  margin: 0;
+  padding: 0;
+  width: min(85vw, 19rem);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  background: #100c0a;
+  color: #fff6e9;
+}
+.conversation-drawer::backdrop { background: #050405a8; }
+.conversation-drawer .rail-flow {
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+}
+@media (pointer: coarse) {
+  .rail-history-actions button, .rail-rename button, .rail-search button { min-width: 2.5rem; min-height: var(--fb-hit-compact); }
+}
+@media (max-height: 560px) {
+  .conversation-rail > .rail-flow { overflow-y: auto; overscroll-behavior: contain; }
+  .rail-heading, .rail-tools { flex: none; }
+  .conversation-rail .rail-heading { margin-bottom: .35rem; }
+  .rail-search { margin-block: 0 .3rem; }
+  .rail-history { flex: 1 0 auto; min-height: 2.5rem; max-height: 34dvh; }
+  .rail-tools { margin-top: .4rem; }
+}

@@ -1,0 +1,231 @@
+/* Straight thread, bends and the circular binding come from the same
+   photographed composer welt. Transparent spaces expose the actual wool. */
+:root {
+  --stitch-run-h: url('../../assets/carpet/stitch-horizontal.webp');
+  --stitch-run-v: url('../../assets/carpet/stitch-vertical.webp');
+  --stitch-frame-image: url('../../assets/carpet/stitch-frame.webp');
+  --stitch-ring-image: url('../../assets/carpet/stitch-ring.webp');
+  --sewn-frame: var(--stitch-frame-image) 30 / 7px / 0 round;
+  --sewn-baseline: var(--stitch-run-h) left bottom / 66px 5px repeat-x;
+}
+
+/* Let the scroll container own its hit area and direction. Standard scrollbar
+   colors suppress image painting in Blink, so use them only in other engines.
+   In forced colors all three parts keep the platform's native rendering. */
+@media (forced-colors: none) {
+  @supports not selector(::-webkit-scrollbar) {
+    .fyby-app-shell { scrollbar-color: #ce967b #211c1a; }
+  }
+  @supports selector(::-webkit-scrollbar) {
+    .fyby-app-shell ::-webkit-scrollbar { width: 12px; height: 12px; }
+    .fyby-app-shell ::-webkit-scrollbar,
+    .fyby-app-shell ::-webkit-scrollbar-corner { background: transparent; }
+
+    .fyby-app-shell ::-webkit-scrollbar-track,
+    .fyby-app-shell ::-webkit-scrollbar-thumb {
+      background-position: center;
+    }
+    .fyby-app-shell ::-webkit-scrollbar-track {
+      --run-width: 4px;
+      --run-length: 56px;
+      --shade: linear-gradient(#100d0bc9, #100d0bc9);
+    }
+    .fyby-app-shell ::-webkit-scrollbar-thumb {
+      --run-width: 8px;
+      --run-length: 104px;
+      --shade: none;
+      border-radius: var(--fb-radius-small);
+    }
+    .fyby-app-shell ::-webkit-scrollbar-thumb:hover {
+      --run-width: 10px;
+      --run-length: 130px;
+    }
+    .fyby-app-shell ::-webkit-scrollbar-thumb:active {
+      --run-width: 12px;
+      --run-length: 120px;
+    }
+    .fyby-app-shell ::-webkit-scrollbar-thumb:vertical { min-height: 28px; }
+    .fyby-app-shell ::-webkit-scrollbar-thumb:horizontal { min-width: 28px; }
+    .fyby-app-shell ::-webkit-scrollbar-track:vertical,
+    .fyby-app-shell ::-webkit-scrollbar-thumb:vertical {
+      background-image: var(--shade), var(--stitch-run-v);
+      background-size: var(--run-width) var(--run-length);
+      background-repeat: repeat-y;
+    }
+    .fyby-app-shell ::-webkit-scrollbar-track:horizontal,
+    .fyby-app-shell ::-webkit-scrollbar-thumb:horizontal {
+      background-image: var(--shade), var(--stitch-run-h);
+      background-size: var(--run-length) var(--run-width);
+      background-repeat: repeat-x;
+    }
+  }
+}
+
+@media (forced-colors: none) {
+  .topbar-title,
+  .transcript-entry .fyby-user-bubble,
+  .fyby-app-shell .transcript-scroll .fyby-prose blockquote {
+    border-inline-start-color: transparent;
+    background: var(--stitch-run-v) left top / 5px 66px repeat-y;
+  }
+  :is(.topbar-title, .fyby-user-bubble, .fyby-prose blockquote):dir(rtl) {
+    background-position-x: right;
+  }
+  .fyby-app-shell .transcript-scroll .fyby-prose blockquote:dir(rtl) { background-position-x: right; }
+
+  /* The starter divider and the inset hover seam are independent layers. */
+  html:not(.plain) .welcome-starter,
+  html:not(.plain) .welcome-starter:nth-child(even) {
+    --compact-seam-top: 4px;
+    position: relative;
+    isolation: isolate;
+    border-block-start-color: transparent;
+    background: transparent;
+  }
+  html:not(.plain) .welcome-starter::before {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 0;
+    block-size: 3.5px;
+    background: var(--stitch-run-h) left top / 60px 3.5px repeat-x;
+    pointer-events: none;
+  }
+
+  /* A fractional CSS border rounds up on 1x screens. Paint the running
+     stitch at double size, then halve it to keep a genuine half-pixel seam. */
+  html:not(.plain) .fyby-app-shell .fine-stitch {
+    --compact-seam-radius: var(--fb-radius-control);
+    position: relative;
+    border-radius: var(--compact-seam-radius);
+  }
+  html:not(.plain) .fine-stitch::after {
+    content: '';
+    position: absolute;
+    left: var(--fb-stitch-inset);
+    top: var(--compact-seam-top, var(--fb-stitch-inset));
+    width: calc(200% - 4 * var(--fb-stitch-inset));
+    height: calc(200% - 2 * (var(--fb-stitch-inset) + var(--compact-seam-top, var(--fb-stitch-inset))));
+    border: calc(2 * var(--fb-stitch-fine)) dashed var(--fb-stitch-ink);
+    border-radius: calc(2 * (var(--compact-seam-radius) - var(--fb-stitch-inset)));
+    transform: scale(.5);
+    transform-origin: top left;
+    opacity: 0;
+    pointer-events: none;
+  }
+  html:not(.plain) .fine-stitch:is([data-active=true], :focus-within)::after { opacity: 1; }
+  html:not(.plain) .fine-stitch:has(> input:focus-visible)::after {
+    border-width: calc(2 * var(--fb-stitch-field-focus));
+  }
+  @media (hover: hover) and (pointer: fine) {
+    html:not(.plain) .fine-stitch:hover::after { opacity: 1; }
+    html:not(.plain) .fyby-app-shell .fine-stitch:hover { background-color: var(--fb-stitch-wash); }
+  }
+  .fyby-app-shell .transcript-scroll .fyby-prose th,
+  .fyby-app-shell .transcript-editor textarea,
+  .conversation-rail .rail-rename input {
+    border-block-end-color: transparent;
+    background: var(--sewn-baseline);
+  }
+  .fyby-app-shell .transcript-scroll .fyby-prose hr {
+    height: 4px;
+    background: var(--sewn-baseline);
+  }
+  .fyby-app-shell .transcript-scroll .fyby-prose tbody tr + tr td {
+    background: var(--stitch-run-h) left top / 52px 3px repeat-x;
+  }
+  .fyby-app-shell .fyby-prose a,
+  .conversation-rail .rail-link:is(:hover, :focus-visible) > span:not(.art-mount),
+  .conversation-rail .rail-thread[aria-current] .rail-thread-title {
+    text-decoration: none;
+    background: var(--sewn-baseline);
+    background-size: 52px 3px;
+    padding-bottom: 2px;
+  }
+  .fyby-app-shell :is(.message-actions button[aria-pressed=true], .topbar-preferences button:hover,
+      .message-actions button:enabled:hover, .studio-topbar button:enabled:hover) {
+    text-decoration: none;
+    background-image: var(--stitch-run-h);
+    background-size: 56px 4px;
+    background-position: bottom;
+    background-repeat: repeat-x;
+  }
+
+  .studio-composer:focus-within { box-shadow: none; }
+  .studio-composer:has(textarea:focus-visible)::before { filter: brightness(1.65); }
+  .studio-composer #fyby-stop-btn,
+  .material-swatch:not([data-control-finish], [data-detail-finish]),
+  html[data-control-finish=mounted] .fyby-app-shell :is(.topbar-tool, .topbar-language, .message-actions button),
+  :is(.material-preview, .material-swatch)[data-control-finish=mounted] .material-control {
+    border-color: transparent;
+    border-image: var(--sewn-frame);
+  }
+  .material-studio-scene { border-color: transparent; }
+  .material-studio-scene::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-image: var(--sewn-frame);
+    pointer-events: none;
+  }
+
+  [data-detail-finish=lacquer] { --art-rim: 0 2px 2px #0d09086e; --mount-binding: var(--stitch-ring-image); }
+  [data-detail-finish=enamel] { --mount-binding: none; }
+  .art-mount[data-framed]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--mount-binding, none) center / contain no-repeat;
+    pointer-events: none;
+  }
+  /* The plain sample is a lighter running stitch. The wider embroidered
+     sample and the inset of photographed silverwork stay separate choices. */
+  [data-trim-finish=plain] {
+    --rule-binding: none;
+    --rule-image: var(--stitch-run-h);
+    --rule-height: 3px;
+    --rule-size: 41px 3px;
+  }
+  [data-trim-finish=stitched] {
+    --rule-binding: none;
+    --rule-image: var(--stitch-run-h);
+    --rule-height: 5px;
+    --rule-size: 83px 5px;
+  }
+  [data-trim-finish=engraved] {
+    --rule-binding: var(--stitch-run-h);
+    --rule-height: 7px;
+  }
+  .metal-rule, .tray-inlay::before {
+    background-image: var(--rule-binding, none), var(--rule-binding, none), var(--rule-image);
+    background-position: center top, center bottom, center;
+    background-size: 46px 2.5px, 46px 2.5px, var(--rule-size);
+    background-repeat: repeat-x;
+  }
+
+  /* A border image can paint outside a native input without moving its text.
+     Hidden form inputs show the same ring on their visible label. */
+  :root .fyby-app-shell .fyby-dialog label:has(input:focus-visible),
+  :root .fyby-app-shell .fyby-dialog input.sr-only:focus-visible + span {
+    outline-color: transparent;
+  }
+  :root .fyby-app-shell :is(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible,
+  :root .fyby-app-shell label:has(input:is(.sr-only, [type=radio]):focus-visible) {
+    outline: var(--fb-focus-width) solid transparent !important;
+    box-shadow: none !important;
+    border-image: var(--stitch-frame-image) 30 / 9px / 2px round !important;
+  }
+  :root .fyby-app-shell .studio-composer textarea:focus-visible,
+  :root .fyby-app-shell .fine-stitch > input:focus-visible,
+  :root .fyby-app-shell label input:is(.sr-only, [type=radio]):focus-visible {
+    border-image: none !important;
+  }
+}
+@media (forced-colors: active) {
+  :root .fyby-app-shell :is(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible,
+  :root .fyby-app-shell label:has(input:is(.sr-only, [type=radio]):focus-visible) {
+    border-image: none !important;
+    outline: var(--fb-focus-width) solid Highlight !important;
+    outline-offset: 1px;
+  }
+}
