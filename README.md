@@ -44,7 +44,7 @@ Click your platform icon below to download the latest one-file installer directl
     <tr>
       <td align="center" width="33%">
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
-          <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="92" height="92" alt="Download FYBY Farsi for Windows" /><br />
+          <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="92" height="140" alt="Download FYBY Farsi for Windows" /><br />
           <strong>Download for Windows</strong>
         </a><br />
         <sub>Windows 10/11 (x64 NSIS)</sub><br />
@@ -53,7 +53,7 @@ Click your platform icon below to download the latest one-file installer directl
       </td>
       <td align="center" width="33%">
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
-          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="92" height="92" alt="Download FYBY Farsi for macOS Apple Silicon" /><br />
+          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="92" height="140" alt="Download FYBY Farsi for macOS Apple Silicon" /><br />
           <strong>Download for macOS (Apple Silicon)</strong>
         </a><br />
         <sub>macOS 11+ (M1 / M2 / M3 / M4 · arm64)</sub><br />
@@ -62,7 +62,7 @@ Click your platform icon below to download the latest one-file installer directl
       </td>
       <td align="center" width="33%">
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
-          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="92" height="92" alt="Download FYBY Farsi for macOS Intel" /><br />
+          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="92" height="140" alt="Download FYBY Farsi for macOS Intel" /><br />
           <strong>Download for macOS (Intel)</strong>
         </a><br />
         <sub>macOS 11+ (Intel x86_64)</sub><br />
