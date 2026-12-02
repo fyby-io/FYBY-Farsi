@@ -14,7 +14,7 @@
     <img alt="Official Website" src="https://img.shields.io/badge/Website-farsi.fyby.ai-B8864E?style=for-the-badge&labelColor=2B1B1D" />
   </a>
   <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest">
-    <img alt="Latest Release" src="https://img.shields.io/github/v/release/fyby-io/FYBY-Farsi?label=Release&color=8E1928&labelColor=2B1B1D&style=for-the-badge" />
+    <img alt="Latest Release" src="https://img.shields.io/github/v/release/fyby-io/FYBY-Farsi?sort=semver&label=Release&color=8E1928&labelColor=2B1B1D&style=for-the-badge" />
   </a>
   <a href="https://github.com/fyby-io/FYBY-Farsi/actions/workflows/windows-build.yml">
     <img alt="CI & Installers" src="https://img.shields.io/github/actions/workflow/status/fyby-io/FYBY-Farsi/windows-build.yml?label=Build%20%26%20Tests&labelColor=2B1B1D&style=for-the-badge" />
