@@ -6,29 +6,35 @@
 
 <p align="center">
   <strong>ایستگاه هوش مصنوعی آفلاین و فارسی‌محور برای ویندوز و مک</strong><br />
-  A Farsi-first, offline-capable desktop AI workstation for <strong>Windows</strong> and <strong>macOS</strong> — uniting local GGUF LLMs, multimodal vision, offline image generation, zero-embedding local document search, Persian speech-to-text &amp; text-to-speech, MCP tool servers, and live interactive artifacts in one native app.
+  A Farsi-first, offline-capable desktop AI workstation for <strong>Windows</strong> and <strong>macOS</strong> — built with <strong>Tauri v2</strong>, <strong>Rust</strong>, and <strong>React 19</strong>, uniting local GGUF LLMs, multimodal vision, offline image generation, zero-embedding local document search, Persian speech-to-text &amp; text-to-speech, MCP tool servers, and live interactive artifacts in one zero-Python native app.
 </p>
 
 <p align="center">
+  <a href="https://farsi.fyby.ai/">
+    <img alt="Official Website" src="https://img.shields.io/badge/Website-farsi.fyby.ai-B8864E?style=for-the-badge&labelColor=2B1B1D" />
+  </a>
   <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest">
-    <img alt="Latest Release" src="https://img.shields.io/github/v/release/fyby-io/FYBY-Farsi?label=Release&color=8E1928&style=for-the-badge" />
+    <img alt="Latest Release" src="https://img.shields.io/github/v/release/fyby-io/FYBY-Farsi?label=Release&color=8E1928&labelColor=2B1B1D&style=for-the-badge" />
   </a>
   <a href="https://github.com/fyby-io/FYBY-Farsi/actions/workflows/windows-build.yml">
-    <img alt="CI & Installers" src="https://img.shields.io/github/actions/workflow/status/fyby-io/FYBY-Farsi/windows-build.yml?label=Build%20%26%20Tests&color=1C6A75&style=for-the-badge" />
+    <img alt="CI & Installers" src="https://img.shields.io/github/actions/workflow/status/fyby-io/FYBY-Farsi/windows-build.yml?label=Build%20%26%20Tests&labelColor=2B1B1D&style=for-the-badge" />
   </a>
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20macOS%20arm64%20%26%20x64-B8864E?style=for-the-badge" />
-  <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Tauri%20v2%20%C2%B7%20Rust%20%C2%B7%20React%2019-2B1B1D?style=for-the-badge" />
+  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20macOS%20arm64%20%26%20x64-1C6A75?style=for-the-badge&labelColor=2B1B1D" />
+  <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Tauri%20v2%20%C2%B7%20Rust%20%C2%B7%20React%2019-5A2328?style=for-the-badge&labelColor=2B1B1D" />
   <a href="#license--brand-policy">
-    <img alt="License: Non-Commercial + Brand Protected" src="https://img.shields.io/badge/License-Non--Commercial%20%2B%20Brand%20Protected-8E1928?style=for-the-badge" />
+    <img alt="License: Non-Commercial + Brand Protected" src="https://img.shields.io/badge/License-Non--Commercial%20%2B%20Brand%20Protected-8E1928?style=for-the-badge&labelColor=2B1B1D" />
   </a>
 </p>
 
 <p align="center">
+  <a href="https://farsi.fyby.ai/">Website</a> &nbsp;·&nbsp;
   <a href="#download">Download</a> &nbsp;·&nbsp;
   <a href="#core-capabilities">Capabilities</a> &nbsp;·&nbsp;
-  <a href="#visual-identity-themes--icon-packs">Themes &amp; Icon Packs</a> &nbsp;·&nbsp;
-  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
-  <a href="#build-from-source">Build from Source</a> &nbsp;·&nbsp;
+  <a href="#bundled-engines--hardware-matrix">Engines &amp; Models</a> &nbsp;·&nbsp;
+  <a href="#visual-identity-themes--icon-packs">Themes &amp; Craft</a> &nbsp;·&nbsp;
+  <a href="#architecture--technical-overview">Architecture</a> &nbsp;·&nbsp;
+  <a href="#local-openai-compatible-api">Local API</a> &nbsp;·&nbsp;
+  <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
   <a href="#dedication">Dedication</a> &nbsp;·&nbsp;
   <a href="#license--brand-policy">License</a>
 </p>
@@ -37,37 +43,51 @@
 
 ## Download
 
-Click your platform icon below to download the latest one-file installer directly from [GitHub Releases](https://github.com/fyby-io/FYBY-Farsi/releases/latest). Every installer ships **zero-Python** with all core offline engines pre-bundled.
+Click your platform below to download the latest one-file installer directly from [GitHub Releases](https://github.com/fyby-io/FYBY-Farsi/releases/latest) (or visit **[farsi.fyby.ai](https://farsi.fyby.ai/)**). Every installer ships **zero-Python** with all core offline engines pre-bundled.
 
 <div align="center">
   <table>
     <tr>
-      <td align="center" width="33%">
+      <td align="center" valign="middle" width="270">
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
-          <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="92" height="170" alt="Download FYBY Farsi for Windows" /><br />
-          <strong>Download for Windows</strong>
+          <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="96" height="96" alt="Download FYBY Farsi for Windows" />
+        </a>
+      </td>
+      <td align="center" valign="middle" width="270">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Apple Silicon" />
+        </a>
+      </td>
+      <td align="center" valign="middle" width="270">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Intel" />
+        </a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="270">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+          <strong>Windows (x64)</strong>
         </a><br />
-        <sub>Windows 10/11 (x64 NSIS)</sub><br />
+        <sub>Windows 10 / 11 · NSIS Installer</sub><br />
         <sub><code>FYBY_0.1.0_x64-setup.exe</code></sub><br />
         <sub>Vulkan · CPU · Optional CUDA 12.4</sub>
       </td>
-      <td align="center" width="33%">
+      <td align="center" valign="top" width="270">
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
-          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="92" height="170" alt="Download FYBY Farsi for macOS Apple Silicon" /><br />
-          <strong>Download for macOS (Apple Silicon)</strong>
+          <strong>macOS (Apple Silicon)</strong>
         </a><br />
-        <sub>macOS 11+ (M1 / M2 / M3 / M4 · arm64)</sub><br />
+        <sub>macOS 11+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
         <sub><code>FYBY_0.1.0_aarch64.dmg</code></sub><br />
         <sub>Native Metal · Piper · Whisper · SD</sub>
       </td>
-      <td align="center" width="33%">
+      <td align="center" valign="top" width="270">
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
-          <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="92" height="170" alt="Download FYBY Farsi for macOS Intel" /><br />
-          <strong>Download for macOS (Intel)</strong>
+          <strong>macOS (Intel)</strong>
         </a><br />
-        <sub>macOS 11+ (Intel x86_64)</sub><br />
+        <sub>macOS 11+ · Intel (x86_64)</sub><br />
         <sub><code>FYBY_0.1.0_x64.dmg</code></sub><br />
-        <sub>Metal · CPU · Piper TTS</sub>
+        <sub>Metal · CPU · Piper ONNX TTS</sub>
       </td>
     </tr>
   </table>
@@ -80,23 +100,22 @@ Click your platform icon below to download the latest one-file installer directl
 </div>
 
 > [!TIP]
-> **All 4 offline engines come pre-bundled inside the installer** — no Python, no Conda, and no manual CLI setup required:
-> `llama-server` (`llama.cpp b12867`), native **Piper ONNX TTS** + `espeak-ng-data/`, **`whisper-cli`** (`whisper.cpp b5907`), and **`sd-cli`** (`stable-diffusion.cpp`). Just install, pick or import a model, and start working completely offline.
+> **Pre-bundled zero-Python offline engines:** Windows x64 and macOS Apple Silicon ship with all 4 native engines pre-bundled — `llama-server` (`llama.cpp b12867`), **Piper ONNX TTS** + `espeak-ng-data/`, **`whisper-cli`** STT, and **`sd-cli`** (`stable-diffusion.cpp master-1163-0915ceb`); macOS Intel ships with `llama-server` and Piper ONNX TTS pre-bundled (see the [Bundled Engines &amp; Hardware Matrix](#bundled-engines--hardware-matrix)). Install, pick or import a model, and work 100% offline.
 
 > [!NOTE]
-> - **Windows:** Per-user NSIS installer — no Administrator privileges required, featuring a Farsi/English language selector and HiDPI Plush Kashan artwork resampled via Win32 GDI+ `HighQualityBicubic`. NVIDIA GPU users can also install the verified **CUDA 12.4** pack in 1 click inside **Settings → Hardware**.
-> - **macOS Gatekeeper (Unsigned Community Build):** Open the `.dmg`, drag **`FYBY.app`** to **`Applications`**, then on first launch **right-click (or Control-click) `FYBY.app` → Open** (or allow under **System Settings → Privacy & Security → Open Anyway**).
+> - **Windows:** Per-user NSIS installer (`installMode: currentUser`) — no Administrator privileges required, featuring a Farsi/English language selector and HiDPI Plush Kashan artwork resampled via Win32 GDI+ `HighQualityBicubic`. NVIDIA GPU users (driver `>= 550.54`) can install the verified **CUDA 12.4** runtime pack in 1 click inside **Settings → Hardware**.
+> - **macOS Gatekeeper (Unsigned Community Build):** Open the `.dmg`, drag **`FYBY.app`** to **`Applications`**, then on first launch **right-click (or Control-click) `FYBY.app` → Open** (or approve under **System Settings → Privacy & Security → Open Anyway**).
 
 ---
 
 ## Why FYBY Farsi?
 
-Most AI desktop apps treat Persian as an afterthought — broken RTL punctuation, mangled bidi code blocks, Arabic `ك`/`ي` search misses, missing Persian voice engines, and cloud telemetry by default.
+Most AI desktop apps treat Persian as an afterthought — broken RTL punctuation, mangled bidi code blocks, Arabic `ك`/`ي` search misses, missing offline Persian voice engines, and cloud telemetry by default.
 
-**FYBY Farsi** is engineered from the ground up for **Persian-first and bilingual (`FA` ↔ `EN`)** local AI work:
+**FYBY Farsi** is engineered from the ground up for **Persian-first and bilingual (`FA` ↔ `EN`)** local AI workflows:
 
 > [!IMPORTANT]
-> **100% Local & Privacy-First by Default:** Your conversations, SQLite FTS5 index, knowledge collections, generated images, voice recordings, and models stay strictly on your machine. Loopback inference uses a `.no_proxy()` HTTP client so VPNs and system proxies never hijack local models, and optional **Privacy Web Search** is strictly **OFF** until you toggle it per message.
+> **100% Local & Privacy-First by Default:** Conversations, the SQLite FTS5 index, knowledge collections, generated images, voice recordings, and models stay strictly on your machine. Loopback inference uses a dedicated `.no_proxy()` HTTP client so active VPNs and system proxies (Clash, v2ray, etc.) never hijack local models, and opt-in **Privacy Web Search** stays strictly **OFF** until toggled per message.
 
 ---
 
@@ -104,32 +123,47 @@ Most AI desktop apps treat Persian as an afterthought — broken RTL punctuation
 
 | Workstation Pillar | What Ships Out of the Box |
 | --- | --- |
-| **Local LLMs & Vision (`llama.cpp`)** | Isolated `llama-server` (`b12867`) on **Apple Silicon Metal**, **Vulkan**, **NVIDIA CUDA 12.4**, and **CPU**; GGUF v2/v3 metadata + split-shard inspection; automatic VRAM fitting (`--fit on`) with hybrid SSM/`rs cache` headroom and a 3-step OOM recovery ladder; up to **4** multimodal vision images per turn (`mmproj` + remote vision). |
-| **Offline Image Studio (`Ctrl+Shift+I`)** | Powered by bundled **`stable-diffusion.cpp` (`sd-cli`)** & Apache-2.0 **`Z-Image-Turbo`** (`Q4_0`, `Q3_K` 6 GB VRAM, `Q6_K` studio) plus custom local GGUF/safetensors (`FLUX.2`, `Qwen-Image`). Includes 8-step 1024px generation, hardware auto-tuning, smart LLM VRAM handoff, AI Persian-to-English prompt enhancement, 7 style presets, SQLite gallery, and 1-click **"Discuss in Chat"**. |
-| **Zero-Embedding Local Knowledge Base (`Ctrl+Shift+K`)** | Index **PDF**, **DOCX**, **Markdown**, text, and entire local code folders with incremental SHA-256 re-sync and **0 MB VRAM overhead**. Persian-normalized SQLite **FTS5 BM25** (`ك→ک`, `ي→ی`, diacritic stripping, ZWNJ tolerance) with smart hybrid full-read/BM25 grounding and collapsible **Grounded Local Sources** citations. |
-| **Offline Persian Voice (STT + TTS · `Ctrl+Shift+V`)** | Pre-bundled **`whisper.cpp` (`whisper-cli`)** dictation (echo-free 16 kHz WebAudio capture, `whisper-large-v3-turbo-q5_0` recommended for Persian, pure UTF-8 output) paired with CPU-only **Piper ONNX TTS** (`Mana`, `Amir`, `Ganji`, `Gyro` voices) leaving 100% of GPU VRAM free for the LLM. |
-| **MCP Tool Client (`Ctrl+Shift+T`)** | Native JSON-RPC 2.0 **Model Context Protocol** client supporting local **`stdio`** servers (with Windows `.cmd`/`.bat`/`npx` shim handling & Job Object cleanup) and **Streamable HTTP / SSE**, 1-click Claude Desktop / Codex `mcpServers` JSON import, and mandatory human-in-the-loop **Approve & Run / Deny** cards. |
-| **Live Interactive Artifacts Canvas** | Every `html`, `svg`, and `mermaid` block gets a **Live Preview** split pane inside a strictly sandboxed `<iframe sandbox="allow-scripts">` with an air-gapped CSP (`default-src 'none'`), offline zero-CDN Mermaid renderer, Preview/Code toggle, Export, and Print/PDF. |
-| **Custom Assistants, Local API & Web Search** | 4 built-in Persian/bilingual personas + custom CRUD (`Ctrl+Shift+A`); opt-in loopback **OpenAI-Compatible API Server** (`127.0.0.1:1234/v1`) sharing the loaded model at **0 MB duplicate VRAM** for VS Code / Continue / scripts; opt-in **Privacy Web Search** (Open Zero-Key DDG + FA/EN Wikipedia, SearXNG, Brave, Tavily). |
-| **Persian Typography, Branching & LoRA Export** | Bundled offline **Vazirmatn**, **Gulzar**, and **JetBrains Mono** fonts; instant **FA (RTL) ↔ EN (LTR)** layout mirroring with Jalali (شمسی) / Gregorian dates; 60fps `rAF`-coalesced streaming; `<think>` reasoning disclosure blocks; conversation tree branching; Shiki syntax highlighting & KaTeX math; **ShareGPT / ChatML `.jsonl`** dataset export for Unsloth & `--lora` adapters. |
+| **Local LLMs & Vision (`llama.cpp`)** | Isolated `llama-server` (`b12867`) on **Apple Silicon Metal**, **Vulkan**, **NVIDIA CUDA 12.4**, and **CPU**; binary GGUF v1–v3 metadata + multi-shard (`*-00001-of-0000N.gguf`) inspection; automatic VRAM fitting (`--fit on`) with hybrid SSM/`rs cache` headroom (`1536 MiB`) and a 3-step OOM recovery ladder; up to **4** multimodal vision images per turn (`--mmproj` + remote vision). |
+| **Offline Image Studio (`Ctrl+Shift+I`)** | Powered by bundled **`stable-diffusion.cpp` (`sd-cli`)** & Apache-2.0 **`Z-Image-Turbo`** (`Q3_K` 6 GB VRAM, `Q4_0` default, `Q6_K` studio) sharing one `Qwen3-4B` text encoder and `ae.safetensors` VAE, plus custom local GGUF/safetensors (`FLUX.2`, `Qwen-Image`). Includes 8-step 1024px generation, `--diffusion-fa` / `--offload-to-cpu` / `--vae-tiling` auto-tuning, smart LLM VRAM handoff, AI Persian→English prompt enhancement, 7 style presets, SQLite gallery, and 1-click **"Discuss in Chat"**. |
+| **Zero-Embedding Local Knowledge Base (`Ctrl+Shift+K`)** | Index **PDF**, **DOCX**, **Markdown**, plain text, and entire local code folders with incremental SHA-256 re-sync and **0 MB VRAM overhead**. Persian-normalized SQLite **FTS5 BM25** (`ك→ک`, `ي→ی`, diacritic stripping, ZWNJ dual-form indexing) with hybrid full-read (`< 30%` context) / BM25 + neighbor expansion grounding and persisted collapsible **Grounded Local Sources** citations. |
+| **Offline Persian Voice (STT + TTS · `Ctrl+Shift+V`)** | Pre-bundled **`whisper.cpp` (`whisper-cli`)** dictation (echo-free 16 kHz mono PCM16 WebAudio capture, `whisper-large-v3-turbo-q5_0` recommended for Persian, pure UTF-8 `-otxt` output) paired with CPU-only **Piper ONNX TTS** (`Mana`, `Amir`, `Ganji`, `Gyro` voices, `ORT_DISABLE_CUDA=1`) leaving 100% of GPU VRAM free for the LLM. |
+| **MCP Tool Client (`Ctrl+Shift+T`)** | Native JSON-RPC 2.0 **Model Context Protocol** client supporting local **`stdio`** servers (with Windows `.cmd`/`.bat`/`npx` resolution & Win32 Job Object subtree cleanup) and **Streamable HTTP / SSE**, 1-click Claude Desktop / Codex `mcpServers` JSON import, and mandatory human-in-the-loop **Approve & Run / Deny** cards (with optional per-server read-only auto-approval). |
+| **Live Interactive Artifacts Canvas** | Every `html`, `svg`, and `mermaid` block gets a **Live Preview** split pane inside a strictly sandboxed `<iframe sandbox="allow-scripts">` with an air-gapped inner CSP (`default-src 'none'`, zero IPC/storage/network access), offline zero-CDN Mermaid renderer, Preview/Code toggle, Export, and Print/PDF. |
+| **Custom Assistants, Local API & Web Search** | 4 built-in Persian/bilingual personas + custom CRUD (`Ctrl+Shift+A`); opt-in loopback **OpenAI-Compatible API Server** (`127.0.0.1:1234/v1`) sharing the active model at **0 MB duplicate VRAM** for VS Code / Continue / scripts; opt-in **Privacy Web Search** (Open Zero-Key DDG + FA/EN Wikipedia, SearXNG, Brave, Tavily). |
+| **Persian Typography, Branching & LoRA Export** | Bundled offline **Vazirmatn**, **Gulzar**, and **JetBrains Mono** fonts; instant **FA (RTL) ↔ EN (LTR)** layout mirroring with offline Solar Hijri (Jalali / شمسی) & Gregorian dates; 60fps `rAF`-coalesced streaming; `<think>` reasoning disclosure blocks; `parent_id` conversation tree branching; zero-WASM Shiki syntax highlighting & KaTeX math; **ShareGPT / ChatML `.jsonl`** dataset export for Unsloth & `--lora` adapters. |
 
-### Shipped Feature Checklist
+---
 
-- [x] One-file zero-Python installers for Windows x64 (`.exe`) and macOS Apple Silicon (`arm64`) & Intel (`x64`) (`.dmg`)
-- [x] Three full-window themes (**Black carpet**, **Cream carpet**, **Plain dark**) + live A/B **Material Studio** + **5 handcrafted Persian icon packs**
-- [x] Automatic GPU VRAM fitting (`--fit on`), hybrid `rs cache` protection, and 3-step OOM recovery
-- [x] Offline **Image Studio** (`Z-Image-Turbo` via bundled `sd-cli`) with smart VRAM handoff
-- [x] **Zero-Embedding Local Knowledge Base** (PDF/DOCX/Markdown/code folders via Persian FTS5 BM25)
-- [x] Bundled offline **Whisper STT** + **Piper ONNX Persian TTS** (including native Apple Silicon `arm64` `piper1-gpl`)
-- [x] **MCP Tool Client** (`stdio` + Streamable HTTP) with per-call user approval
-- [x] Air-gapped **Live Interactive Artifacts** split canvas (`HTML`, `SVG`, offline `Mermaid`)
-- [x] Remote providers (**Ollama**, **LM Studio**, **OpenAI**, **Anthropic**, **OpenRouter**) + opt-in local `/v1` OpenAI proxy
+## Bundled Engines & Hardware Matrix
+
+### Pre-Bundled Sidecar Runtime Versions
+
+Every native binary is isolated in its own directory under `Contents/Resources/bin/` (macOS) or `resources/bin/` (Windows) so `ggml` shared libraries (`ggml*.dll` / `libggml*.dylib`) never conflict across engines:
+
+| Engine | Role | Pinned Release | Isolation Path | Windows (x64) | macOS (`arm64`) | macOS (`x64`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`llama-server`** | Local LLM + Vision (`mmproj`) | `llama.cpp b12867` | `bin/` | Vulkan + CPU *(CUDA 12.4 pack on-demand)* | Native Metal + CPU | Metal + CPU |
+| **`sd-cli`** | Offline Image Studio (`Z-Image-Turbo`) | `stable-diffusion.cpp master-1163-0915ceb` | `bin/sd/` | Vulkan + CPU | Native Metal + CPU | Local override (`backends/sd/`) |
+| **`whisper-cli`** | Offline Persian & Bilingual STT | `whisper.cpp b5907` | `bin/whisper/` | x64 CPU | Native `arm64` (Homebrew `whisper-cpp`) | Local override (`backends/whisper/`) |
+| **`piper`** | CPU-Only Persian ONNX TTS | `piper 2023.11.14-2` / `piper1-gpl a95d40d` | `bin/` + `espeak-ng-data/` | x64 CPU (`onnxruntime.dll`) | Native `arm64` (`piper1-gpl` + ORT `1.22.0`) | x64 CPU (`piper-phonemize 2023.11.14-4`) |
+
+### Curated Farsi Starter Model Catalog
+
+Download any starter model in 1 click inside **Models & Hardware** (`Ctrl+Shift+M`) with resumable `.part` downloads and SHA-256 verification, or import any local `.gguf` (including multi-part split shards, `--lora` adapters, and `mmproj` vision projectors):
+
+| Model | Params | Quant | Size | Min VRAM | Recommended RAM | Best For |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Qwen2.5-7B-Instruct** *(Recommended)* | 7.6B | `Q4_K_M` | ~4.4 GB | 6 GB | 16 GB | Balanced Persian prose, coding & technical analysis |
+| **Qwen2.5-3B-Instruct** | 3.1B | `Q4_K_M` | ~1.8 GB | 3 GB | 8 GB | 4 GB GPUs & fast CPU-only laptops |
+| **Gemma-3-4B-Instruct** | 4.3B | `Q4_K_M` | ~2.3 GB | 4 GB | 8 GB | Compact long-context & multimodal vision (`mmproj`) |
+| **Aya-Expanse-8B** | 8.0B | `Q4_K_M` | ~4.7 GB | 8 GB | 16 GB | Purpose-built multilingual & native Persian nuance |
+| **Gemma-2-9B-Instruct** | 9.2B | `Q4_K_M` | ~5.4 GB | 8 GB | 16 GB | Literary Persian writing, translation & summaries |
 
 ---
 
 ## Visual Identity, Themes & Icon Packs
 
-FYBY pairs a full-window responsive Persian carpet backdrop with **three complete themes**, an interactive **Material Studio** with live A/B comparison, and **5 handcrafted Persian icon packs** switchable instantly in **Settings → Appearance**.
+FYBY pairs a full-window responsive Persian carpet backdrop (real-time WebGL wool relief shader with raster fallbacks) with **three complete themes**, an interactive **Material Studio** with live A/B comparison, and **5 handcrafted Persian icon packs** switchable instantly in **Settings → Appearance**.
 
 ### Theme Gallery
 
@@ -159,29 +193,29 @@ Explore full design documentation: [Interface Previews](design/previews/README.m
 
 ---
 
-## Architecture
+## Architecture & Technical Overview
 
-FYBY is built as a single native **Tauri v2** desktop application with a **React 19 + TypeScript + Tailwind CSS v4** frontend communicating over Tauri IPC with an async **Rust** core managing SQLite and isolated local sidecars:
+FYBY is a single native **Tauri v2** desktop binary (`io.fyby.farsi`) pairing a **React 19 + TypeScript + Tailwind CSS v4 + Zustand** frontend with a **17-module async Rust core** (`Tokio` + `rusqlite` WAL + `reqwest`) exposing **90+ typed IPC commands** and managing SQLite and isolated local sidecars:
 
 ```mermaid
 flowchart LR
   subgraph UI["Frontend (React 19 · TypeScript · Tailwind v4 · Zustand)"]
-    Chat["Chat, Branching & 60fps Stream"]
-    Studio["Image Studio & Live Artifacts"]
-    Tools["Knowledge Base, Voice & MCP UI"]
+    Chat["Chat, Tree Branching & 60fps rAF Stream"]
+    Studio["Image Studio & Sandboxed Live Artifacts"]
+    Tools["Knowledge Base, Voice & MCP Approval UI"]
   end
 
   subgraph Core["Rust Core (Tauri v2 · Tokio · SQLite WAL + Persian FTS5)"]
-    IPC["Tauri IPC Commands & Event Streams"]
-    DB[("fyby.db\nChats · Profiles · FTS5")]
+    IPC["90+ Typed Tauri IPC Commands & Event Streams"]
+    DB[("fyby.db\nWAL · FTS5 BM25 · Branches")]
     HW["Hardware Probe\nDXGI / NVML / Metal · Auto-Fit"]
     Net["Dual HTTP Clients\nLoopback no_proxy + External"]
   end
 
-  subgraph Sidecars["Isolated Zero-Orphan Local Sidecars (127.0.0.1)"]
+  subgraph Sidecars["Isolated Zero-Orphan Sidecars (127.0.0.1)"]
     LLM["llama-server\nGGUF LLM + Vision mmproj"]
-    SD["sd-cli\nZ-Image-Turbo"]
-    STT["whisper-cli\nOffline Persian STT"]
+    SD["sd-cli\nZ-Image-Turbo (bin/sd/)"]
+    STT["whisper-cli\nPersian STT (bin/whisper/)"]
     TTS["piper\nCPU Persian ONNX TTS"]
   end
 
@@ -201,6 +235,41 @@ flowchart LR
   Net <--> Web
   IPC <--> MCP
   API --> LLM
+```
+
+### Engineering Highlights
+
+| Subsystem | Implementation Details |
+| --- | --- |
+| **Rust Core Modules (`src-tauri/src/`)** | Modular separation across `commands/` (`chat`, `hardware`, `models`, `tts`, `stt`, `imagegen`, `knowledge`, `mcp`, `assistants`, `settings`), `db/`, `hardware/` (`dxgi`, `nvml`, `cuda_pack`), `providers/` (`llama_cpp`, `openai_compat`), `sidecar/` (`job_object`), `normalization/` (`tts_preprocess`), `knowledge/`, `imagegen/`, `mcp/`, `stt/`, `tts/`, `websearch/`, and `api_server/`. |
+| **SQLite WAL & Persian FTS5** | Embedded `fyby.db` initialized with `PRAGMA journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL`, and `16 MB` page cache. Stores conversation trees (`parent_id`, `active_leaf_id`), `model_profiles`, `generated_images`, `message_attachments`, `knowledge_collections`/`documents`/`sections`, `mcp_servers`, `assistants`, and dual FTS5 virtual tables (`messages_fts`, `knowledge_sections_fts`) using `unicode61 remove_diacritics 2` over Persian-normalized, ZWNJ-tolerant text. |
+| **GPU Probe & VRAM Auto-Fit** | Probes adapters natively via Win32 **DXGI** + runtime **`nvml.dll`** (no CUDA Toolkit required) or macOS **`sysctl` / `system_profiler`** (Apple Silicon unified memory). Parses GGUF v1–v3 headers (`architecture`, `block_count`, `context_length`, hybrid SSM/DeltaNet `rs cache`), launches `llama-server` with `--fit on --fit-target <MiB>` (`1536 MiB` reserve for vision/hybrid models), and executes a **3-step startup VRAM OOM recovery ladder** (tight Auto-Fit + `q8_0` KV cache → layer-aware hybrid offload → safe CPU fallback). |
+| **Streaming & Frontend Performance** | Byte-buffered UTF-8 SSE parser accumulates raw bytes to `\n` before decoding (zero `U+FFFD` corruption when multi-byte Persian UTF-8 or ZWNJ `E2 80 8C` splits across TCP chunks) with a 180s prefill watchdog. Frontend `streamStore` coalesces tokens via `requestAnimationFrame` (~60fps) with bounded LRU caches (`200` prose HTML + `100` Shiki code blocks) and Persian/Arabic BPE-weighted token budgeting (~1.9 chars/token FA vs ~3.6 chars/token Latin). |
+| **Security & Sandboxing** | Strict Tauri CSP (`default-src 'self'`, loopback-only `connect-src`); air-gapped Live Artifacts `<iframe sandbox="allow-scripts">` with inner `default-src 'none'` CSP; per-launch 256-bit random sidecar `--api-key`; Win32 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` kernel subtree cleanup; API keys stored exclusively in local SQLite (never `localStorage`, redacted from JSON backups); explicit user approval for every MCP tool invocation. |
+
+---
+
+## Local OpenAI-Compatible API
+
+Enable the opt-in loopback proxy under **Settings → Hardware & Remote** to connect **VS Code**, **Continue**, **Cursor**, or Python research scripts directly to FYBY's already-loaded model at **0 MB duplicate VRAM**:
+
+- **Bind address:** `127.0.0.1:<port>` (strictly loopback, default `1234`, `4 MiB` max request size, CORS preflight enabled)
+- **Authentication:** Ephemeral Bearer key (`fyby-<uuid>`) verified on every request
+- **Endpoints:** `GET /v1/models` and streaming/non-streaming `POST /v1/chat/completions`
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:1234/v1",
+    api_key="fyby-your-ephemeral-key",
+)
+
+reply = client.chat.completions.create(
+    model="local-active-model",
+    messages=[{"role": "user", "content": "چکیدهٔ این مقاله را به فارسی روان بازنویسی کن"}],
+)
+print(reply.choices[0].message.content)
 ```
 
 ---
@@ -243,7 +312,7 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 | `fyby.db` | Embedded SQLite database (WAL mode, startup `PRAGMA quick_check` guard, Persian-normalized FTS5 search, conversation branches, model profiles, settings) |
 | `models/` | Downloaded &amp; locally imported `.gguf` models plus resumable `.part` / `.part.meta` state |
 | `loras/` | Custom GGUF LoRA adapters |
-| `backends/cuda/` | Optional on-demand Windows NVIDIA CUDA 12.4 runtime &amp; backend pack |
+| `backends/cuda/` | Optional on-demand Windows NVIDIA CUDA 12.4 runtime &amp; backend pack (`cudart64_12`, `cublas64_12`, `cublasLt64_12`, `ggml-cuda.dll`) |
 | `backends/sd/` | Optional user-local override for `stable-diffusion.cpp` (`sd-cli`, also pre-bundled in `bin/sd/`) |
 | `backends/whisper/` | Optional user-local override for `whisper.cpp` (`whisper-cli`, also pre-bundled in `bin/whisper/`) |
 | `image-models/` | Downloaded `Z-Image-Turbo` diffusion packs &amp; shared `Qwen3-4B` / `ae.safetensors` components |
@@ -259,11 +328,11 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 <summary><strong>Reliability, VRAM Safety &amp; Privacy Hardening Details</strong></summary>
 
 - **Zero-Orphan Process Lifecycle:** Local sidecars bind strictly to `127.0.0.1` with a per-launch 256-bit random `--api-key`. On Windows, every child process attaches to a **Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** so VRAM frees instantly even on crash; on macOS, bundled dylibs resolve cleanly from `Contents/Resources/bin/`.
-- **Automatic VRAM Auto-Fit &amp; OOM Recovery:** Inspects GGUF v2/v3 metadata (`architecture`, `block_count`, `context_length`, hybrid SSM/`rs cache` indicators), leverages `llama-server --fit on --fit-target <MiB>`, and runs a 3-step automatic startup OOM recovery ladder if VRAM is exhausted.
+- **Automatic VRAM Auto-Fit &amp; OOM Recovery:** Inspects GGUF v1–v3 metadata (`architecture`, `block_count`, `context_length`, hybrid SSM/`rs cache` indicators), leverages `llama-server --fit on --fit-target <MiB>`, and runs a 3-step automatic startup OOM recovery ladder if VRAM is exhausted.
 - **Byte-Buffered UTF-8 SSE Framing:** Buffers raw TCP bytes until `\n` before UTF-8 decoding — eliminating `U+FFFD` corruption when multi-byte Persian glyphs or ZWNJ (`E2 80 8C`) split across packet boundaries — with a 180s idle timeout for large prefills.
 - **Hardened Resumable Downloads:** Pre-flight disk space checks (`remaining + 512 MiB`), HuggingFace `X-Linked-ETag` SHA-256 verification across Xet-Bridge redirects, `If-Range` resume safety, Zip-Slip extraction guard, and 5× Windows Defender lock retry on atomic renames.
 - **Unicode Windows Paths:** Translates non-ASCII Windows paths (e.g., Persian usernames) via Win32 `GetShortPathNameW` before invoking native C++ sidecars.
-- **SQLite Integrity &amp; Secret Hygiene:** Automatic corruption quarantine on startup, hot `VACUUM INTO` SQLite backups, secret-redacted JSON backups, and zero plaintext API keys in `localStorage`.
+- **SQLite Integrity &amp; Secret Hygiene:** Automatic corruption quarantine on startup (`PRAGMA quick_check(1)`), hot `VACUUM INTO` SQLite backups, secret-redacted JSON backups, monitor-clamped window geometry restoration (`>= 120×80px` intersection), and zero plaintext API keys in `localStorage`.
 
 </details>
 
@@ -288,7 +357,7 @@ cd FYBY-Farsi
 # 2. Install frontend dependencies
 pnpm install
 
-# 3. Fetch runtime sidecars (llama.cpp b12867 + Piper ONNX + whisper-cli + sd-cli)
+# 3. Fetch runtime sidecars (llama.cpp b12867 + Piper ONNX + whisper-cli b5907 + sd-cli)
 # Windows (PowerShell):
 .\scripts\fetch-sidecars.ps1
 # macOS (Apple Silicon arm64 or Intel x64):
