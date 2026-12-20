@@ -13,12 +13,24 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LLAMA_RELEASE="b12867"
-PIPER_RELEASE="2023.11.14-2"
-PIPER_PHONEMIZE_RELEASE="2023.11.14-4"
-PIPER1_GPL_COMMIT="a95d40da48580e4052988dd1cdc87e6873ec6c8c"
-SD_RELEASE="master-1163-0915ceb"
-SD_COMMIT="0915ceb"
+LOCK_FILE="${SCRIPT_DIR}/sidecars.lock.json"
+LLAMA_RELEASE=""
+LLAMA_SHA256=""
+LLAMA_OVERRIDDEN="false"
+PIPER_RELEASE=""
+PIPER_SHA256=""
+PIPER_OVERRIDDEN="false"
+PIPER_PHONEMIZE_RELEASE=""
+PIPER_PHONEMIZE_SHA256=""
+PIPER_PHONEMIZE_OVERRIDDEN="false"
+PIPER1_GPL_COMMIT=""
+PIPER1_GPL_SHA256=""
+PIPER1_GPL_OVERRIDDEN="false"
+SD_RELEASE=""
+SD_COMMIT=""
+SD_SHA256=""
+SD_OVERRIDDEN="false"
+ALLOW_UNVERIFIED="false"
 SKIP_IMAGE_ENGINE="false"
 SKIP_WHISPER_ENGINE="false"
 DEST_DIR="${SCRIPT_DIR}/../src-tauri/resources/bin"
@@ -29,13 +41,24 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --arch <arm64|x64>                Target macOS architecture (default: host uname -m)
-  --llama-release <tag>             llama.cpp release tag (default: ${LLAMA_RELEASE})
-  --piper-release <tag>             rhasspy/piper release tag for x64 (default: ${PIPER_RELEASE})
-  --piper-phonemize-release <tag>   rhasspy/piper-phonemize tag for x64 dylibs (default: ${PIPER_PHONEMIZE_RELEASE})
-  --piper1-gpl-commit <sha>         OHF-Voice/piper1-gpl commit for native arm64 build (default: ${PIPER1_GPL_COMMIT})
-  --dest-dir <path>                 Destination directory (default: src-tauri/resources/bin)
-  -h, --help                        Show this help message
+  --arch <arm64|x64>                  Target macOS architecture (default: host uname -m)
+  --lock-file <path>                  Path to sidecars.lock.json (default: scripts/sidecars.lock.json)
+  --llama-release <tag>               Override llama.cpp release tag (requires --llama-sha256 or --allow-unverified)
+  --llama-sha256 <sha256>             Expected SHA-256 for llama.cpp archive
+  --piper-release <tag>               Override rhasspy/piper release tag for x64 (requires --piper-sha256 or --allow-unverified)
+  --piper-sha256 <sha256>             Expected SHA-256 for rhasspy/piper archive
+  --piper-phonemize-release <tag>     Override rhasspy/piper-phonemize tag for x64 (requires --piper-phonemize-sha256 or --allow-unverified)
+  --piper-phonemize-sha256 <sha256>   Expected SHA-256 for rhasspy/piper-phonemize archive
+  --piper1-gpl-commit <sha>           Override OHF-Voice/piper1-gpl commit for arm64 (requires --piper1-gpl-sha256 or --allow-unverified)
+  --piper1-gpl-sha256 <sha256>        Expected SHA-256 for OHF-Voice/piper1-gpl archive
+  --sd-release <tag>                  Override stable-diffusion.cpp release tag (requires --sd-sha256 or --allow-unverified)
+  --sd-commit <sha>                   Override stable-diffusion.cpp commit sha (requires --sd-sha256 or --allow-unverified)
+  --sd-sha256 <sha256>                Expected SHA-256 for stable-diffusion.cpp archive
+  --allow-unverified                  Allow unverified downloads for overridden versions (local testing only)
+  --skip-image-engine                 Skip fetching stable-diffusion.cpp
+  --skip-whisper-engine               Skip bundling local Homebrew whisper-cli
+  --dest-dir <path>                   Destination directory (default: src-tauri/resources/bin)
+  -h, --help                          Show this help message
 EOF
 }
 
@@ -45,29 +68,63 @@ while [[ $# -gt 0 ]]; do
       ARCH="${2:-}"
       shift 2
       ;;
+    --lock-file)
+      LOCK_FILE="${2:-}"
+      shift 2
+      ;;
     --llama-release)
       LLAMA_RELEASE="${2:-}"
+      LLAMA_OVERRIDDEN="true"
+      shift 2
+      ;;
+    --llama-sha256)
+      LLAMA_SHA256="${2:-}"
       shift 2
       ;;
     --piper-release)
       PIPER_RELEASE="${2:-}"
+      PIPER_OVERRIDDEN="true"
+      shift 2
+      ;;
+    --piper-sha256)
+      PIPER_SHA256="${2:-}"
       shift 2
       ;;
     --piper-phonemize-release)
       PIPER_PHONEMIZE_RELEASE="${2:-}"
+      PIPER_PHONEMIZE_OVERRIDDEN="true"
+      shift 2
+      ;;
+    --piper-phonemize-sha256)
+      PIPER_PHONEMIZE_SHA256="${2:-}"
       shift 2
       ;;
     --piper1-gpl-commit)
       PIPER1_GPL_COMMIT="${2:-}"
+      PIPER1_GPL_OVERRIDDEN="true"
+      shift 2
+      ;;
+    --piper1-gpl-sha256)
+      PIPER1_GPL_SHA256="${2:-}"
       shift 2
       ;;
     --sd-release)
       SD_RELEASE="${2:-}"
+      SD_OVERRIDDEN="true"
       shift 2
       ;;
     --sd-commit)
       SD_COMMIT="${2:-}"
+      SD_OVERRIDDEN="true"
       shift 2
+      ;;
+    --sd-sha256)
+      SD_SHA256="${2:-}"
+      shift 2
+      ;;
+    --allow-unverified)
+      ALLOW_UNVERIFIED="true"
+      shift 1
       ;;
     --skip-image-engine)
       SKIP_IMAGE_ENGINE="true"
@@ -113,6 +170,51 @@ case "${ARCH}" in
     ;;
 esac
 
+if ! command -v node >/dev/null 2>&1; then
+  echo "Error: node is required to read ${LOCK_FILE}." >&2
+  exit 1
+fi
+
+if [[ ! -f "${LOCK_FILE}" ]]; then
+  echo "Error: sidecar lock manifest not found at ${LOCK_FILE}." >&2
+  exit 1
+fi
+
+read_lock_field() {
+  local target="$1"
+  local entry="$2"
+  local field="$3"
+  node -e '
+    const fs = require("fs");
+    const [lockPath, target, entry, field] = process.argv.slice(1);
+    const manifest = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    const val = manifest && manifest.targets && manifest.targets[target] && manifest.targets[target][entry] && manifest.targets[target][entry][field];
+    if (typeof val === "string") {
+      process.stdout.write(val);
+    }
+  ' "${LOCK_FILE}" "${target}" "${entry}" "${field}"
+}
+
+validate_override_guard() {
+  local name="$1"
+  local overridden="$2"
+  local sha_flag="$3"
+  local supplied_sha="$4"
+
+  if [[ "${overridden}" == "true" && -z "${supplied_sha}" && "${ALLOW_UNVERIFIED}" != "true" ]]; then
+    echo "Error: custom version override for '${name}' requires ${sha_flag} <sha256> or --allow-unverified for local testing." >&2
+    exit 1
+  fi
+}
+
+validate_override_guard "llama.cpp" "${LLAMA_OVERRIDDEN}" "--llama-sha256" "${LLAMA_SHA256}"
+validate_override_guard "rhasspy/piper" "${PIPER_OVERRIDDEN}" "--piper-sha256" "${PIPER_SHA256}"
+validate_override_guard "rhasspy/piper-phonemize" "${PIPER_PHONEMIZE_OVERRIDDEN}" "--piper-phonemize-sha256" "${PIPER_PHONEMIZE_SHA256}"
+validate_override_guard "OHF-Voice/piper1-gpl" "${PIPER1_GPL_OVERRIDDEN}" "--piper1-gpl-sha256" "${PIPER1_GPL_SHA256}"
+validate_override_guard "stable-diffusion.cpp" "${SD_OVERRIDDEN}" "--sd-sha256" "${SD_SHA256}"
+
+LOCK_TARGET="macos-${ARCH}"
+
 mkdir -p "${DEST_DIR}"
 DEST_DIR="$(cd "${DEST_DIR}" && pwd)"
 
@@ -122,10 +224,66 @@ find "${DEST_DIR}" -mindepth 1 -maxdepth 1 ! -name 'README.txt' -exec rm -rf {} 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fyby-sidecars-mac.XXXXXX")"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
+compute_sha256() {
+  local file_path="$1"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${file_path}" | awk '{print $1}' | tr '[:upper:]' '[:lower:]'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "${file_path}" | awk '{print $1}' | tr '[:upper:]' '[:lower:]'
+  else
+    echo "Error: neither shasum nor sha256sum is available to verify SHA-256 digests." >&2
+    return 1
+  fi
+}
+
 download_archive() {
-  local url="$1"
-  local out="$2"
+  local target_name="$1"
+  local url="$2"
+  local out="$3"
+  local expected_sha="${4:-}"
+  local unverified="${5:-false}"
+
+  if [[ -z "${url}" ]]; then
+    echo "Error: missing download URL for ${target_name}." >&2
+    return 1
+  fi
+
+  local normalized_expected=""
+  if [[ -n "${expected_sha}" ]]; then
+    normalized_expected="$(printf '%s' "${expected_sha}" | tr '[:upper:]' '[:lower:]')"
+  fi
+
+  if [[ "${unverified}" != "true" || -n "${normalized_expected}" ]]; then
+    if [[ -z "${normalized_expected}" || ! "${normalized_expected}" =~ ^[0-9a-f]{64}$ ]]; then
+      rm -f "${out}"
+      echo "Error: missing or invalid SHA-256 digest for ${target_name}." >&2
+      echo "  Target:   ${target_name}" >&2
+      echo "  Expected: ${normalized_expected:-<missing>}" >&2
+      echo "  Actual:   <not downloaded>" >&2
+      return 1
+    fi
+  fi
+
   curl -fSL --retry 3 --retry-delay 2 -o "${out}" "${url}"
+
+  if [[ "${unverified}" == "true" && -z "${normalized_expected}" ]]; then
+    echo "Warning: skipping SHA-256 verification for ${target_name} (--allow-unverified)." >&2
+    return 0
+  fi
+
+  local actual_sha
+  actual_sha="$(compute_sha256 "${out}")"
+  if [[ "${actual_sha}" != "${normalized_expected}" ]]; then
+    rm -f "${out}"
+    echo "Error: SHA-256 checksum mismatch for ${target_name}!" >&2
+    echo "  Target:   ${target_name}" >&2
+    echo "  URL:      ${url}" >&2
+    echo "  Expected: ${normalized_expected}" >&2
+    echo "  Actual:   ${actual_sha}" >&2
+    return 1
+  fi
+
+  echo "    Verified SHA-256 (${target_name}): ${actual_sha}"
 }
 
 copy_dylibs_from() {
@@ -135,12 +293,22 @@ copy_dylibs_from() {
   done < <(find "${search_root}" \( -type f -o -type l \) -name '*.dylib' ! -path '*.dSYM*' -print0)
 }
 
+if [[ "${LLAMA_OVERRIDDEN}" == "true" ]]; then
+  LLAMA_URL="https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_RELEASE}/llama-${LLAMA_RELEASE}-bin-macos-${ARCH}.tar.gz"
+  LLAMA_EXPECTED_SHA="${LLAMA_SHA256}"
+  LLAMA_UNVERIFIED="${ALLOW_UNVERIFIED}"
+else
+  LLAMA_RELEASE="$(read_lock_field "${LOCK_TARGET}" "llama" "release")"
+  LLAMA_URL="$(read_lock_field "${LOCK_TARGET}" "llama" "url")"
+  LLAMA_EXPECTED_SHA="${LLAMA_SHA256:-$(read_lock_field "${LOCK_TARGET}" "llama" "sha256")}"
+  LLAMA_UNVERIFIED="false"
+fi
+
 echo "==> Fetching llama.cpp (${LLAMA_RELEASE}) macOS ${ARCH} Metal + CPU bundle..."
-LLAMA_URL="https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_RELEASE}/llama-${LLAMA_RELEASE}-bin-macos-${ARCH}.tar.gz"
 LLAMA_TAR="${TMP_DIR}/llama-macos-${ARCH}.tar.gz"
 LLAMA_EXTRACT="${TMP_DIR}/llama"
 mkdir -p "${LLAMA_EXTRACT}"
-download_archive "${LLAMA_URL}" "${LLAMA_TAR}"
+download_archive "${LOCK_TARGET}/llama" "${LLAMA_URL}" "${LLAMA_TAR}" "${LLAMA_EXPECTED_SHA}" "${LLAMA_UNVERIFIED}"
 tar -xzf "${LLAMA_TAR}" -C "${LLAMA_EXTRACT}"
 
 LLAMA_SERVER_SRC="$(find "${LLAMA_EXTRACT}" -type f -name 'llama-server' | head -n 1 || true)"
@@ -156,6 +324,17 @@ while IFS= read -r -d '' metal_file; do
 done < <(find "${LLAMA_EXTRACT}" -type f -name '*.metal' -print0)
 
 if [[ "${ARCH}" == "arm64" ]]; then
+  if [[ "${PIPER1_GPL_OVERRIDDEN}" == "true" ]]; then
+    PIPER1_URL="https://github.com/OHF-Voice/piper1-gpl/archive/${PIPER1_GPL_COMMIT}.tar.gz"
+    PIPER1_EXPECTED_SHA="${PIPER1_GPL_SHA256}"
+    PIPER1_UNVERIFIED="${ALLOW_UNVERIFIED}"
+  else
+    PIPER1_GPL_COMMIT="$(read_lock_field "${LOCK_TARGET}" "piper1-gpl" "commit")"
+    PIPER1_URL="$(read_lock_field "${LOCK_TARGET}" "piper1-gpl" "url")"
+    PIPER1_EXPECTED_SHA="${PIPER1_GPL_SHA256:-$(read_lock_field "${LOCK_TARGET}" "piper1-gpl" "sha256")}"
+    PIPER1_UNVERIFIED="false"
+  fi
+
   echo "==> Building native macOS arm64 Piper TTS from OHF-Voice/piper1-gpl (${PIPER1_GPL_COMMIT:0:10})..."
   if ! command -v cmake >/dev/null 2>&1; then
     echo "Error: cmake is required to build native macOS arm64 Piper. Install with 'brew install cmake'." >&2
@@ -167,7 +346,7 @@ if [[ "${ARCH}" == "arm64" ]]; then
   PIPER1_BUILD="${TMP_DIR}/piper1-build"
   PIPER1_INSTALL="${TMP_DIR}/piper1-install"
   mkdir -p "${PIPER1_EXTRACT}"
-  download_archive "https://github.com/OHF-Voice/piper1-gpl/archive/${PIPER1_GPL_COMMIT}.tar.gz" "${PIPER1_TAR}"
+  download_archive "${LOCK_TARGET}/piper1-gpl" "${PIPER1_URL}" "${PIPER1_TAR}" "${PIPER1_EXPECTED_SHA}" "${PIPER1_UNVERIFIED}"
   tar -xzf "${PIPER1_TAR}" -C "${PIPER1_EXTRACT}"
 
   PIPER1_SRC="${PIPER1_EXTRACT}/piper1-gpl-${PIPER1_GPL_COMMIT}"
@@ -200,12 +379,22 @@ if [[ "${ARCH}" == "arm64" ]]; then
     cp -RPf "${ESPEAK_SRC}" "${DEST_DIR}/espeak-ng-data"
   fi
 else
+  if [[ "${PIPER_OVERRIDDEN}" == "true" ]]; then
+    PIPER_URL="https://github.com/rhasspy/piper/releases/download/${PIPER_RELEASE}/piper_macos_${PIPER_ARCH}.tar.gz"
+    PIPER_EXPECTED_SHA="${PIPER_SHA256}"
+    PIPER_UNVERIFIED="${ALLOW_UNVERIFIED}"
+  else
+    PIPER_RELEASE="$(read_lock_field "${LOCK_TARGET}" "piper" "release")"
+    PIPER_URL="$(read_lock_field "${LOCK_TARGET}" "piper" "url")"
+    PIPER_EXPECTED_SHA="${PIPER_SHA256:-$(read_lock_field "${LOCK_TARGET}" "piper" "sha256")}"
+    PIPER_UNVERIFIED="false"
+  fi
+
   echo "==> Fetching Piper (${PIPER_RELEASE}) macOS ${PIPER_ARCH} ONNX CPU TTS bundle..."
-  PIPER_URL="https://github.com/rhasspy/piper/releases/download/${PIPER_RELEASE}/piper_macos_${PIPER_ARCH}.tar.gz"
   PIPER_TAR="${TMP_DIR}/piper-macos-${PIPER_ARCH}.tar.gz"
   PIPER_EXTRACT="${TMP_DIR}/piper"
   mkdir -p "${PIPER_EXTRACT}"
-  download_archive "${PIPER_URL}" "${PIPER_TAR}"
+  download_archive "${LOCK_TARGET}/piper" "${PIPER_URL}" "${PIPER_TAR}" "${PIPER_EXPECTED_SHA}" "${PIPER_UNVERIFIED}"
   tar -xzf "${PIPER_TAR}" -C "${PIPER_EXTRACT}"
 
   PIPER_BIN_SRC="$(find "${PIPER_EXTRACT}" -type f -name 'piper' | head -n 1 || true)"
@@ -230,12 +419,22 @@ else
   if ! compgen -G "${DEST_DIR}/libonnxruntime*.dylib" >/dev/null \
      || ! compgen -G "${DEST_DIR}/libpiper_phonemize*.dylib" >/dev/null \
      || ! compgen -G "${DEST_DIR}/libespeak-ng*.dylib" >/dev/null; then
+    if [[ "${PIPER_PHONEMIZE_OVERRIDDEN}" == "true" ]]; then
+      PHONEMIZE_URL="https://github.com/rhasspy/piper-phonemize/releases/download/${PIPER_PHONEMIZE_RELEASE}/piper-phonemize_macos_${PIPER_ARCH}.tar.gz"
+      PHONEMIZE_EXPECTED_SHA="${PIPER_PHONEMIZE_SHA256}"
+      PHONEMIZE_UNVERIFIED="${ALLOW_UNVERIFIED}"
+    else
+      PIPER_PHONEMIZE_RELEASE="$(read_lock_field "${LOCK_TARGET}" "piper-phonemize" "release")"
+      PHONEMIZE_URL="$(read_lock_field "${LOCK_TARGET}" "piper-phonemize" "url")"
+      PHONEMIZE_EXPECTED_SHA="${PIPER_PHONEMIZE_SHA256:-$(read_lock_field "${LOCK_TARGET}" "piper-phonemize" "sha256")}"
+      PHONEMIZE_UNVERIFIED="false"
+    fi
+
     echo "==> Supplementing Piper macOS runtime dylibs from piper-phonemize (${PIPER_PHONEMIZE_RELEASE})..."
-    PHONEMIZE_URL="https://github.com/rhasspy/piper-phonemize/releases/download/${PIPER_PHONEMIZE_RELEASE}/piper-phonemize_macos_${PIPER_ARCH}.tar.gz"
     PHONEMIZE_TAR="${TMP_DIR}/piper-phonemize-macos-${PIPER_ARCH}.tar.gz"
     PHONEMIZE_EXTRACT="${TMP_DIR}/piper-phonemize"
     mkdir -p "${PHONEMIZE_EXTRACT}"
-    download_archive "${PHONEMIZE_URL}" "${PHONEMIZE_TAR}"
+    download_archive "${LOCK_TARGET}/piper-phonemize" "${PHONEMIZE_URL}" "${PHONEMIZE_TAR}" "${PHONEMIZE_EXPECTED_SHA}" "${PHONEMIZE_UNVERIFIED}"
     tar -xzf "${PHONEMIZE_TAR}" -C "${PHONEMIZE_EXTRACT}"
     copy_dylibs_from "${PHONEMIZE_EXTRACT}"
   fi
@@ -281,14 +480,27 @@ if [[ "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
 fi
 
 if [[ "${SKIP_IMAGE_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
+  if [[ "${SD_OVERRIDDEN}" == "true" ]]; then
+    SD_RELEASE="${SD_RELEASE:-$(read_lock_field "${LOCK_TARGET}" "sd" "release")}"
+    SD_COMMIT="${SD_COMMIT:-$(read_lock_field "${LOCK_TARGET}" "sd" "commit")}"
+    SD_URL="https://github.com/leejet/stable-diffusion.cpp/releases/download/${SD_RELEASE}/sd-master-${SD_COMMIT}-bin-Darwin-macOS-26.7.2-arm64.zip"
+    SD_EXPECTED_SHA="${SD_SHA256}"
+    SD_UNVERIFIED="${ALLOW_UNVERIFIED}"
+  else
+    SD_RELEASE="$(read_lock_field "${LOCK_TARGET}" "sd" "release")"
+    SD_COMMIT="$(read_lock_field "${LOCK_TARGET}" "sd" "commit")"
+    SD_URL="$(read_lock_field "${LOCK_TARGET}" "sd" "url")"
+    SD_EXPECTED_SHA="${SD_SHA256:-$(read_lock_field "${LOCK_TARGET}" "sd" "sha256")}"
+    SD_UNVERIFIED="false"
+  fi
+
   SD_DEST_DIR="${DEST_DIR}/sd"
   mkdir -p "${SD_DEST_DIR}"
   echo "==> Fetching stable-diffusion.cpp (${SD_RELEASE}) macOS arm64 Metal bundle into isolated bin/sd/..."
-  SD_URL="https://github.com/leejet/stable-diffusion.cpp/releases/download/${SD_RELEASE}/sd-master-${SD_COMMIT}-bin-Darwin-macOS-26.7.2-arm64.zip"
   SD_ZIP="${TMP_DIR}/sd-macos-arm64.zip"
   SD_EXTRACT="${TMP_DIR}/sd"
   mkdir -p "${SD_EXTRACT}"
-  download_archive "${SD_URL}" "${SD_ZIP}"
+  download_archive "${LOCK_TARGET}/sd" "${SD_URL}" "${SD_ZIP}" "${SD_EXPECTED_SHA}" "${SD_UNVERIFIED}"
   unzip -qo "${SD_ZIP}" -d "${SD_EXTRACT}"
   SD_BIN_SRC="$(find "${SD_EXTRACT}" -type f -name 'sd-cli' | head -n 1 || true)"
   if [[ -n "${SD_BIN_SRC}" ]]; then
@@ -330,7 +542,7 @@ if command -v lipo >/dev/null 2>&1; then
   done
 fi
 
-if [[ "$(uname -m)" == "${EXPECTED_MACHO}" ]]; then
+if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "${EXPECTED_MACHO}" ]]; then
   DYLD_LIBRARY_PATH="${DEST_DIR}" "${DEST_DIR}/piper" --help >/dev/null 2>&1
 fi
 

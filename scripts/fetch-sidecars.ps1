@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Fetches all lean Windows x64 runtime sidecars bundled directly with FYBY (فای بای):
     1. llama.cpp Windows Vulkan + CPU release (`llama-server.exe` + ggml Vulkan/CPU DLLs)
@@ -13,11 +13,17 @@
 #>
 
 param(
-    [string]$LlamaRelease = "b12867",
-    [string]$PiperRelease = "2023.11.14-2",
-    [string]$WhisperRelease = "b5907",
-    [string]$SdRelease = "master-1163-0915ceb",
-    [string]$SdCommit = "0915ceb",
+    [string]$LockFile = "$PSScriptRoot\sidecars.lock.json",
+    [string]$LlamaRelease,
+    [string]$LlamaSha256,
+    [string]$PiperRelease,
+    [string]$PiperSha256,
+    [string]$WhisperRelease,
+    [string]$WhisperSha256,
+    [string]$SdRelease,
+    [string]$SdCommit,
+    [string]$SdSha256,
+    [switch]$AllowUnverified,
     [switch]$SkipImageEngine,
     [string]$DestDir = "$PSScriptRoot\..\src-tauri\resources\bin"
 )
@@ -25,6 +31,143 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+if (-not (Test-Path -Path $LockFile -PathType Leaf)) {
+    [Console]::Error.WriteLine("Error: sidecar lock manifest not found at $LockFile")
+    exit 1
+}
+
+$Manifest = Get-Content -Path $LockFile -Raw -Encoding UTF8 | ConvertFrom-Json
+$WinTargets = $Manifest.targets.'windows-x64'
+if ($null -eq $WinTargets) {
+    [Console]::Error.WriteLine("Error: sidecar lock manifest is missing 'targets.windows-x64' in $LockFile")
+    exit 1
+}
+
+function Assert-OverrideGuard {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][bool]$Overridden,
+        [Parameter(Mandatory = $true)][string]$ShaParamName,
+        [string]$SuppliedSha
+    )
+
+    if ($Overridden -and [string]::IsNullOrWhiteSpace($SuppliedSha) -and (-not $AllowUnverified)) {
+        [Console]::Error.WriteLine("Error: custom version override for '$Name' requires -$ShaParamName <sha256> or -AllowUnverified for local testing.")
+        exit 1
+    }
+}
+
+$LlamaOverridden = $PSBoundParameters.ContainsKey('LlamaRelease')
+$PiperOverridden = $PSBoundParameters.ContainsKey('PiperRelease')
+$WhisperOverridden = $PSBoundParameters.ContainsKey('WhisperRelease')
+$SdOverridden = $PSBoundParameters.ContainsKey('SdRelease') -or $PSBoundParameters.ContainsKey('SdCommit')
+
+Assert-OverrideGuard -Name "llama.cpp" -Overridden $LlamaOverridden -ShaParamName "LlamaSha256" -SuppliedSha $LlamaSha256
+Assert-OverrideGuard -Name "rhasspy/piper" -Overridden $PiperOverridden -ShaParamName "PiperSha256" -SuppliedSha $PiperSha256
+Assert-OverrideGuard -Name "whisper.cpp" -Overridden $WhisperOverridden -ShaParamName "WhisperSha256" -SuppliedSha $WhisperSha256
+Assert-OverrideGuard -Name "stable-diffusion.cpp" -Overridden $SdOverridden -ShaParamName "SdSha256" -SuppliedSha $SdSha256
+
+function Download-VerifiedArchive {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetName,
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][string]$OutFile,
+        [string]$ExpectedSha256,
+        [bool]$Unverified = $false
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Url)) {
+        [Console]::Error.WriteLine("Error: missing download URL for $TargetName.")
+        exit 1
+    }
+
+    $NormalizedExpected = ""
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+        $NormalizedExpected = $ExpectedSha256.Trim().ToLowerInvariant()
+    }
+
+    if ((-not $Unverified) -or (-not [string]::IsNullOrWhiteSpace($NormalizedExpected))) {
+        if ([string]::IsNullOrWhiteSpace($NormalizedExpected) -or ($NormalizedExpected -notmatch '^[0-9a-f]{64}$')) {
+            if (Test-Path -Path $OutFile) {
+                Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue
+            }
+            $ExpectedDisplay = if ([string]::IsNullOrWhiteSpace($NormalizedExpected)) { "<missing>" } else { $NormalizedExpected }
+            [Console]::Error.WriteLine("Error: missing or invalid SHA-256 digest for $TargetName.")
+            [Console]::Error.WriteLine("  Target:   $TargetName")
+            [Console]::Error.WriteLine("  Expected: $ExpectedDisplay")
+            [Console]::Error.WriteLine("  Actual:   <not downloaded>")
+            exit 1
+        }
+    }
+
+    Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+
+    if ($Unverified -and [string]::IsNullOrWhiteSpace($NormalizedExpected)) {
+        Write-Warning "Skipping SHA-256 verification for $TargetName (-AllowUnverified)."
+        return
+    }
+
+    $ActualSha256 = (Get-FileHash -Path $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualSha256 -ne $NormalizedExpected) {
+        Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue
+        [Console]::Error.WriteLine("Error: SHA-256 checksum mismatch for $TargetName!")
+        [Console]::Error.WriteLine("  Target:   $TargetName")
+        [Console]::Error.WriteLine("  URL:      $Url")
+        [Console]::Error.WriteLine("  Expected: $NormalizedExpected")
+        [Console]::Error.WriteLine("  Actual:   $ActualSha256")
+        exit 1
+    }
+
+    Write-Host "    Verified SHA-256 ($TargetName): $ActualSha256" -ForegroundColor DarkGray
+}
+
+if ($LlamaOverridden) {
+    $LlamaUrl = "https://github.com/ggml-org/llama.cpp/releases/download/$LlamaRelease/llama-$LlamaRelease-bin-win-vulkan-x64.zip"
+    $LlamaExpectedSha = $LlamaSha256
+    $LlamaUnverified = [bool]$AllowUnverified
+} else {
+    $LlamaRelease = $WinTargets.llama.release
+    $LlamaUrl = $WinTargets.llama.url
+    $LlamaExpectedSha = if (-not [string]::IsNullOrWhiteSpace($LlamaSha256)) { $LlamaSha256 } else { $WinTargets.llama.sha256 }
+    $LlamaUnverified = $false
+}
+
+if ($PiperOverridden) {
+    $PiperUrl = "https://github.com/rhasspy/piper/releases/download/$PiperRelease/piper_windows_amd64.zip"
+    $PiperExpectedSha = $PiperSha256
+    $PiperUnverified = [bool]$AllowUnverified
+} else {
+    $PiperRelease = $WinTargets.piper.release
+    $PiperUrl = $WinTargets.piper.url
+    $PiperExpectedSha = if (-not [string]::IsNullOrWhiteSpace($PiperSha256)) { $PiperSha256 } else { $WinTargets.piper.sha256 }
+    $PiperUnverified = $false
+}
+
+if ($WhisperOverridden) {
+    $WhisperUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/$WhisperRelease/whisper-bin-x64.zip"
+    $WhisperExpectedSha = $WhisperSha256
+    $WhisperUnverified = [bool]$AllowUnverified
+} else {
+    $WhisperRelease = $WinTargets.whisper.release
+    $WhisperUrl = $WinTargets.whisper.url
+    $WhisperExpectedSha = if (-not [string]::IsNullOrWhiteSpace($WhisperSha256)) { $WhisperSha256 } else { $WinTargets.whisper.sha256 }
+    $WhisperUnverified = $false
+}
+
+if ($SdOverridden) {
+    if ([string]::IsNullOrWhiteSpace($SdRelease)) { $SdRelease = $WinTargets.sd.release }
+    if ([string]::IsNullOrWhiteSpace($SdCommit)) { $SdCommit = $WinTargets.sd.commit }
+    $SdUrl = "https://github.com/leejet/stable-diffusion.cpp/releases/download/$SdRelease/sd-master-$SdCommit-bin-win-vulkan-x64.zip"
+    $SdExpectedSha = $SdSha256
+    $SdUnverified = [bool]$AllowUnverified
+} else {
+    $SdRelease = $WinTargets.sd.release
+    $SdCommit = $WinTargets.sd.commit
+    $SdUrl = $WinTargets.sd.url
+    $SdExpectedSha = if (-not [string]::IsNullOrWhiteSpace($SdSha256)) { $SdSha256 } else { $WinTargets.sd.sha256 }
+    $SdUnverified = $false
+}
 
 New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
 $DestDir = (Resolve-Path $DestDir).Path
@@ -39,9 +182,8 @@ New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 
 try {
     Write-Host "==> Fetching llama.cpp ($LlamaRelease) Windows x64 Vulkan + CPU bundle..." -ForegroundColor Cyan
-    $LlamaUrl = "https://github.com/ggml-org/llama.cpp/releases/download/$LlamaRelease/llama-$LlamaRelease-bin-win-vulkan-x64.zip"
     $LlamaZip = Join-Path $TmpDir "llama-vulkan.zip"
-    Invoke-WebRequest -Uri $LlamaUrl -OutFile $LlamaZip -UseBasicParsing
+    Download-VerifiedArchive -TargetName "windows-x64/llama" -Url $LlamaUrl -OutFile $LlamaZip -ExpectedSha256 $LlamaExpectedSha -Unverified $LlamaUnverified
 
     $LlamaExtract = Join-Path $TmpDir "llama"
     Expand-Archive -Path $LlamaZip -DestinationPath $LlamaExtract -Force
@@ -53,9 +195,8 @@ try {
     }
 
     Write-Host "==> Fetching Piper ($PiperRelease) Windows x64 ONNX CPU TTS binary..." -ForegroundColor Cyan
-    $PiperUrl = "https://github.com/rhasspy/piper/releases/download/$PiperRelease/piper_windows_amd64.zip"
     $PiperZip = Join-Path $TmpDir "piper.zip"
-    Invoke-WebRequest -Uri $PiperUrl -OutFile $PiperZip -UseBasicParsing
+    Download-VerifiedArchive -TargetName "windows-x64/piper" -Url $PiperUrl -OutFile $PiperZip -ExpectedSha256 $PiperExpectedSha -Unverified $PiperUnverified
 
     $PiperExtract = Join-Path $TmpDir "piper"
     Expand-Archive -Path $PiperZip -DestinationPath $PiperExtract -Force
@@ -72,9 +213,8 @@ try {
     $WhisperDestDir = Join-Path $DestDir "whisper"
     New-Item -ItemType Directory -Force -Path $WhisperDestDir | Out-Null
     Write-Host "==> Fetching whisper.cpp ($WhisperRelease) Windows x64 CLI into isolated bin\whisper\..." -ForegroundColor Cyan
-    $WhisperUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/$WhisperRelease/whisper-bin-x64.zip"
     $WhisperZip = Join-Path $TmpDir "whisper-bin-x64.zip"
-    Invoke-WebRequest -Uri $WhisperUrl -OutFile $WhisperZip -UseBasicParsing
+    Download-VerifiedArchive -TargetName "windows-x64/whisper" -Url $WhisperUrl -OutFile $WhisperZip -ExpectedSha256 $WhisperExpectedSha -Unverified $WhisperUnverified
 
     $WhisperExtract = Join-Path $TmpDir "whisper"
     Expand-Archive -Path $WhisperZip -DestinationPath $WhisperExtract -Force
@@ -89,9 +229,8 @@ try {
         $SdDestDir = Join-Path $DestDir "sd"
         New-Item -ItemType Directory -Force -Path $SdDestDir | Out-Null
         Write-Host "==> Fetching stable-diffusion.cpp ($SdRelease) Windows x64 Vulkan bundle into isolated bin\sd\..." -ForegroundColor Cyan
-        $SdUrl = "https://github.com/leejet/stable-diffusion.cpp/releases/download/$SdRelease/sd-master-$SdCommit-bin-win-vulkan-x64.zip"
         $SdZip = Join-Path $TmpDir "sd-vulkan.zip"
-        Invoke-WebRequest -Uri $SdUrl -OutFile $SdZip -UseBasicParsing
+        Download-VerifiedArchive -TargetName "windows-x64/sd" -Url $SdUrl -OutFile $SdZip -ExpectedSha256 $SdExpectedSha -Unverified $SdUnverified
 
         $SdExtract = Join-Path $TmpDir "sd"
         Expand-Archive -Path $SdZip -DestinationPath $SdExtract -Force

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "macos-arm64": {
+      "llama": {
+        "release": "b12867",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12867/llama-b12867-bin-macos-arm64.tar.gz",
+        "sha256": "86770616da1c5b9057890adb6d47f101eac06bca20303e00bb24fb23b03393c2"
+      },
+      "piper1-gpl": {
+        "commit": "a95d40da48580e4052988dd1cdc87e6873ec6c8c",
+        "url": "https://github.com/OHF-Voice/piper1-gpl/archive/a95d40da48580e4052988dd1cdc87e6873ec6c8c.tar.gz",
+        "sha256": "feba82cd2f48d60eddc7f0030f8f71fab0c1d720e3311179b4d0e7882d11fb07"
+      },
+      "sd": {
+        "release": "master-1163-0915ceb",
+        "commit": "0915ceb",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1163-0915ceb/sd-master-0915ceb-bin-Darwin-macOS-26.7.2-arm64.zip",
+        "sha256": "f1f2304ef04385440bf2f781b32c21a44f53876e2be25f2df7662e20593ff39a"
+      }
+    },
+    "macos-x64": {
+      "llama": {
+        "release": "b12867",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12867/llama-b12867-bin-macos-x64.tar.gz",
+        "sha256": "63429a0abd5b3a119eb6b4cc79bf9ea006df277d37ebfd9d534e72acf0c917d9"
+      },
+      "piper": {
+        "release": "2023.11.14-2",
+        "url": "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_macos_x64.tar.gz",
+        "sha256": "ced85c0a3df13945b1e623b878a48fdc2854d5c485b4b67f62857cf551deaf8b"
+      },
+      "piper-phonemize": {
+        "release": "2023.11.14-4",
+        "url": "https://github.com/rhasspy/piper-phonemize/releases/download/2023.11.14-4/piper-phonemize_macos_x64.tar.gz",
+        "sha256": "9ec6e300c0d012a663758bc45a097b47ee759761a3b91c7742de042af789d84b"
+      }
+    },
+    "windows-x64": {
+      "llama": {
+        "release": "b12867",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12867/llama-b12867-bin-win-vulkan-x64.zip",
+        "sha256": "509ce0b050be2ff70b8b119596609f2a537a3e3a0c60b5a2a34929443c55c37f"
+      },
+      "piper": {
+        "release": "2023.11.14-2",
+        "url": "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip",
+        "sha256": "f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea"
+      },
+      "whisper": {
+        "release": "b5907",
+        "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+        "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
+      },
+      "sd": {
+        "release": "master-1163-0915ceb",
+        "commit": "0915ceb",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1163-0915ceb/sd-master-0915ceb-bin-win-vulkan-x64.zip",
+        "sha256": "d80bee487de133f62f8fff672030791cca8b8c8a8cc9e2dfc18c956a5e0f0512"
+      }
+    }
+  }
+}

@@ -10,6 +10,10 @@ dist-ssr/
 src-tauri/target/
 src-tauri/gen/
 
+# Local root installers (distributed via GitHub Releases)
+/FYBY_*.exe
+/FYBY_*.dmg
+
 # Downloaded local runtime binaries & models (fetched by scripts/fetch-sidecars.ps1 / .sh)
 src-tauri/resources/bin/*
 !src-tauri/resources/bin/README.txt

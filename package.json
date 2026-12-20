@@ -22,6 +22,11 @@
     "build:mac:arm64": "bash ./scripts/fetch-sidecars.sh --arch arm64 && pnpm tauri build --bundles dmg --target aarch64-apple-darwin",
     "build:mac:x64": "bash ./scripts/fetch-sidecars.sh --arch x64 && pnpm tauri build --bundles dmg --target x86_64-apple-darwin",
     "preview": "vite preview",
+    "lint": "biome lint",
+    "format": "biome format --write",
+    "format:check": "biome format",
+    "check": "biome check",
+    "prepare": "lefthook install",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
@@ -43,6 +48,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "~2.12.6",
     "@types/katex": "^0.16.7",
@@ -51,6 +57,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
     "jsdom": "^27.0.0",
+    "lefthook": "^2.3.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.0",
     "vite": "^7.0.0",
