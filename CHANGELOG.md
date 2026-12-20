@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — HuggingFace GGUF Browser, PDF/DOCX Chat Attachments, Multi-Provider Profiles & Warm Voice Engines
+- **HuggingFace GGUF Browser (Models & Hardware → HuggingFace, `Ctrl+Shift+M`):** Live Hub search sortable by downloads, likes, or last update; direct `owner/repo` / URL paste; quantization picker with full / partial / CPU GPU-fit badges; grouped multi-shard resumable downloads; companion `mmproj` vision projector detection; and HF token & mirror support.
+- **Context-Aware PDF & DOCX Chat Attachments:** Attach documents up to 15 MiB each directly in the composer. Small documents are injected inline within a 30% context budget (1.6k–10k tokens, ZWNJ-preserving); oversized documents auto-index into a hidden, conversation-scoped ephemeral SQLite FTS5 BM25 collection that is removed automatically with its conversation.
+- **Multi-Provider Remote Profile Registry:** Named OpenAI-compatible and Anthropic Messages profiles (OpenAI, Anthropic, OpenRouter, Ollama, and LM Studio presets) stored in a new SQLite `remote_providers` table with isolated per-profile API keys and 1-click switching.
+- **Off-Main-Thread Voice Capture:** Whisper dictation now records through a bundled `AudioWorkletNode` (16 kHz mono PCM16) instead of main-thread audio processing.
+- **Persistent Warm Piper TTS Worker:** Persian read-aloud reuses a long-lived `piper --json-input` process — no per-sentence ONNX cold start — with a 120s idle teardown and automatic one-shot fallback for Piper builds without JSON input.
+- **Generation Metrics:** Accurate time-to-first-token (TTFT) and decode `tok/s` reporting across `llama.cpp`, OpenAI-compatible, and Anthropic streams.
+
+### Performance & Reliability — Exact KV-Cache Math, Hardware-Aware `llama-server` Tuning & Leaner Streaming
+- **Exact GGUF Attention KV-Cache Math:** GGUF parsing now reads `head_count_kv`, `key_length`, and `value_length` (with buffered `seek_relative` skipping) to compute GQA-aware KV-cache size and plan dynamic partial GPU offload.
+- **Hardware-Aware `llama-server` Tuning:** Per-machine thread, batch, and micro-batch sizing (`-tb`, `-b`/`-ub`), up to `2` parallel slots with `--kv-unified` on capable GPUs, and `--cache-reuse` prefix reuse where supported; hardware probes are cached.
+- **KV Prompt-Cache Reuse:** Local requests send `cache_prompt: true`, and long histories are trimmed in hysteresis chunks down to a 70% low-water mark so the shared prompt prefix stays cacheable between turns.
+- **Slot-Bounded Local API Backpressure:** The loopback OpenAI-compatible server limits concurrency to the active parallel slots, queues requests for up to 5s, then returns `HTTP 429` with `Retry-After`.
+- **Leaner SQLite FTS5:** `messages_fts` and `knowledge_sections_fts` are now external-content tables (no duplicated text), with FTS5 writes deferred while a reply streams and backfilled from crash checkpoints on startup.
+- **Streaming & UI Responsiveness:** Cursor-scanned SSE framing, incremental token accumulation, `spawn_blocking` offloading for blocking SQLite/file work, split critical/background startup hydration, and a bounded Image Studio gallery cache (`36` image URLs, max `4` concurrent loads).
+
+### Security & Developer Experience — SHA-256 Sidecar Lock, Build Provenance & Enforced Tooling
+- **SHA-256 Sidecar Lock:** Every upstream sidecar archive is pinned in `scripts/sidecars.lock.json`, verified by `fetch-sidecars.ps1` / `fetch-sidecars.sh` before extraction, and covered by `node scripts/test-sidecars-lock.mjs` in CI.
+- **Release Build Provenance:** Release workflow publishes a deterministic `SHA256SUMS.txt` and Sigstore build-provenance attestations (`actions/attest-build-provenance`), verifiable with `gh attestation verify`; CI workflows default to read-only `contents` permissions.
+- **Enforced Code Quality:** Added Biome (`pnpm check`), `rustfmt.toml`, and Lefthook pre-commit hooks (Biome, `cargo fmt --check`, `cargo clippy -D warnings`) installed automatically by `pnpm install`; CI runs the same checks plus `cargo test`.
+- **Platform Baselines:** Minimum Rust version raised to **1.83** and minimum macOS version to **11.3** (required for `AudioWorkletNode` voice capture).
+
 ### Fixed & Polished — Icon Pack Audit & Redesign of Non-Confusing FYBY System Prompts
 - **Icon Pack Implementation Audit & Fixes (`src/lib/iconPacks.ts`, `src/components/icons/PlainGlyph.tsx`, `src/__tests__/icon-packs.test.ts`):**
   - Audited all 5 per-pack three-leaf F marks, optical sizes (`32/56/96/160`), Windows/macOS launcher parity (`src-tauri/icons/` ↔ `design/icon-packs/08-plush-kashan/launcher/`), `icon.icns` Retina PNG chunks, and live rendering across Black carpet, Cream carpet, and Plain dark.

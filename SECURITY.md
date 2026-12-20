@@ -8,8 +8,9 @@ FYBY Farsi is designed from the ground up as an **offline-first, privacy-preserv
 - **VPN & Proxy Isolation:** Local inference traffic uses a dedicated `reqwest` client with `.no_proxy()` so system proxies or VPNs cannot intercept loopback requests.
 - **Sandboxed Live Artifacts:** HTML, SVG, and Mermaid live previews execute inside `<iframe sandbox="allow-scripts">` with an air-gapped inner CSP (`default-src 'none'`), preventing access to Tauri IPC, cookies, local storage, or the network.
 - **Human-in-the-Loop MCP Tools:** Every Model Context Protocol (MCP) tool invocation requires explicit user approval (**Approve & Run** / **Deny**).
-- **Verified Downloads:** HuggingFace LFS and runtime archives undergo SHA-256 verification and Zip-Slip path-traversal protection before extraction.
-- **Secret Hygiene:** Remote API keys and HuggingFace tokens are stored in local SQLite, never mirrored in `localStorage`, and automatically redacted from JSON backups.
+- **Verified Downloads:** HuggingFace LFS and runtime archives undergo SHA-256 verification and Zip-Slip path-traversal protection before extraction. Every bundled sidecar archive is pinned in [`scripts/sidecars.lock.json`](scripts/sidecars.lock.json) and rejected on any hash mismatch.
+- **Release Build Provenance:** Release installers are published with a deterministic `SHA256SUMS.txt` and Sigstore build-provenance attestations (`actions/attest-build-provenance`). Verify a download with `gh attestation verify <installer> --repo fyby-io/FYBY-Farsi`.
+- **Secret Hygiene:** Remote API keys and HuggingFace tokens are stored in local SQLite, never mirrored in `localStorage`, and automatically redacted from JSON backups. Each remote provider profile keeps its own isolated API key alongside its endpoint, so switching profiles never reuses another provider's credential.
 
 ## Reporting a Vulnerability
 

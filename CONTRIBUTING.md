@@ -11,17 +11,18 @@ Thank you for your interest in contributing to **FYBY Farsi**! Community bug rep
 
 ### Prerequisites
 - **Node.js** 22+ and **pnpm** 10+
-- **Rust** 1.77+ (`rustup`)
+- **Rust** 1.83+ (`rustup`) with the `rustfmt` and `clippy` components (`rustup component add rustfmt clippy`)
 - **Windows:** Visual Studio C++ Build Tools (MSVC) + Microsoft Edge WebView2 Runtime
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`) + `cmake` (for native `arm64` Piper builds) + `brew install whisper-cpp` (optional, for bundled STT)
+- **macOS:** macOS 11.3+ + Xcode Command Line Tools (`xcode-select --install`) + `cmake` (for native `arm64` Piper builds) + `brew install whisper-cpp` (optional, for bundled STT)
 
 ### Getting Started
 
 ```sh
-# 1. Install frontend dependencies
+# 1. Install frontend dependencies (also installs Lefthook pre-commit hooks)
 pnpm install
 
-# 2. Fetch local runtime sidecars (llama-server, piper, whisper-cli, sd-cli)
+# 2. Fetch local runtime sidecars (llama-server, piper, whisper-cli, sd-cli),
+#    each archive SHA-256-verified against scripts/sidecars.lock.json
 # Windows (PowerShell):
 .\scripts\fetch-sidecars.ps1
 # macOS (Apple Silicon arm64 or Intel x64):
@@ -33,14 +34,24 @@ pnpm tauri dev
 
 ## Verification Checklist (Required Before Opening a PR)
 
-Every PR should pass all checks cleanly with zero warnings:
+Every PR should pass all checks cleanly with zero warnings (these mirror CI):
 
 ```sh
+pnpm check                              # Biome lint, format & import order
 pnpm typecheck
 pnpm test
+node scripts/test-sidecars-lock.mjs     # Sidecar SHA-256 lock integrity
 pnpm build
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+Use `pnpm format` and `cargo fmt --manifest-path src-tauri/Cargo.toml` to auto-fix formatting.
+
+### Pre-Commit Hooks (Lefthook)
+
+`pnpm install` runs `lefthook install`, which registers a pre-commit hook that checks staged files in parallel: Biome on staged JS/TS/JSON/CSS files, plus `cargo fmt --check` and `cargo clippy -D warnings` whenever Rust files under `src-tauri/` are staged. Fix any reported issues instead of bypassing the hook with `--no-verify`.
 
 ## Design & Code Conventions
 

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>ایستگاه هوش مصنوعی آفلاین و فارسی‌محور برای ویندوز و مک</strong><br />
-  A Farsi-first, offline-capable desktop AI workstation for <strong>Windows</strong> and <strong>macOS</strong> — built with <strong>Tauri v2</strong>, <strong>Rust</strong>, and <strong>React 19</strong>, uniting local GGUF LLMs, multimodal vision, offline image generation, zero-embedding local document search, Persian speech-to-text &amp; text-to-speech, MCP tool servers, and live interactive artifacts in one zero-Python native app.
+  A Farsi-first, offline-capable desktop AI workstation for <strong>Windows</strong> and <strong>macOS</strong> — built with <strong>Tauri v2</strong>, <strong>Rust</strong>, and <strong>React 19</strong>, uniting local GGUF LLMs with a built-in HuggingFace GGUF browser, multi-provider remote profiles, multimodal vision, offline image generation, zero-embedding local document search with context-aware PDF/DOCX chat attachments, Persian speech-to-text &amp; text-to-speech, MCP tool servers, and live interactive artifacts in one zero-Python native app.
 </p>
 
 <p align="center">
@@ -77,7 +77,7 @@ Click your platform below to download the latest one-file installer directly fro
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <strong>macOS (Apple Silicon)</strong>
         </a><br />
-        <sub>macOS 11+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
+        <sub>macOS 11.3+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
         <sub><code>FYBY_0.1.0_aarch64.dmg</code></sub><br />
         <sub>Native Metal · Piper · Whisper · SD</sub>
       </td>
@@ -85,7 +85,7 @@ Click your platform below to download the latest one-file installer directly fro
         <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <strong>macOS (Intel)</strong>
         </a><br />
-        <sub>macOS 11+ · Intel (x86_64)</sub><br />
+        <sub>macOS 11.3+ · Intel (x86_64)</sub><br />
         <sub><code>FYBY_0.1.0_x64.dmg</code></sub><br />
         <sub>Metal · CPU · Piper ONNX TTS</sub>
       </td>
@@ -123,13 +123,13 @@ Most AI desktop apps treat Persian as an afterthought — broken RTL punctuation
 
 | Workstation Pillar | What Ships Out of the Box |
 | --- | --- |
-| **Local LLMs & Vision (`llama.cpp`)** | Isolated `llama-server` (`b12867`) on **Apple Silicon Metal**, **Vulkan**, **NVIDIA CUDA 12.4**, and **CPU**; binary GGUF v1–v3 metadata + multi-shard (`*-00001-of-0000N.gguf`) inspection; automatic VRAM fitting (`--fit on`) with hybrid SSM/`rs cache` headroom (`1536 MiB`) and a 3-step OOM recovery ladder; up to **4** multimodal vision images per turn (`--mmproj` + remote vision). |
+| **Local LLMs & Vision (`llama.cpp`)** | Isolated `llama-server` (`b12867`) on **Apple Silicon Metal**, **Vulkan**, **NVIDIA CUDA 12.4**, and **CPU**; built-in **HuggingFace GGUF browser** (live search or `owner/repo` / URL paste, quantization picker with GPU-fit badges, grouped multi-shard resumable downloads, companion `mmproj` detection, HF token & mirror support); binary GGUF v1–v3 metadata + multi-shard (`*-00001-of-0000N.gguf`) inspection; exact GQA-aware **attention KV-cache math** driving dynamic partial GPU offload, hardware-aware `llama-server` tuning (`-b`/`-ub`, `--kv-unified` slots, `--cache-reuse`), and automatic VRAM fitting (`--fit on`) with hybrid SSM/`rs cache` headroom (`1536 MiB`) and a 3-step OOM recovery ladder; **KV prompt-cache reuse** (`cache_prompt`) with 70% low-water hysteresis history trimming; up to **4** multimodal vision images per turn (`--mmproj` + remote vision). |
 | **Offline Image Studio (`Ctrl+Shift+I`)** | Powered by bundled **`stable-diffusion.cpp` (`sd-cli`)** & Apache-2.0 **`Z-Image-Turbo`** (`Q3_K` 6 GB VRAM, `Q4_0` default, `Q6_K` studio) sharing one `Qwen3-4B` text encoder and `ae.safetensors` VAE, plus custom local GGUF/safetensors (`FLUX.2`, `Qwen-Image`). Includes 8-step 1024px generation, `--diffusion-fa` / `--offload-to-cpu` / `--vae-tiling` auto-tuning, smart LLM VRAM handoff, AI Persian→English prompt enhancement, 7 style presets, SQLite gallery, and 1-click **"Discuss in Chat"**. |
-| **Zero-Embedding Local Knowledge Base (`Ctrl+Shift+K`)** | Index **PDF**, **DOCX**, **Markdown**, plain text, and entire local code folders with incremental SHA-256 re-sync and **0 MB VRAM overhead**. Persian-normalized SQLite **FTS5 BM25** (`ك→ک`, `ي→ی`, diacritic stripping, ZWNJ dual-form indexing) with hybrid full-read (`< 30%` context) / BM25 + neighbor expansion grounding and persisted collapsible **Grounded Local Sources** citations. |
-| **Offline Persian Voice (STT + TTS · `Ctrl+Shift+V`)** | Pre-bundled **`whisper.cpp` (`whisper-cli`)** dictation (echo-free 16 kHz mono PCM16 WebAudio capture, `whisper-large-v3-turbo-q5_0` recommended for Persian, pure UTF-8 `-otxt` output) paired with CPU-only **Piper ONNX TTS** (`Mana`, `Amir`, `Ganji`, `Gyro` voices, `ORT_DISABLE_CUDA=1`) leaving 100% of GPU VRAM free for the LLM. |
+| **Zero-Embedding Local Knowledge Base (`Ctrl+Shift+K`)** | Index **PDF**, **DOCX**, **Markdown**, plain text, and entire local code folders with incremental SHA-256 re-sync and **0 MB VRAM overhead**. Persian-normalized SQLite **FTS5 BM25** (`ك→ک`, `ي→ی`, diacritic stripping, ZWNJ dual-form indexing) with hybrid full-read (`< 30%` context) / BM25 + neighbor expansion grounding and persisted collapsible **Grounded Local Sources** citations. Drop **PDF** or **DOCX** files straight into chat (up to 15 MiB each): small documents are injected inline within a 30% context budget (1.6k–10k tokens, ZWNJ-preserving), while oversized ones auto-index into a hidden, conversation-scoped **ephemeral FTS5 BM25** collection that is cleaned up automatically. |
+| **Offline Persian Voice (STT + TTS · `Ctrl+Shift+V`)** | Pre-bundled **`whisper.cpp` (`whisper-cli`)** dictation (echo-free, off-main-thread **`AudioWorkletNode`** 16 kHz mono PCM16 capture, `whisper-large-v3-turbo-q5_0` recommended for Persian, pure UTF-8 `-otxt` output) paired with CPU-only **Piper ONNX TTS** (`Mana`, `Amir`, `Ganji`, `Gyro` voices, `ORT_DISABLE_CUDA=1`) served by a persistent warm **`piper --json-input`** worker (no per-sentence ONNX cold start, 120s idle teardown, automatic one-shot fallback) — leaving 100% of GPU VRAM free for the LLM. |
 | **MCP Tool Client (`Ctrl+Shift+T`)** | Native JSON-RPC 2.0 **Model Context Protocol** client supporting local **`stdio`** servers (with Windows `.cmd`/`.bat`/`npx` resolution & Win32 Job Object subtree cleanup) and **Streamable HTTP / SSE**, 1-click Claude Desktop / Codex `mcpServers` JSON import, and mandatory human-in-the-loop **Approve & Run / Deny** cards (with optional per-server read-only auto-approval). |
 | **Live Interactive Artifacts Canvas** | Every `html`, `svg`, and `mermaid` block gets a **Live Preview** split pane inside a strictly sandboxed `<iframe sandbox="allow-scripts">` with an air-gapped inner CSP (`default-src 'none'`, zero IPC/storage/network access), offline zero-CDN Mermaid renderer, Preview/Code toggle, Export, and Print/PDF. |
-| **Custom Assistants, Local API & Web Search** | 4 built-in Persian/bilingual personas + custom CRUD (`Ctrl+Shift+A`); opt-in loopback **OpenAI-Compatible API Server** (`127.0.0.1:1234/v1`) sharing the active model at **0 MB duplicate VRAM** for VS Code / Continue / scripts; opt-in **Privacy Web Search** (Open Zero-Key DDG + FA/EN Wikipedia, SearXNG, Brave, Tavily). |
+| **Custom Assistants, Local API & Web Search** | 4 built-in Persian/bilingual personas + custom CRUD (`Ctrl+Shift+A`); **SQLite multi-provider profile registry** (named OpenAI-compatible & Anthropic endpoints — OpenAI, Anthropic, OpenRouter, Ollama, LM Studio presets — with isolated per-profile API keys and 1-click switching); opt-in loopback **OpenAI-Compatible API Server** (`127.0.0.1:1234/v1`) sharing the active model at **0 MB duplicate VRAM** with slot-bounded backpressure for VS Code / Continue / scripts; opt-in **Privacy Web Search** (Open Zero-Key DDG + FA/EN Wikipedia, SearXNG, Brave, Tavily). |
 | **Persian Typography, Branching & LoRA Export** | Bundled offline **Vazirmatn**, **Gulzar**, and **JetBrains Mono** fonts; instant **FA (RTL) ↔ EN (LTR)** layout mirroring with offline Solar Hijri (Jalali / شمسی) & Gregorian dates; 60fps `rAF`-coalesced streaming; `<think>` reasoning disclosure blocks; `parent_id` conversation tree branching; zero-WASM Shiki syntax highlighting & KaTeX math; **ShareGPT / ChatML `.jsonl`** dataset export for Unsloth & `--lora` adapters. |
 
 ---
@@ -138,7 +138,7 @@ Most AI desktop apps treat Persian as an afterthought — broken RTL punctuation
 
 ### Pre-Bundled Sidecar Runtime Versions
 
-Every native binary is isolated in its own directory under `Contents/Resources/bin/` (macOS) or `resources/bin/` (Windows) so `ggml` shared libraries (`ggml*.dll` / `libggml*.dylib`) never conflict across engines:
+Every native binary is isolated in its own directory under `Contents/Resources/bin/` (macOS) or `resources/bin/` (Windows) so `ggml` shared libraries (`ggml*.dll` / `libggml*.dylib`) never conflict across engines. Every upstream archive is pinned by SHA-256 in [`scripts/sidecars.lock.json`](scripts/sidecars.lock.json), verified by the fetch scripts before extraction, and re-checked in CI:
 
 | Engine | Role | Pinned Release | Isolation Path | Windows (x64) | macOS (`arm64`) | macOS (`x64`) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -158,6 +158,8 @@ Download any starter model in 1 click inside **Models & Hardware** (`Ctrl+Shift+
 | **Gemma-3-4B-Instruct** | 4.3B | `Q4_K_M` | ~2.3 GB | 4 GB | 8 GB | Compact long-context & multimodal vision (`mmproj`) |
 | **Aya-Expanse-8B** | 8.0B | `Q4_K_M` | ~4.7 GB | 8 GB | 16 GB | Purpose-built multilingual & native Persian nuance |
 | **Gemma-2-9B-Instruct** | 9.2B | `Q4_K_M` | ~5.4 GB | 8 GB | 16 GB | Literary Persian writing, translation & summaries |
+
+Beyond the curated starters, the live **HuggingFace GGUF** tab in the same manager searches the Hub (sorted by downloads, likes, or last update) with a quantization picker, GPU-fit badges, and grouped multi-shard + companion `mmproj` downloads.
 
 ---
 
@@ -195,7 +197,7 @@ Explore full design documentation: [Interface Previews](design/previews/README.m
 
 ## Architecture & Technical Overview
 
-FYBY is a single native **Tauri v2** desktop binary (`io.fyby.farsi`) pairing a **React 19 + TypeScript + Tailwind CSS v4 + Zustand** frontend with a **17-module async Rust core** (`Tokio` + `rusqlite` WAL + `reqwest`) exposing **90+ typed IPC commands** and managing SQLite and isolated local sidecars:
+FYBY is a single native **Tauri v2** desktop binary (`io.fyby.farsi`) pairing a **React 19 + TypeScript + Tailwind CSS v4 + Zustand** frontend with a **17-module async Rust core** (`Tokio` + `rusqlite` WAL + `reqwest`) exposing **100+ typed IPC commands** and managing SQLite and isolated local sidecars:
 
 ```mermaid
 flowchart LR
@@ -206,7 +208,7 @@ flowchart LR
   end
 
   subgraph Core["Rust Core (Tauri v2 · Tokio · SQLite WAL + Persian FTS5)"]
-    IPC["90+ Typed Tauri IPC Commands & Event Streams"]
+    IPC["100+ Typed Tauri IPC Commands & Event Streams"]
     DB[("fyby.db\nWAL · FTS5 BM25 · Branches")]
     HW["Hardware Probe\nDXGI / NVML / Metal · Auto-Fit"]
     Net["Dual HTTP Clients\nLoopback no_proxy + External"]
@@ -223,7 +225,8 @@ flowchart LR
     MCP["MCP Servers\nstdio / Streamable HTTP"]
     API["Local OpenAI Proxy\n127.0.0.1:1234/v1"]
     Web["Privacy Web Search\nOFF by default"]
-    Remote["Remote Providers\nOllama · OpenAI · Anthropic"]
+    Remote["Remote Provider Profiles\nOllama · OpenAI · Anthropic"]
+    HF["HuggingFace Hub\nGGUF Search & Downloads"]
   end
 
   UI <--> IPC
@@ -233,6 +236,7 @@ flowchart LR
   Net <--> LLM
   Net <--> Remote
   Net <--> Web
+  Net <--> HF
   IPC <--> MCP
   API --> LLM
 ```
@@ -241,11 +245,11 @@ flowchart LR
 
 | Subsystem | Implementation Details |
 | --- | --- |
-| **Rust Core Modules (`src-tauri/src/`)** | Modular separation across `commands/` (`chat`, `hardware`, `models`, `tts`, `stt`, `imagegen`, `knowledge`, `mcp`, `assistants`, `settings`), `db/`, `hardware/` (`dxgi`, `nvml`, `cuda_pack`), `providers/` (`llama_cpp`, `openai_compat`), `sidecar/` (`job_object`), `normalization/` (`tts_preprocess`), `knowledge/`, `imagegen/`, `mcp/`, `stt/`, `tts/`, `websearch/`, and `api_server/`. |
-| **SQLite WAL & Persian FTS5** | Embedded `fyby.db` initialized with `PRAGMA journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL`, and `16 MB` page cache. Stores conversation trees (`parent_id`, `active_leaf_id`), `model_profiles`, `generated_images`, `message_attachments`, `knowledge_collections`/`documents`/`sections`, `mcp_servers`, `assistants`, and dual FTS5 virtual tables (`messages_fts`, `knowledge_sections_fts`) using `unicode61 remove_diacritics 2` over Persian-normalized, ZWNJ-tolerant text. |
-| **GPU Probe & VRAM Auto-Fit** | Probes adapters natively via Win32 **DXGI** + runtime **`nvml.dll`** (no CUDA Toolkit required) or macOS **`sysctl` / `system_profiler`** (Apple Silicon unified memory). Parses GGUF v1–v3 headers (`architecture`, `block_count`, `context_length`, hybrid SSM/DeltaNet `rs cache`), launches `llama-server` with `--fit on --fit-target <MiB>` (`1536 MiB` reserve for vision/hybrid models), and executes a **3-step startup VRAM OOM recovery ladder** (tight Auto-Fit + `q8_0` KV cache → layer-aware hybrid offload → safe CPU fallback). |
-| **Streaming & Frontend Performance** | Byte-buffered UTF-8 SSE parser accumulates raw bytes to `\n` before decoding (zero `U+FFFD` corruption when multi-byte Persian UTF-8 or ZWNJ `E2 80 8C` splits across TCP chunks) with a 180s prefill watchdog. Frontend `streamStore` coalesces tokens via `requestAnimationFrame` (~60fps) with bounded LRU caches (`200` prose HTML + `100` Shiki code blocks) and Persian/Arabic BPE-weighted token budgeting (~1.9 chars/token FA vs ~3.6 chars/token Latin). |
-| **Security & Sandboxing** | Strict Tauri CSP (`default-src 'self'`, loopback-only `connect-src`); air-gapped Live Artifacts `<iframe sandbox="allow-scripts">` with inner `default-src 'none'` CSP; per-launch 256-bit random sidecar `--api-key`; Win32 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` kernel subtree cleanup; API keys stored exclusively in local SQLite (never `localStorage`, redacted from JSON backups); explicit user approval for every MCP tool invocation. |
+| **Rust Core Modules (`src-tauri/src/`)** | Modular separation across `commands/` (`chat`, `hardware`, `models`, `tts`, `stt`, `imagegen`, `knowledge`, `mcp`, `assistants`, `settings`), `db/`, `hardware/` (`dxgi`, `nvml`, `cuda_pack`), `models/` (`huggingface`, `downloader`), `providers/` (`llama_cpp`, `openai_compat`, `sse`), `sidecar/` (`job_object`), `normalization/` (`tts_preprocess`), `knowledge/`, `imagegen/`, `mcp/`, `stt/`, `tts/`, `websearch/`, and `api_server/`. |
+| **SQLite WAL & Persian FTS5** | Embedded `fyby.db` initialized with `PRAGMA journal_mode = WAL`, `foreign_keys = ON`, `synchronous = NORMAL`, and `16 MB` page cache. Stores conversation trees (`parent_id`, `active_leaf_id`), `model_profiles`, `remote_providers`, `generated_images`, `message_attachments`, `knowledge_collections`/`documents`/`sections`, `mcp_servers`, `assistants`, and dual **external-content** FTS5 virtual tables (`messages_fts` over `content='messages'`, `knowledge_sections_fts` over `content='knowledge_sections'` — no duplicated text) using `unicode61 remove_diacritics 2` over Persian-normalized, ZWNJ-tolerant text. FTS5 writes are deferred while a reply streams and backfilled from crash checkpoints on startup. |
+| **GPU Probe & VRAM Auto-Fit** | Probes adapters natively (and caches the results) via Win32 **DXGI** + runtime **`nvml.dll`** (no CUDA Toolkit required) or macOS **`sysctl` / `system_profiler`** (Apple Silicon unified memory). Parses GGUF v1–v3 headers with buffered `seek_relative` skipping (`architecture`, `block_count`, `context_length`, `head_count_kv`, `key_length`/`value_length`, hybrid SSM/DeltaNet `rs cache`) to compute exact attention KV-cache size and plan dynamic partial GPU offload, tunes `llama-server` per machine (`-tb`, `-b`/`-ub`, `-np` + `--kv-unified`, `--cache-reuse`), launches `llama-server` with `--fit on --fit-target <MiB>` (`1536 MiB` reserve for vision/hybrid models), and executes a **3-step startup VRAM OOM recovery ladder** (tight Auto-Fit + `q8_0` KV cache → layer-aware hybrid offload → safe CPU fallback). |
+| **Streaming & Frontend Performance** | Cursor-scanned, byte-buffered UTF-8 SSE parser shared by `llama.cpp`, OpenAI-compatible & Anthropic streams accumulates raw bytes to `\n` before decoding (zero `U+FFFD` corruption when multi-byte Persian UTF-8 or ZWNJ `E2 80 8C` splits across TCP chunks), with a 180s prefill watchdog and accurate **TTFT & decode `tok/s`** metrics; blocking SQLite/file work runs on `spawn_blocking`. Frontend `streamStore` coalesces tokens via `requestAnimationFrame` (~60fps) with incremental token accumulation, bounded LRU caches (`200` prose HTML + `100` Shiki code blocks), a bounded Image Studio gallery cache (`36` image URLs, max `4` concurrent loads), split critical/background startup hydration, and Persian/Arabic BPE-weighted token budgeting (~1.9 chars/token FA vs ~3.6 chars/token Latin). |
+| **Security & Sandboxing** | Strict Tauri CSP (`default-src 'self'`, loopback-only `connect-src`); air-gapped Live Artifacts `<iframe sandbox="allow-scripts">` with inner `default-src 'none'` CSP; per-launch 256-bit random sidecar `--api-key`; Win32 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` kernel subtree cleanup; API keys stored exclusively in local SQLite, isolated per remote provider profile (never `localStorage`, redacted from JSON backups); explicit user approval for every MCP tool invocation; SHA-256-locked sidecar manifest (`scripts/sidecars.lock.json`); read-only default CI permissions with Sigstore build-provenance attestations (`actions/attest-build-provenance`) and a deterministic `SHA256SUMS.txt` on every published release. |
 
 ---
 
@@ -256,6 +260,7 @@ Enable the opt-in loopback proxy under **Settings → Hardware & Remote** to con
 - **Bind address:** `127.0.0.1:<port>` (strictly loopback, default `1234`, `4 MiB` max request size, CORS preflight enabled)
 - **Authentication:** Ephemeral Bearer key (`fyby-<uuid>`) verified on every request
 - **Endpoints:** `GET /v1/models` and streaming/non-streaming `POST /v1/chat/completions`
+- **Backpressure:** Concurrency is bounded to the active `llama-server` parallel slots (up to `2` with `--kv-unified` on capable GPUs, `1` on CPU, low-VRAM, or hybrid SSM models); extra requests queue for up to 5s, then receive `HTTP 429` with `Retry-After`
 
 ```python
 from openai import OpenAI
@@ -328,11 +333,13 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 <summary><strong>Reliability, VRAM Safety &amp; Privacy Hardening Details</strong></summary>
 
 - **Zero-Orphan Process Lifecycle:** Local sidecars bind strictly to `127.0.0.1` with a per-launch 256-bit random `--api-key`. On Windows, every child process attaches to a **Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** so VRAM frees instantly even on crash; on macOS, bundled dylibs resolve cleanly from `Contents/Resources/bin/`.
-- **Automatic VRAM Auto-Fit &amp; OOM Recovery:** Inspects GGUF v1–v3 metadata (`architecture`, `block_count`, `context_length`, hybrid SSM/`rs cache` indicators), leverages `llama-server --fit on --fit-target <MiB>`, and runs a 3-step automatic startup OOM recovery ladder if VRAM is exhausted.
+- **Automatic VRAM Auto-Fit &amp; OOM Recovery:** Inspects GGUF v1–v3 metadata (`architecture`, `block_count`, `context_length`, attention KV head/key/value dimensions, hybrid SSM/`rs cache` indicators) to compute exact KV-cache size and dynamic partial GPU offload, leverages `llama-server --fit on --fit-target <MiB>`, and runs a 3-step automatic startup OOM recovery ladder if VRAM is exhausted.
+- **Stable KV Prompt-Cache Reuse:** Requests set `cache_prompt: true`, and long conversations are trimmed in hysteresis chunks (down to a 70% low-water mark) instead of one message per turn, so the shared prompt prefix — and its server-side KV cache — stays reusable.
 - **Byte-Buffered UTF-8 SSE Framing:** Buffers raw TCP bytes until `\n` before UTF-8 decoding — eliminating `U+FFFD` corruption when multi-byte Persian glyphs or ZWNJ (`E2 80 8C`) split across packet boundaries — with a 180s idle timeout for large prefills.
+- **Supply-Chain Integrity:** Every sidecar archive is verified against the SHA-256 lock in `scripts/sidecars.lock.json`, and published release installers ship with `SHA256SUMS.txt` plus Sigstore build provenance you can check with `gh attestation verify <installer> --repo fyby-io/FYBY-Farsi`.
 - **Hardened Resumable Downloads:** Pre-flight disk space checks (`remaining + 512 MiB`), HuggingFace `X-Linked-ETag` SHA-256 verification across Xet-Bridge redirects, `If-Range` resume safety, Zip-Slip extraction guard, and 5× Windows Defender lock retry on atomic renames.
 - **Unicode Windows Paths:** Translates non-ASCII Windows paths (e.g., Persian usernames) via Win32 `GetShortPathNameW` before invoking native C++ sidecars.
-- **SQLite Integrity &amp; Secret Hygiene:** Automatic corruption quarantine on startup (`PRAGMA quick_check(1)`), hot `VACUUM INTO` SQLite backups, secret-redacted JSON backups, monitor-clamped window geometry restoration (`>= 120×80px` intersection), and zero plaintext API keys in `localStorage`.
+- **SQLite Integrity &amp; Secret Hygiene:** Automatic corruption quarantine on startup (`PRAGMA quick_check(1)`), hot `VACUUM INTO` SQLite backups, secret-redacted JSON backups, per-profile remote API key isolation, monitor-clamped window geometry restoration (`>= 120×80px` intersection), and zero plaintext API keys in `localStorage`.
 
 </details>
 
@@ -343,9 +350,9 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 ### Prerequisites
 
 - **Node.js** 22+ and **pnpm** 10+
-- **Rust** 1.77+ (`rustup`)
+- **Rust** 1.83+ (`rustup` with the `rustfmt` &amp; `clippy` components)
 - **Windows:** Visual Studio C++ Build Tools (MSVC) &amp; Microsoft Edge WebView2 Runtime
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`), macOS 11.0+, `cmake` (for native `arm64` Piper build), and optionally `brew install whisper-cpp`
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`), macOS 11.3+, `cmake` (for native `arm64` Piper build), and optionally `brew install whisper-cpp`
 
 ### Commands
 
@@ -354,10 +361,11 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 git clone https://github.com/fyby-io/FYBY-Farsi.git
 cd FYBY-Farsi
 
-# 2. Install frontend dependencies
+# 2. Install frontend dependencies (also installs Lefthook pre-commit hooks: Biome, rustfmt, clippy)
 pnpm install
 
-# 3. Fetch runtime sidecars (llama.cpp b12867 + Piper ONNX + whisper-cli b5907 + sd-cli)
+# 3. Fetch runtime sidecars (llama.cpp b12867 + Piper ONNX + whisper-cli b5907 + sd-cli),
+#    each archive SHA-256-verified against scripts/sidecars.lock.json
 # Windows (PowerShell):
 .\scripts\fetch-sidecars.ps1
 # macOS (Apple Silicon arm64 or Intel x64):
@@ -366,10 +374,14 @@ pnpm install
 # 4. Run in desktop development mode (Vite on http://localhost:1420 + native Tauri shell)
 pnpm tauri dev
 
-# 5. Run full typecheck, frontend unit tests, production build & Rust test suite
+# 5. Run the full verification suite (mirrors CI)
+pnpm check                              # Biome lint, format & import order
 pnpm typecheck
 pnpm test
+node scripts/test-sidecars-lock.mjs     # Sidecar SHA-256 lock integrity
 pnpm build
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 6. Build one-file installers

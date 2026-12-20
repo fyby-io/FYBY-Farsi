@@ -8,9 +8,13 @@
 - [ ] Documentation / build / CI
 
 ## Verification
+- [ ] `pnpm check` (Biome lint, format & import order) passes with 0 errors
 - [ ] `pnpm typecheck` passes with 0 errors
 - [ ] `pnpm test` passes
+- [ ] `node scripts/test-sidecars-lock.mjs` passes (if sidecar scripts or `scripts/sidecars.lock.json` changed)
 - [ ] `pnpm build` succeeds
+- [ ] `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` reports no diffs
+- [ ] `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` passes
 - [ ] `cargo test --manifest-path src-tauri/Cargo.toml` passes with 0 warnings
 - [ ] Tested in **Black carpet**, **Cream carpet**, and **Plain dark** (for UI changes)
 - [ ] Tested in both **Farsi (RTL)** and **English (LTR)** (for UI changes)
