@@ -360,7 +360,14 @@ async fn fetch_ddg_instant(
     let resp = tokio::time::timeout(
         Duration::from_secs(12),
         http.get("https://api.duckduckgo.com/")
-            .header("User-Agent", "FYBY/0.1 (Local Desktop AI Assistant)")
+            .header(
+                "User-Agent",
+                concat!(
+                    "FYBY/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (Local Desktop AI Assistant)"
+                ),
+            )
             .query(&[
                 ("q", query),
                 ("format", "json"),
@@ -399,7 +406,11 @@ async fn fetch_wikipedia_search(
         http.get(&endpoint)
             .header(
                 "User-Agent",
-                "FYBY/0.1 (Persian Local AI Desktop; https://github.com/fyby-io/FYBY-Farsi)",
+                concat!(
+                    "FYBY/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (Persian Local AI Desktop; https://github.com/fyby-io/FYBY-Farsi)"
+                ),
             )
             .query(&[
                 ("action", "query"),

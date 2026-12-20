@@ -580,7 +580,10 @@ fn build_hf_get_request(
     let mut req = client
         .get(&effective_url)
         .timeout(HF_API_REQUEST_TIMEOUT)
-        .header(reqwest::header::USER_AGENT, "FYBY/0.1.0")
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("FYBY/", env!("CARGO_PKG_VERSION")),
+        )
         .header(reqwest::header::ACCEPT, "application/json");
     if send_token {
         if let Some(token) = hf_token.map(str::trim).filter(|s| !s.is_empty()) {

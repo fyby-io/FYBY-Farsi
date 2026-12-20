@@ -202,7 +202,7 @@ impl McpManager {
                 json!({
                     "protocolVersion": MCP_PROTOCOL_VERSION,
                     "capabilities": {},
-                    "clientInfo": { "name": "FYBY", "version": "0.1.0" }
+                    "clientInfo": { "name": "FYBY", "version": env!("CARGO_PKG_VERSION") }
                 }),
             )
             .await;

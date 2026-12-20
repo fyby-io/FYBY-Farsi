@@ -34,10 +34,10 @@ pub async fn install_whisper_engine(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (state, on_progress);
-        return Err(AppError::InvalidInput(
+        Err(AppError::InvalidInput(
             "در macOS، لطفاً با دستور `brew install whisper-cpp` نصب کنید یا مسیر فایل `whisper-cli` را در تنظیمات مشخص نمایید."
                 .into(),
-        ));
+        ))
     }
 
     #[cfg(target_os = "windows")]

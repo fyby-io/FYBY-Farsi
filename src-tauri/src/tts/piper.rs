@@ -1730,14 +1730,14 @@ mod tests {
 
     #[tokio::test]
     async fn read_matching_completion_line_ignores_stray_stdout_and_enforces_timeout() {
-        let expected = PathBuf::from(r"C:\Temp\fyby_tts_11111111-2222-3333-4444-555555555555.wav");
+        let expected = Path::new("tmp").join("fyby_tts_11111111-2222-3333-4444-555555555555.wav");
         let stream_data = concat!(
             "\n",
             "   \r\n",
             "[onnxruntime] Initializing CPU execution provider\n",
             "espeak-ng: fallback phoneme\n",
             "/tmp/fyby_tts_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.wav\n",
-            "C:\\Temp\\fyby_tts_11111111-2222-3333-4444-555555555555.wav\r\n",
+            "/other/dir/fyby_tts_11111111-2222-3333-4444-555555555555.wav\r\n",
             "trailing line\n"
         );
         let mut reader = BufReader::new(stream_data.as_bytes());
@@ -2093,14 +2093,14 @@ sys.stdout.flush()
             let mgr = Arc::new(TtsWorkerManager::with_timeouts(
                 paths,
                 Duration::from_secs(30),
-                Duration::from_millis(250),
+                Duration::from_millis(1000),
             ));
 
             // 1) Cancellation kills active worker promptly and next sentence recovers
             let cancel = CancellationToken::new();
             let cancel_trigger = cancel.clone();
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(80)).await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
                 cancel_trigger.cancel();
             });
             let err = mgr

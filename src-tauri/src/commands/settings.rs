@@ -656,7 +656,7 @@ mod tests {
         std::fs::write(paths.bin_dir().join("llama-server"), vec![0u8; 700]).unwrap();
 
         #[cfg(unix)]
-        {
+        let _outside = {
             let outside = tempfile::tempdir().unwrap();
             let outside_file = outside.path().join("huge.bin");
             std::fs::write(&outside_file, vec![9u8; 50_000]).unwrap();
@@ -664,7 +664,8 @@ mod tests {
                 .unwrap();
             std::os::unix::fs::symlink(outside.path(), paths.models_dir().join("link_dir"))
                 .unwrap();
-        }
+            outside
+        };
 
         let stats = compute_storage_stats(&paths, &db).unwrap();
 

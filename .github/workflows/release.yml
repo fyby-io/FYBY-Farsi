@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g., v0.1.0). Required when dispatching from a branch.'
+        description: 'Release tag (e.g., v0.2.0). Required when dispatching from a branch.'
         required: false
         type: string
         default: ''
@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Validate release tag input
+        id: validate-tag
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -50,13 +51,40 @@ jobs:
           fi
 
           if [[ ! "$RELEASE_TAG" =~ $TAG_PATTERN ]]; then
-            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.1.0)." >&2
+            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.2.0)." >&2
             exit 1
           fi
 
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "Validated release tag: $RELEASE_TAG"
 
       - uses: actions/checkout@v7
+
+      - name: Verify release tag matches app manifests
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.validate-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          EXPECTED_VERSION="${RELEASE_TAG#v}"
+          python3 - "$EXPECTED_VERSION" <<'PY'
+          import json, pathlib, sys, tomllib
+
+          expected = sys.argv[1]
+          manifests = {
+              "package.json": json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"],
+              "src-tauri/tauri.conf.json": json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"],
+              "src-tauri/Cargo.toml": tomllib.loads(pathlib.Path("src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
+          }
+          mismatches = [f"{path}={ver}" for path, ver in manifests.items() if ver != expected]
+          if mismatches:
+              print(
+                  f"Error: Release tag 'v{expected}' does not match manifest versions: {', '.join(mismatches)}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"Verified all app manifests match release version {expected}: {manifests}")
+          PY
 
       - name: Install Linux Tauri dev libraries
         run: |
@@ -261,7 +289,7 @@ jobs:
           fi
 
           if [[ ! "$RELEASE_TAG" =~ $TAG_PATTERN ]]; then
-            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.1.0)." >&2
+            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.2.0)." >&2
             exit 1
           fi
 
@@ -318,6 +346,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release-meta.outputs.tag }}
+          name: FYBY Farsi ${{ steps.release-meta.outputs.tag }} — فای بای فارسی
           draft: ${{ steps.release-meta.outputs.draft == 'true' }}
           generate_release_notes: true
           files: |
@@ -330,6 +359,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release-meta.outputs.tag }}
+          name: FYBY Farsi ${{ steps.release-meta.outputs.tag }} — فای بای فارسی
           target_commitish: ${{ steps.release-meta.outputs.target_commitish }}
           draft: ${{ steps.release-meta.outputs.draft == 'true' }}
           generate_release_notes: true

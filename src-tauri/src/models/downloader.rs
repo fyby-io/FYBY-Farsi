@@ -211,9 +211,10 @@ async fn probe_hf_x_linked_sha256(
     }
     let no_redirect_client = builder.build().ok()?;
 
-    let mut req = no_redirect_client
-        .head(effective_url)
-        .header(reqwest::header::USER_AGENT, "FYBY/0.1.0");
+    let mut req = no_redirect_client.head(effective_url).header(
+        reqwest::header::USER_AGENT,
+        concat!("FYBY/", env!("CARGO_PKG_VERSION")),
+    );
     if let Some(token) = bearer_token {
         req = req.bearer_auth(token);
     }
@@ -365,9 +366,10 @@ where
             None
         };
 
-        let mut req = client
-            .get(&effective_url)
-            .header(reqwest::header::USER_AGENT, "FYBY/0.1.0");
+        let mut req = client.get(&effective_url).header(
+            reqwest::header::USER_AGENT,
+            concat!("FYBY/", env!("CARGO_PKG_VERSION")),
+        );
         if let Some(ref token) = bearer_token {
             req = req.bearer_auth(token);
         }
