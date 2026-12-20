@@ -2,9 +2,11 @@
 
 All notable changes to **فای بای (FYBY)** are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.2.0] — 2026-12-20
 
 ### Added — HuggingFace GGUF Browser, PDF/DOCX Chat Attachments, Multi-Provider Profiles & Warm Voice Engines
 - **HuggingFace GGUF Browser (Models & Hardware → HuggingFace, `Ctrl+Shift+M`):** Live Hub search sortable by downloads, likes, or last update; direct `owner/repo` / URL paste; quantization picker with full / partial / CPU GPU-fit badges; grouped multi-shard resumable downloads; companion `mmproj` vision projector detection; and HF token & mirror support.
@@ -27,6 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Release Build Provenance:** Release workflow publishes a deterministic `SHA256SUMS.txt` and Sigstore build-provenance attestations (`actions/attest-build-provenance`), verifiable with `gh attestation verify`; CI workflows default to read-only `contents` permissions.
 - **Enforced Code Quality:** Added Biome (`pnpm check`), `rustfmt.toml`, and Lefthook pre-commit hooks (Biome, `cargo fmt --check`, `cargo clippy -D warnings`) installed automatically by `pnpm install`; CI runs the same checks plus `cargo test`.
 - **Platform Baselines:** Minimum Rust version raised to **1.83** and minimum macOS version to **11.3** (required for `AudioWorkletNode` voice capture).
+- **Release Version Guard:** The release workflow now fails fast unless the release tag matches the versions in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, and publishes each release under the bilingual title `FYBY Farsi vX.Y.Z — فای بای فارسی`.
+- **Single-Source App Version:** HTTP `User-Agent` headers (HuggingFace, model downloads, web search) and the MCP `clientInfo` version are derived from the crate version at build time instead of hardcoded strings.
+- **Cross-Platform Test Hygiene:** Rust lints and unit tests are warning-free and path-portable across Windows, macOS, and Linux targets.
+
+## [0.1.0] — 2026-12-02
 
 ### Fixed & Polished — Icon Pack Audit & Redesign of Non-Confusing FYBY System Prompts
 - **Icon Pack Implementation Audit & Fixes (`src/lib/iconPacks.ts`, `src/components/icons/PlainGlyph.tsx`, `src/__tests__/icon-packs.test.ts`):**
@@ -151,5 +158,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **SQLite Integrity, Hot Backups & Secret Hygiene:** Added startup `PRAGMA quick_check(1)` with automatic `.corrupt.<timestamp>` quarantine, hot SQLite backups via `VACUUM INTO`, merge-safe full JSON chat backup/restore with secret redaction, and removed API keys / HF tokens from `localStorage` mirrors.
 - **Window & Lifecycle Safety:** Added monitor-clamped window geometry persistence (`>= 120×80px` intersection check) and an active-work close guard warning before interrupting running generations or downloads.
 
-## [0.1.0] — Initial Foundation
+### Added — Initial Foundation
 - Built the initial **فای بای (FYBY)** Tauri v2 + Rust + React/TypeScript Windows desktop AI chat station with isolated `llama-server.exe` sidecar management, DXGI/NVML hardware detection, embedded SQLite + FTS5 persistence, Persian/Jalali utilities, Piper/Sherpa-ONNX TTS streaming, and ShareGPT/ChatML `.jsonl` dataset export.
+
+[Unreleased]: https://github.com/fyby-io/FYBY-Farsi/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/fyby-io/FYBY-Farsi/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/fyby-io/FYBY-Farsi/releases/tag/v0.1.0

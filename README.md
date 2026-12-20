@@ -49,44 +49,44 @@ Click your platform below to download the latest one-file installer directly fro
   <table>
     <tr>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
           <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="96" height="96" alt="Download FYBY Farsi for Windows" />
         </a>
       </td>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Apple Silicon" />
         </a>
       </td>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Intel" />
         </a>
       </td>
     </tr>
     <tr>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
           <strong>Windows (x64)</strong>
         </a><br />
         <sub>Windows 10 / 11 · NSIS Installer</sub><br />
-        <sub><code>FYBY_0.1.0_x64-setup.exe</code></sub><br />
+        <sub><code>FYBY_0.2.0_x64-setup.exe</code></sub><br />
         <sub>Vulkan · CPU · Optional CUDA 12.4</sub>
       </td>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <strong>macOS (Apple Silicon)</strong>
         </a><br />
         <sub>macOS 11.3+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
-        <sub><code>FYBY_0.1.0_aarch64.dmg</code></sub><br />
+        <sub><code>FYBY_0.2.0_aarch64.dmg</code></sub><br />
         <sub>Native Metal · Piper · Whisper · SD</sub>
       </td>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.1.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <strong>macOS (Intel)</strong>
         </a><br />
         <sub>macOS 11.3+ · Intel (x86_64)</sub><br />
-        <sub><code>FYBY_0.1.0_x64.dmg</code></sub><br />
+        <sub><code>FYBY_0.2.0_x64.dmg</code></sub><br />
         <sub>Metal · CPU · Piper ONNX TTS</sub>
       </td>
     </tr>
