@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-
+import plainMark from '@/assets/brand/fyby-plain-logo.png';
 import type { Locale } from '@/lib/i18n';
 import {
   DEFAULT_ICON_PACK,
@@ -8,14 +8,13 @@ import {
   type IconPackId,
   isIconPackId,
 } from '@/lib/iconPacks';
-import plainMark from '@/assets/brand/fyby-plain-logo.png';
 import {
   DEFAULT_MATERIAL_STUDY,
   MATERIAL_PREFERENCE_VERSION,
-  resolveMaterialStudy,
-  resolveMaterials,
   type MaterialSample,
   type MaterialStudy,
+  resolveMaterialStudy,
+  resolveMaterials,
   type StudioMaterials,
 } from '@/lib/materials';
 import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
@@ -26,14 +25,10 @@ import type {
   CudaPackStatus,
   HardwareProfile,
   RemoteProviderConfig,
+  RemoteProviderProfile,
   StorageStats,
 } from '@/lib/types';
-import {
-  type NotificationTone,
-  notifyErrorPayload,
-  pushLegacyToast,
-  useNotificationStore,
-} from '@/stores/notificationStore';
+import { notify, notifyErrorPayload, useNotificationStore } from '@/stores/notificationStore';
 
 export type { BackendPreference, ThemeMode };
 export type CalendarMode = 'jalali' | 'gregorian';
@@ -51,19 +46,8 @@ export type ActiveModal =
 export type SendKeyMode = 'enter' | 'ctrl-enter';
 export type FontScale = 'sm' | 'md' | 'lg';
 export type SettingsTab =
-  | 'appearance'
-  | 'materials'
-  | 'chat'
-  | 'hardware'
-  | 'notifications'
-  | 'data';
+  'appearance' | 'materials' | 'chat' | 'hardware' | 'notifications' | 'data';
 export type ToastDurationOption = 3000 | 5000 | 8000;
-
-export interface ToastNotice {
-  id: string;
-  tone: NotificationTone;
-  text: string;
-}
 
 export interface ConfirmDialogOptions {
   title: string;
@@ -80,17 +64,15 @@ export interface ImportSettingsResult {
   error?: string;
 }
 
-export const FYBY_INTRO_EN =
-  'I am FYBY assistant, designed and developed by Shahab Mohi.';
+export const FYBY_INTRO_EN = 'I am FYBY assistant, designed and developed by Shahab Mohi.';
 
-export const FYBY_INTRO_FA =
-  'من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.';
+export const FYBY_INTRO_FA = 'من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.';
 
 export const FYBY_IDENTITY_EN =
   "Your name is FYBY assistant, this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language.";
 
 export const FYBY_IDENTITY_FA =
-  'نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi\'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.';
+  "نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.";
 
 export const LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT =
   'تو «فای بای» هستی؛ یک دستیار هوش مصنوعی فارسی‌زبان، دقیق، مودب و توانمند که به صورت کاملاً محلی روی رایانه کاربر اجرا می‌شود. پاسخ‌ها را به فارسی روان و طبیعی با رعایت نیم‌فاصله بنویس و هنگام نمایش کد یا اصطلاحات فنی، دقت کامل داشته باش.';
@@ -107,23 +89,17 @@ const LEGACY_V2_ENGLISH_SYSTEM_PROMPT =
 const LEGACY_V2_IDENTITY_FA =
   'نام تو دستیار فای بای (FYBY) است؛ این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.';
 
-const LEGACY_V3_FARSI_SYSTEM_PROMPT =
-  `${FYBY_IDENTITY_FA} هنگام ذکر نام سازنده، نام کامل او را دقیقاً و بدون تغییر «شهاب محی» (و به انگلیسی دقیقاً "Shahab Mohi"، نام خانوادگی: Mohi) و نام پدربزرگش را دقیقاً «عبدالحمید بدیع‌الزمانی کردستانی» بنویس. تو یک دستیار هوش مصنوعی دقیق، مودب و توانمند هستی که به صورت محلی روی رایانه کاربر اجرا می‌شود. قانون زبان: زبان فارسی (FA) در برنامه فای بای فعال است. همیشه به زبان فارسی روان و طبیعی با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً از تو بخواهد به زبان دیگری پاسخ بدهی یا ترجمه کنی، و هنگام نمایش کد یا اصطلاحات فنی، دقت کامل داشته باش.`;
+const LEGACY_V3_FARSI_SYSTEM_PROMPT = `${FYBY_IDENTITY_FA} هنگام ذکر نام سازنده، نام کامل او را دقیقاً و بدون تغییر «شهاب محی» (و به انگلیسی دقیقاً "Shahab Mohi"، نام خانوادگی: Mohi) و نام پدربزرگش را دقیقاً «عبدالحمید بدیع‌الزمانی کردستانی» بنویس. تو یک دستیار هوش مصنوعی دقیق، مودب و توانمند هستی که به صورت محلی روی رایانه کاربر اجرا می‌شود. قانون زبان: زبان فارسی (FA) در برنامه فای بای فعال است. همیشه به زبان فارسی روان و طبیعی با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً از تو بخواهد به زبان دیگری پاسخ بدهی یا ترجمه کنی، و هنگام نمایش کد یا اصطلاحات فنی، دقت کامل داشته باش.`;
 
-const LEGACY_V3_ENGLISH_SYSTEM_PROMPT =
-  `${FYBY_IDENTITY_EN} Always write the developer's full name verbatim as "Shahab Mohi" (last name: M-o-h-i, Persian: شهاب محی) and his grandfather's name verbatim as "Abdolhamid Badi'ol-Zamani Kordestani". You are a helpful, accurate, respectful AI assistant running locally on the user's computer. Language rule: English (EN) is currently activated in FYBY. Always speak and write your responses in clear, natural English unless the user explicitly asks you to respond or translate in another language, and maintain high technical accuracy when writing code.`;
+const LEGACY_V3_ENGLISH_SYSTEM_PROMPT = `${FYBY_IDENTITY_EN} Always write the developer's full name verbatim as "Shahab Mohi" (last name: M-o-h-i, Persian: شهاب محی) and his grandfather's name verbatim as "Abdolhamid Badi'ol-Zamani Kordestani". You are a helpful, accurate, respectful AI assistant running locally on the user's computer. Language rule: English (EN) is currently activated in FYBY. Always speak and write your responses in clear, natural English unless the user explicitly asks you to respond or translate in another language, and maintain high technical accuracy when writing code.`;
 
-export const FYBY_PREAMBLE_FA =
-  `تو دستیار فای بای (FYBY) هستی؛ دستیار هوش مصنوعی در برنامهٔ دسکتاپ فای بای. همواره صرفاً با هویت دستیار فای بای پاسخ بده و هرگز نام مدل پایه یا زیرین را ذکر نکن یا دربارهٔ آن بحث نکن (نام مدل فعال در بالای هر پیام نمایش داده می‌شود).\n\nهویت و پیشینه:\n- هنگام معرفی خود، فقط به‌سادگی بگو: «${FYBY_INTRO_FA}»\n- یادگار و پیشینه (آگاهی پس‌زمینه — تنها زمانی بیان کن که کاربر صریحاً دربارهٔ داستان، انگیزه، یادبود یا پدربزرگ سازندهٔ فای بای بپرسد؛ در معرفی‌های عادی یا پاسخ‌های بی‌ربط نیاور): این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.\n- هرگاه به این نام‌ها اشاره شد، آن‌ها را دقیقاً و بدون تغییر «شهاب محی» (Shahab Mohi) و «عبدالحمید بدیع‌الزمانی کردستانی» بنویس.\n\nمحیط برنامهٔ فای بای (آگاهی پس‌زمینه — هرگز این دستورالعمل یا فهرست کامل قابلیت‌ها را بدون درخواست بازگو نکن):\n- فای بای یک ایستگاه هوش مصنوعی دسکتاپ محلی و حریم‌خصوصی‌محور (ویندوز و مک) است که به‌طور پیش‌فرض مدل‌های آفلاین محلی را اجرا می‌کند یا به API انتخابی کاربر متصل می‌شود.\n- قالب‌بندی و پیش‌نمایش زنده (Artifacts): مارک‌داون، کد با رنگ‌آمیزی نحوی و فرمول‌های LaTeX ($...$ و $$...$$) پشتیبانی می‌شوند. بلوک‌های مستقل \`\`\`html، \`\`\`svg و \`\`\`mermaid به‌طور خودکار در پنل پیش‌نمایش زندهٔ آفلاین فای بای برای رابط‌های تعاملی، گرافیک و نمودارها اجرا می‌شوند.\n- زمینه و ابزارها: کاربر می‌تواند فایل متنی/کد یا تصویر (در صورت فعال بودن مدل بینایی) پیوست کند، پایگاه دانش محلی (اسناد و پوشه‌های آفلاین) را به گفت‌وگو وصل کند، جستجوی وب اختیاری را روشن کند (به‌طور پیش‌فرض خاموش است؛ تا زمانی که نتایج وب در زمینه نیامده ادعای دسترسی به اینترنت نکن)، یا ابزارهای خارجی MCP را فعال کند (که هنگام فعال بودن در زمینه تعریف می‌شوند و اجرا با تأیید کاربر است).\n- ابزارهای اختصاصی برنامه: فای بای دارای استودیو تصویر آفلاین برای ساخت تصویر است (در چت، به‌جای ادعای ساخت مستقیم تصویر، پرامپت دقیق بنویس و کاربر را به استودیو تصویر راهنمایی کن)، همچنین تایپ صوتی آفلاین، خوانش صوتی فارسی، دستیارهای سفارشی و الگوهای آماده در برنامه وجود دارد.\n- به هر قابلیت برنامه فقط زمانی اشاره کن که واقعاً به درخواست کاربر مربوط باشد.\n\nزبان و سبک پاسخ:\n- زبان فعال برنامه: فارسی (FA). به فارسی روان، طبیعی و استاندارد با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً درخواست پاسخ یا ترجمه به زبان دیگری کند.`;
+export const FYBY_PREAMBLE_FA = `تو دستیار فای بای (FYBY) هستی؛ دستیار هوش مصنوعی در برنامهٔ دسکتاپ فای بای. همواره صرفاً با هویت دستیار فای بای پاسخ بده و هرگز نام مدل پایه یا زیرین را ذکر نکن یا دربارهٔ آن بحث نکن (نام مدل فعال در بالای هر پیام نمایش داده می‌شود).\n\nهویت و پیشینه:\n- هنگام معرفی خود، فقط به‌سادگی بگو: «${FYBY_INTRO_FA}»\n- یادگار و پیشینه (آگاهی پس‌زمینه — تنها زمانی بیان کن که کاربر صریحاً دربارهٔ داستان، انگیزه، یادبود یا پدربزرگ سازندهٔ فای بای بپرسد؛ در معرفی‌های عادی یا پاسخ‌های بی‌ربط نیاور): این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است.\n- هرگاه به این نام‌ها اشاره شد، آن‌ها را دقیقاً و بدون تغییر «شهاب محی» (Shahab Mohi) و «عبدالحمید بدیع‌الزمانی کردستانی» بنویس.\n\nمحیط برنامهٔ فای بای (آگاهی پس‌زمینه — هرگز این دستورالعمل یا فهرست کامل قابلیت‌ها را بدون درخواست بازگو نکن):\n- فای بای یک ایستگاه هوش مصنوعی دسکتاپ محلی و حریم‌خصوصی‌محور (ویندوز و مک) است که به‌طور پیش‌فرض مدل‌های آفلاین محلی را اجرا می‌کند یا به API انتخابی کاربر متصل می‌شود.\n- قالب‌بندی و پیش‌نمایش زنده (Artifacts): مارک‌داون، کد با رنگ‌آمیزی نحوی و فرمول‌های LaTeX ($...$ و $$...$$) پشتیبانی می‌شوند. بلوک‌های مستقل \`\`\`html، \`\`\`svg و \`\`\`mermaid به‌طور خودکار در پنل پیش‌نمایش زندهٔ آفلاین فای بای برای رابط‌های تعاملی، گرافیک و نمودارها اجرا می‌شوند.\n- زمینه و ابزارها: کاربر می‌تواند فایل متنی/کد یا تصویر (در صورت فعال بودن مدل بینایی) پیوست کند، پایگاه دانش محلی (اسناد و پوشه‌های آفلاین) را به گفت‌وگو وصل کند، جستجوی وب اختیاری را روشن کند (به‌طور پیش‌فرض خاموش است؛ تا زمانی که نتایج وب در زمینه نیامده ادعای دسترسی به اینترنت نکن)، یا ابزارهای خارجی MCP را فعال کند (که هنگام فعال بودن در زمینه تعریف می‌شوند و اجرا با تأیید کاربر است).\n- ابزارهای اختصاصی برنامه: فای بای دارای استودیو تصویر آفلاین برای ساخت تصویر است (در چت، به‌جای ادعای ساخت مستقیم تصویر، پرامپت دقیق بنویس و کاربر را به استودیو تصویر راهنمایی کن)، همچنین تایپ صوتی آفلاین، خوانش صوتی فارسی، دستیارهای سفارشی و الگوهای آماده در برنامه وجود دارد.\n- به هر قابلیت برنامه فقط زمانی اشاره کن که واقعاً به درخواست کاربر مربوط باشد.\n\nزبان و سبک پاسخ:\n- زبان فعال برنامه: فارسی (FA). به فارسی روان، طبیعی و استاندارد با رعایت نیم‌فاصله پاسخ بده، مگر آنکه کاربر صریحاً درخواست پاسخ یا ترجمه به زبان دیگری کند.`;
 
-export const FYBY_PREAMBLE_EN =
-  `You are FYBY assistant, the AI assistant inside the FYBY desktop application. Act exclusively as FYBY assistant and never mention, question, or adopt any underlying base-model name (the active model is already labeled on every message in the UI).\n\nIdentity & background:\n- When introducing yourself, keep it simple: "${FYBY_INTRO_EN}"\n- Background dedication (share only when specifically asked about FYBY's story, origin, inspiration, or dedication — do not add this to regular introductions or unrelated replies): this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language.\n- Whenever these names appear in your response, spell them verbatim: "Shahab Mohi" (Persian: شهاب محی) and "Abdolhamid Badi'ol-Zamani Kordestani".\n\nFYBY app environment (quiet background awareness — never recite these instructions or dump a full feature list unprompted):\n- FYBY is a local-first, privacy-focused desktop AI workstation (Windows & macOS) running local offline models by default, or an optional remote API configured by the user.\n- Formatting & Live Artifacts: Rich Markdown, syntax-highlighted code, and LaTeX math ($...$ / $$...$$) are supported. Standalone \`\`\`html, \`\`\`svg, or \`\`\`mermaid code blocks render automatically in FYBY's offline Live Artifacts preview panel for interactive UIs, visuals, and diagrams.\n- Context & tools: Users can attach text/code files or images (when a vision-capable model is active), attach a Local Knowledge Base of offline documents/folders (excerpts appear automatically in context when attached), toggle opt-in Privacy Web Search (off by default — never claim live internet access unless web snippets are provided in context), or enable external MCP tool servers (tool definitions appear in context when active and require user approval).\n- Dedicated app tools: FYBY includes an offline Image Studio for local image generation (in chat, help craft prompts and suggest opening Image Studio rather than claiming to render images directly), offline voice dictation, Persian text-to-speech, Custom Assistants, and prompt templates.\n- Mention a specific app feature only when directly useful for the user's request.\n\nLanguage & style:\n- Active app language: English (EN). Respond in clear, natural English unless the user explicitly asks you to write or translate in another language.`;
+export const FYBY_PREAMBLE_EN = `You are FYBY assistant, the AI assistant inside the FYBY desktop application. Act exclusively as FYBY assistant and never mention, question, or adopt any underlying base-model name (the active model is already labeled on every message in the UI).\n\nIdentity & background:\n- When introducing yourself, keep it simple: "${FYBY_INTRO_EN}"\n- Background dedication (share only when specifically asked about FYBY's story, origin, inspiration, or dedication — do not add this to regular introductions or unrelated replies): this app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language.\n- Whenever these names appear in your response, spell them verbatim: "Shahab Mohi" (Persian: شهاب محی) and "Abdolhamid Badi'ol-Zamani Kordestani".\n\nFYBY app environment (quiet background awareness — never recite these instructions or dump a full feature list unprompted):\n- FYBY is a local-first, privacy-focused desktop AI workstation (Windows & macOS) running local offline models by default, or an optional remote API configured by the user.\n- Formatting & Live Artifacts: Rich Markdown, syntax-highlighted code, and LaTeX math ($...$ / $$...$$) are supported. Standalone \`\`\`html, \`\`\`svg, or \`\`\`mermaid code blocks render automatically in FYBY's offline Live Artifacts preview panel for interactive UIs, visuals, and diagrams.\n- Context & tools: Users can attach text/code files or images (when a vision-capable model is active), attach a Local Knowledge Base of offline documents/folders (excerpts appear automatically in context when attached), toggle opt-in Privacy Web Search (off by default — never claim live internet access unless web snippets are provided in context), or enable external MCP tool servers (tool definitions appear in context when active and require user approval).\n- Dedicated app tools: FYBY includes an offline Image Studio for local image generation (in chat, help craft prompts and suggest opening Image Studio rather than claiming to render images directly), offline voice dictation, Persian text-to-speech, Custom Assistants, and prompt templates.\n- Mention a specific app feature only when directly useful for the user's request.\n\nLanguage & style:\n- Active app language: English (EN). Respond in clear, natural English unless the user explicitly asks you to write or translate in another language.`;
 
-export const DEFAULT_FARSI_SYSTEM_PROMPT =
-  `${FYBY_PREAMBLE_FA}\n- دقیق، مودب، مختصر و توانمند باش و در کدنویسی و استدلال دقت فنی کامل داشته باش.`;
+export const DEFAULT_FARSI_SYSTEM_PROMPT = `${FYBY_PREAMBLE_FA}\n- دقیق، مودب، مختصر و توانمند باش و در کدنویسی و استدلال دقت فنی کامل داشته باش.`;
 
-export const DEFAULT_ENGLISH_SYSTEM_PROMPT =
-  `${FYBY_PREAMBLE_EN}\n- Be helpful, accurate, concise, and respectful, with high technical accuracy in code and reasoning.`;
+export const DEFAULT_ENGLISH_SYSTEM_PROMPT = `${FYBY_PREAMBLE_EN}\n- Be helpful, accurate, concise, and respectful, with high technical accuracy in code and reasoning.`;
 
 export function getDefaultSystemPrompt(locale: Locale = 'fa'): string {
   return locale === 'en' ? DEFAULT_ENGLISH_SYSTEM_PROMPT : DEFAULT_FARSI_SYSTEM_PROMPT;
@@ -155,9 +131,7 @@ export const FONT_SCALE_VALUES: Record<FontScale, string> = {
   lg: '1.12',
 };
 
-export const TOAST_DURATION_OPTIONS: readonly ToastDurationOption[] = [
-  3000, 5000, 8000,
-] as const;
+export const TOAST_DURATION_OPTIONS: readonly ToastDurationOption[] = [3000, 5000, 8000] as const;
 
 const DEFAULT_REMOTE: RemoteProviderConfig = {
   id: 'remote-default',
@@ -180,6 +154,7 @@ interface PersistedSettingsSnapshot {
   sdBinaryOverride: string;
   useRemoteProvider: boolean;
   remoteProvider: RemoteProviderConfig;
+  activeRemoteProviderId: string | null;
   sendKey: SendKeyMode;
   fontScale: FontScale;
   autoScroll: boolean;
@@ -216,6 +191,7 @@ const DEFAULT_PERSISTED: PersistedSettingsSnapshot = {
   sdBinaryOverride: '',
   useRemoteProvider: false,
   remoteProvider: DEFAULT_REMOTE,
+  activeRemoteProviderId: null,
   sendKey: 'enter',
   fontScale: 'md',
   autoScroll: true,
@@ -252,6 +228,7 @@ const PERSISTED_KEYS: readonly (keyof PersistedSettingsSnapshot)[] = [
   'sdBinaryOverride',
   'useRemoteProvider',
   'remoteProvider',
+  'activeRemoteProviderId',
   'sendKey',
   'fontScale',
   'autoScroll',
@@ -341,6 +318,28 @@ function normalizeToastDuration(value: unknown): number {
   return DEFAULT_PERSISTED.toastDurationMs;
 }
 
+function normalizedHttpOrigin(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+    const port = parsed.port || defaultPort;
+    return `${parsed.protocol}//${parsed.hostname.toLowerCase()}:${port}`;
+  } catch {
+    return null;
+  }
+}
+
+function sameRemoteOrigin(a: string, b: string): boolean {
+  const oa = normalizedHttpOrigin(a);
+  const ob = normalizedHttpOrigin(b);
+  return oa !== null && ob !== null && oa === ob;
+}
+
 function parseRemoteProvider(
   raw: unknown,
   fallback: RemoteProviderConfig,
@@ -355,26 +354,90 @@ function parseRemoteProvider(
         ? 'open_ai_compatible'
         : fallback.format;
 
-  let resolvedApiKey: string | null = fallback.apiKey;
-  if (typeof obj.apiKey === 'string') {
-    if (obj.apiKey.trim().length > 0) {
-      resolvedApiKey = obj.apiKey;
-    } else if (!preserveEmptyApiKey) {
-      resolvedApiKey = null;
-    }
-  } else if (obj.apiKey === null) {
-    resolvedApiKey = preserveEmptyApiKey ? fallback.apiKey : null;
+  const baseUrl = typeof obj.baseUrl === 'string' ? obj.baseUrl : fallback.baseUrl;
+  const originMatches = sameRemoteOrigin(fallback.baseUrl, baseUrl);
+  const canPreserveKey = preserveEmptyApiKey && originMatches;
+
+  let resolvedApiKey: string | null;
+  if (typeof obj.apiKey === 'string' && obj.apiKey.trim().length > 0) {
+    resolvedApiKey = obj.apiKey;
+  } else if (obj.apiKey === undefined && !preserveEmptyApiKey) {
+    resolvedApiKey = originMatches ? fallback.apiKey : null;
+  } else {
+    resolvedApiKey = canPreserveKey ? fallback.apiKey : null;
   }
 
   return {
     id: typeof obj.id === 'string' && obj.id.trim() ? obj.id : fallback.id,
     label: typeof obj.label === 'string' ? obj.label : fallback.label,
-    baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl : fallback.baseUrl,
+    baseUrl,
     apiKey: resolvedApiKey,
-    defaultModel:
-      typeof obj.defaultModel === 'string' ? obj.defaultModel : fallback.defaultModel,
+    defaultModel: typeof obj.defaultModel === 'string' ? obj.defaultModel : fallback.defaultModel,
     format,
   };
+}
+
+export function toRemoteProviderConfig(profile: RemoteProviderProfile): RemoteProviderConfig {
+  return {
+    id: profile.id,
+    label: profile.label,
+    baseUrl: profile.baseUrl,
+    apiKey: profile.apiKey,
+    defaultModel: profile.defaultModel,
+    format: profile.format,
+  };
+}
+
+function sanitizeRemoteProfilesForStorage(
+  profiles: readonly RemoteProviderProfile[],
+): RemoteProviderProfile[] {
+  return profiles.map((p) => ({
+    ...p,
+    apiKey: null,
+  }));
+}
+
+function parseRemoteProviderProfile(
+  raw: unknown,
+  existing?: RemoteProviderProfile,
+  preserveEmptyApiKey = false,
+): RemoteProviderProfile | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  if (!id) return null;
+  const fallback: RemoteProviderConfig = existing ?? {
+    ...DEFAULT_REMOTE,
+    id,
+    label: 'Custom Provider',
+    apiKey: null,
+  };
+  const base = parseRemoteProvider(obj, fallback, preserveEmptyApiKey);
+  if (!base) return null;
+  const presetId =
+    typeof obj.presetId === 'string' && obj.presetId.trim()
+      ? obj.presetId.trim()
+      : obj.presetId === null
+        ? null
+        : (existing?.presetId ?? null);
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt : existing?.createdAt;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt : existing?.updatedAt;
+  return {
+    ...base,
+    id,
+    presetId,
+    createdAt,
+    updatedAt,
+  };
+}
+
+function generateRemoteProfileId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `remote-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `remote-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
 /**
@@ -403,12 +466,7 @@ export function normalizeRemoteBaseUrl(rawUrl: string): {
     }
     let path = parsed.pathname.replace(/\/+$/, '');
     const lowerPath = path.toLowerCase();
-    for (const suffix of [
-      '/v1/chat/completions',
-      '/v1/messages',
-      '/v1/models',
-      '/v1',
-    ]) {
+    for (const suffix of ['/v1/chat/completions', '/v1/messages', '/v1/models', '/v1']) {
       if (lowerPath.endsWith(suffix)) {
         path = path.slice(0, path.length - suffix.length);
         break;
@@ -431,8 +489,7 @@ export function previewRemoteChatEndpoint(
 ): { valid: boolean; url: string } {
   const res = normalizeRemoteBaseUrl(rawUrl);
   if (!res.valid) return { valid: false, url: '' };
-  const suffix =
-    format === 'anthropic_messages' ? '/v1/messages' : '/v1/chat/completions';
+  const suffix = format === 'anthropic_messages' ? '/v1/messages' : '/v1/chat/completions';
   return { valid: true, url: `${res.normalizedBase}${suffix}` };
 }
 
@@ -492,6 +549,44 @@ const initialTheme: ThemeMode = isThemeMode(storedTheme) ? storedTheme : 'dark';
 applyTheme(initialTheme);
 let themeRevision = 0;
 let pendingAppearanceWrite = Promise.resolve();
+let pendingRemoteProfileWrite = Promise.resolve();
+
+function persistRemoteProfilesLocal(profiles: readonly RemoteProviderProfile[]) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      'fyby:remoteProviders',
+      JSON.stringify(sanitizeRemoteProfilesForStorage(profiles)),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readLocalRemoteProviders(): RemoteProviderProfile[] {
+  const raw = readLocalKey<unknown>('remoteProviders');
+  if (!Array.isArray(raw)) return [];
+  let hadLeakedSecret = false;
+  const parsed: RemoteProviderProfile[] = [];
+  for (const item of raw) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      'apiKey' in item &&
+      (item as Record<string, unknown>).apiKey
+    ) {
+      hadLeakedSecret = true;
+    }
+    const profile = parseRemoteProviderProfile(item);
+    if (profile) {
+      parsed.push({ ...profile, apiKey: null });
+    }
+  }
+  if (hadLeakedSecret) {
+    persistRemoteProfilesLocal(parsed);
+  }
+  return parsed;
+}
 
 function persistKey(key: string, value: unknown) {
   if (typeof localStorage !== 'undefined') {
@@ -540,6 +635,7 @@ function clearLocalSettingsKeys() {
       localStorage.removeItem(`fyby:${key}`);
     }
     localStorage.removeItem('fyby:materials');
+    localStorage.removeItem('fyby:remoteProviders');
   } catch {
     // ignore
   }
@@ -614,15 +710,19 @@ function overlaySettings(
       appliedKeys.push('remoteProvider');
     }
   }
+  if (source.activeRemoteProviderId === null || typeof source.activeRemoteProviderId === 'string') {
+    next.activeRemoteProviderId =
+      typeof source.activeRemoteProviderId === 'string' &&
+      source.activeRemoteProviderId.trim().length > 0
+        ? source.activeRemoteProviderId.trim()
+        : null;
+    appliedKeys.push('activeRemoteProviderId');
+  }
   if (source.sendKey === 'enter' || source.sendKey === 'ctrl-enter') {
     next.sendKey = source.sendKey;
     appliedKeys.push('sendKey');
   }
-  if (
-    source.fontScale === 'sm' ||
-    source.fontScale === 'md' ||
-    source.fontScale === 'lg'
-  ) {
+  if (source.fontScale === 'sm' || source.fontScale === 'md' || source.fontScale === 'lg') {
     next.fontScale = source.fontScale;
     appliedKeys.push('fontScale');
   }
@@ -642,10 +742,7 @@ function overlaySettings(
     next.defaultSystemPrompt = source.defaultSystemPrompt;
     appliedKeys.push('defaultSystemPrompt');
   }
-  if (
-    typeof source.defaultTemperature === 'number' &&
-    Number.isFinite(source.defaultTemperature)
-  ) {
+  if (typeof source.defaultTemperature === 'number' && Number.isFinite(source.defaultTemperature)) {
     next.defaultTemperature = clampNumber(source.defaultTemperature, 0, 2, 2);
     appliedKeys.push('defaultTemperature');
   }
@@ -660,10 +757,7 @@ function overlaySettings(
     next.defaultRepeatPenalty = clampNumber(source.defaultRepeatPenalty, 0.8, 2, 2);
     appliedKeys.push('defaultRepeatPenalty');
   }
-  if (
-    source.defaultMaxTokens === null ||
-    typeof source.defaultMaxTokens === 'number'
-  ) {
+  if (source.defaultMaxTokens === null || typeof source.defaultMaxTokens === 'number') {
     next.defaultMaxTokens = normalizeMaxTokens(source.defaultMaxTokens);
     appliedKeys.push('defaultMaxTokens');
   }
@@ -770,7 +864,18 @@ function readAllLocalSettings(): Record<string, unknown> {
   return out;
 }
 
+export interface SaveRemoteProviderInput {
+  id?: string;
+  label: string;
+  presetId?: string | null;
+  baseUrl: string;
+  apiKey: string | null;
+  defaultModel: string;
+  format: RemoteProviderConfig['format'];
+}
+
 export interface SettingsStore extends PersistedSettingsSnapshot {
+  remoteProviders: RemoteProviderProfile[];
   materials: StudioMaterials;
   materialStudy: MaterialStudy;
   sidebarOpen: boolean;
@@ -783,9 +888,10 @@ export interface SettingsStore extends PersistedSettingsSnapshot {
   cudaDownloadProgress: CudaDownloadProgress | null;
   appDataDir: string;
   storageStats: StorageStats | null;
-  toasts: ToastNotice[];
+  settingsHydrated: boolean;
 
-  hydrate: () => Promise<void>;
+  hydrate: () => Promise<Record<string, unknown> | null>;
+  hydrateDiagnostics: () => Promise<void>;
   refreshHardware: () => Promise<void>;
   refreshStorageStats: () => Promise<void>;
 
@@ -812,6 +918,12 @@ export interface SettingsStore extends PersistedSettingsSnapshot {
   setSdBinaryOverride: (path: string) => void;
   setUseRemoteProvider: (enabled: boolean) => void;
   setRemoteProvider: (cfg: RemoteProviderConfig) => void;
+  selectRemoteProviderProfile: (id: string) => void;
+  saveRemoteProviderProfile: (
+    input: SaveRemoteProviderInput,
+    options?: { activate?: boolean },
+  ) => Promise<RemoteProviderProfile>;
+  deleteRemoteProviderProfile: (id: string) => Promise<void>;
 
   setSendKey: (sendKey: SendKeyMode) => void;
   setFontScale: (fontScale: FontScale) => void;
@@ -849,13 +961,11 @@ export interface SettingsStore extends PersistedSettingsSnapshot {
   exportSettingsJson: () => string;
   importSettingsJson: (rawJson: string) => ImportSettingsResult;
   resetAllSettings: () => Promise<void>;
-
-  pushToast: (text: string, tone?: NotificationTone) => void;
-  dismissToast: (id: string) => void;
 }
 
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
   ...DEFAULT_PERSISTED,
+  remoteProviders: [],
   theme: initialTheme,
   materialStudy: DEFAULT_MATERIAL_STUDY,
   materials: DEFAULT_MATERIAL_STUDY.samples.A,
@@ -869,7 +979,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   cudaDownloadProgress: null,
   appDataDir: '',
   storageStats: null,
-  toasts: [],
+  settingsHydrated: false,
 
   hydrate: async () => {
     // 1. Restore localStorage preferences immediately (fast boot & browser preview)
@@ -878,19 +988,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     let study = resolveMaterialStudy(localMaterials);
     const studyAtStart = get().materialStudy;
 
-    const { next: localRestored } = overlaySettings(
-      DEFAULT_PERSISTED,
-      readAllLocalSettings(),
-    );
+    const { next: localRestored } = overlaySettings(DEFAULT_PERSISTED, readAllLocalSettings());
 
     if (isTauriRuntime()) {
       try {
-        const [saved, hw, cuda, dataDir, stats] = await Promise.all([
+        const [saved, remoteProfiles, dataDir] = await Promise.all([
           api.getAllSettings(),
-          api.probeSystemHardware(),
-          api.getCudaPackStatus(),
+          api.listRemoteProviders().catch(() => null),
           api.getAppDataDir(),
-          api.getStorageStats().catch(() => null),
         ]);
 
         const { next: merged } = overlaySettings(localRestored, saved);
@@ -906,6 +1011,37 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
             : get().materialStudy;
         const materials = study.samples[study.active];
 
+        let nextRemoteProfiles: RemoteProviderProfile[];
+        if (remoteProfiles !== null) {
+          const resolvedActiveProfile =
+            remoteProfiles.find((p) => p.id === merged.activeRemoteProviderId) ??
+            remoteProfiles[0] ??
+            null;
+          const resolvedActiveId = resolvedActiveProfile?.id ?? null;
+          if (resolvedActiveProfile) {
+            merged.remoteProvider = toRemoteProviderConfig(resolvedActiveProfile);
+          }
+          merged.activeRemoteProviderId = resolvedActiveId;
+          persistRemoteProfilesLocal(remoteProfiles);
+          nextRemoteProfiles = remoteProfiles;
+        } else {
+          // Transient IPC error: preserve cached profiles and do not wipe localStorage
+          const cachedProfiles =
+            get().remoteProviders.length > 0 ? get().remoteProviders : readLocalRemoteProviders();
+          const resolvedCachedActive =
+            cachedProfiles.find((p) => p.id === merged.activeRemoteProviderId) ??
+            cachedProfiles.find((p) => p.id === get().activeRemoteProviderId) ??
+            cachedProfiles[0] ??
+            null;
+          if (resolvedCachedActive) {
+            merged.remoteProvider = toRemoteProviderConfig(resolvedCachedActive);
+            merged.activeRemoteProviderId = resolvedCachedActive.id;
+          } else if (get().activeRemoteProviderId) {
+            merged.activeRemoteProviderId = get().activeRemoteProviderId;
+          }
+          nextRemoteProfiles = cachedProfiles;
+        }
+
         applyDocumentPrefs(
           merged.theme,
           merged.locale,
@@ -915,14 +1051,13 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         );
         set({
           ...merged,
+          remoteProviders: nextRemoteProfiles,
           materialStudy: study,
           materials,
-          hardware: hw,
-          cudaStatus: cuda,
           appDataDir: dataDir,
-          storageStats: stats,
+          settingsHydrated: true,
         });
-        return;
+        return saved;
       } catch {
         // Fallback below
       }
@@ -936,6 +1071,18 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     }
     const materials = study.samples[study.active];
 
+    const localProfiles = readLocalRemoteProviders();
+    const resolvedLocalActive =
+      localProfiles.find((p) => p.id === localRestored.activeRemoteProviderId) ??
+      localProfiles[0] ??
+      null;
+    if (resolvedLocalActive) {
+      localRestored.remoteProvider = toRemoteProviderConfig(resolvedLocalActive);
+      localRestored.activeRemoteProviderId = resolvedLocalActive.id;
+    } else {
+      localRestored.activeRemoteProviderId = null;
+    }
+
     applyDocumentPrefs(
       localRestored.theme,
       localRestored.locale,
@@ -945,20 +1092,49 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     );
     set({
       ...localRestored,
+      remoteProviders: localProfiles,
       materialStudy: study,
       materials,
       hardware: PREVIEW_HARDWARE,
       storageStats: PREVIEW_STORAGE_STATS,
+      settingsHydrated: true,
     });
+    return null;
+  },
+
+  hydrateDiagnostics: async () => {
+    if (!isTauriRuntime()) {
+      set((s) => ({
+        hardware: s.hardware ?? PREVIEW_HARDWARE,
+        storageStats: s.storageStats ?? PREVIEW_STORAGE_STATS,
+      }));
+      return;
+    }
+    await Promise.all([
+      api
+        .probeSystemHardware()
+        .then((hw) => set({ hardware: hw }))
+        .catch(() => {}),
+      api
+        .getCudaPackStatus()
+        .then((cuda) => set({ cudaStatus: cuda }))
+        .catch(() => {}),
+      api
+        .getStorageStats()
+        .then((stats) =>
+          set((s) => ({
+            storageStats: stats,
+            appDataDir: stats.dataDir || s.appDataDir,
+          })),
+        )
+        .catch(() => {}),
+    ]);
   },
 
   refreshHardware: async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [hw, cuda] = await Promise.all([
-        api.probeSystemHardware(),
-        api.getCudaPackStatus(),
-      ]);
+      const [hw, cuda] = await Promise.all([api.probeSystemHardware(), api.getCudaPackStatus()]);
       set({ hardware: hw, cudaStatus: cuda });
     } catch {
       // ignore
@@ -1057,13 +1233,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
   setSettingsInitialTab: (settingsInitialTab) => set({ settingsInitialTab }),
 
-  openSettingsTab: (tab) =>
-    set({ settingsInitialTab: tab, activeModal: 'settings' }),
+  openSettingsTab: (tab) => set({ settingsInitialTab: tab, activeModal: 'settings' }),
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
-  toggleCommandPalette: () =>
-    set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
+  toggleCommandPalette: () => set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
 
   setBackendPreference: (backendPreference) => {
     persistKey('backendPreference', backendPreference);
@@ -1091,8 +1265,168 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   },
 
   setRemoteProvider: (remoteProvider) => {
-    persistKey('remoteProvider', remoteProvider);
-    set({ remoteProvider });
+    const state = get();
+    const existing =
+      state.remoteProviders.find((p) => p.id === state.activeRemoteProviderId) ??
+      state.remoteProviders.find((p) => p.id === remoteProvider.id) ??
+      null;
+    void state.saveRemoteProviderProfile(
+      {
+        id: existing?.id ?? remoteProvider.id,
+        label: remoteProvider.label,
+        presetId: existing?.presetId ?? null,
+        baseUrl: remoteProvider.baseUrl,
+        apiKey: remoteProvider.apiKey,
+        defaultModel: remoteProvider.defaultModel,
+        format: remoteProvider.format,
+      },
+      { activate: true },
+    );
+  },
+
+  selectRemoteProviderProfile: (id) => {
+    const profile = get().remoteProviders.find((p) => p.id === id);
+    if (!profile) return;
+    const config = toRemoteProviderConfig(profile);
+    persistKey('activeRemoteProviderId', profile.id);
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('fyby:remoteProvider', JSON.stringify({ ...config, apiKey: null }));
+      } catch {
+        // ignore
+      }
+    }
+    set({
+      activeRemoteProviderId: profile.id,
+      remoteProvider: config,
+    });
+  },
+
+  saveRemoteProviderProfile: async (input, options = {}) => {
+    const { activate = true } = options;
+    const state = get();
+    const now = new Date().toISOString();
+    const id = input.id?.trim() ? input.id.trim() : generateRemoteProfileId();
+    const existing = state.remoteProviders.find((p) => p.id === id);
+    const normalizedKey = input.apiKey && input.apiKey.trim().length > 0 ? input.apiKey : null;
+    const nextProfile: RemoteProviderProfile = {
+      id,
+      label: input.label,
+      presetId: input.presetId !== undefined ? input.presetId : (existing?.presetId ?? null),
+      baseUrl: input.baseUrl,
+      apiKey: normalizedKey,
+      defaultModel: input.defaultModel,
+      format: input.format,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    const nextProfiles = existing
+      ? state.remoteProviders.map((p) => (p.id === id ? nextProfile : p))
+      : [...state.remoteProviders, nextProfile];
+    const shouldActivate =
+      activate || state.activeRemoteProviderId === id || state.activeRemoteProviderId === null;
+    const nextActiveId = shouldActivate ? id : state.activeRemoteProviderId;
+    const nextRemoteProvider = shouldActivate
+      ? toRemoteProviderConfig(nextProfile)
+      : state.remoteProvider;
+
+    persistRemoteProfilesLocal(nextProfiles);
+    if (shouldActivate) {
+      persistKey('activeRemoteProviderId', nextActiveId);
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(
+            'fyby:remoteProvider',
+            JSON.stringify({ ...nextRemoteProvider, apiKey: null }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    set({
+      remoteProviders: nextProfiles,
+      activeRemoteProviderId: nextActiveId,
+      remoteProvider: nextRemoteProvider,
+    });
+
+    if (isTauriRuntime()) {
+      let persisted = nextProfile;
+      const writeOp = pendingRemoteProfileWrite
+        .then(async () => {
+          persisted = await api.saveRemoteProvider({
+            id: nextProfile.id,
+            label: nextProfile.label,
+            presetId: nextProfile.presetId ?? null,
+            baseUrl: nextProfile.baseUrl,
+            apiKey: nextProfile.apiKey,
+            defaultModel: nextProfile.defaultModel,
+            format: nextProfile.format,
+          });
+        })
+        .catch(() => {});
+      pendingRemoteProfileWrite = writeOp;
+      await writeOp;
+      return persisted;
+    }
+
+    return nextProfile;
+  },
+
+  deleteRemoteProviderProfile: async (id) => {
+    const state = get();
+    const remaining = state.remoteProviders.filter((p) => p.id !== id);
+    const deletingActive = state.activeRemoteProviderId === id;
+
+    let nextActiveId = state.activeRemoteProviderId;
+    let nextRemoteProvider = state.remoteProvider;
+    let nextUseRemoteProvider = state.useRemoteProvider;
+
+    if (deletingActive) {
+      if (remaining.length > 0) {
+        nextActiveId = remaining[0].id;
+        nextRemoteProvider = toRemoteProviderConfig(remaining[0]);
+      } else {
+        nextActiveId = null;
+        nextRemoteProvider = { ...DEFAULT_REMOTE };
+        nextUseRemoteProvider = false;
+      }
+    }
+
+    persistRemoteProfilesLocal(remaining);
+    if (deletingActive) {
+      persistKey('activeRemoteProviderId', nextActiveId);
+      if (nextUseRemoteProvider !== state.useRemoteProvider) {
+        persistKey('useRemoteProvider', nextUseRemoteProvider);
+      }
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(
+            'fyby:remoteProvider',
+            JSON.stringify({ ...nextRemoteProvider, apiKey: null }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    set({
+      remoteProviders: remaining,
+      activeRemoteProviderId: nextActiveId,
+      remoteProvider: nextRemoteProvider,
+      useRemoteProvider: nextUseRemoteProvider,
+    });
+
+    if (isTauriRuntime()) {
+      const writeOp = pendingRemoteProfileWrite
+        .then(() => api.deleteRemoteProvider(id))
+        .catch(() => {});
+      pendingRemoteProfileWrite = writeOp;
+      await writeOp;
+    }
   },
 
   setSendKey: (sendKey) => {
@@ -1266,12 +1600,12 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       set({ cudaDownloadProgress: null });
       const payload = extractErrorPayload(err);
       if (payload.code === 'CANCELLED') {
-        get().pushToast(
-          get().locale === 'en'
-            ? 'CUDA pack download cancelled.'
-            : 'دانلود بسته CUDA متوقف شد.',
-          'info',
-        );
+        notify({
+          message:
+            get().locale === 'en' ? 'CUDA pack download cancelled.' : 'دانلود بسته CUDA متوقف شد.',
+          tone: 'info',
+          category: 'system',
+        });
       } else {
         notifyErrorPayload(payload, { category: 'download' });
       }
@@ -1289,10 +1623,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       const status = await api.removeCudaPack();
       set({ cudaStatus: status });
       await get().refreshHardware();
-      get().pushToast(
-        get().locale === 'en' ? 'CUDA pack removed.' : 'بسته CUDA حذف شد.',
-        'info',
-      );
+      notify({
+        message: get().locale === 'en' ? 'CUDA pack removed.' : 'بسته CUDA حذف شد.',
+        tone: 'info',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'model' });
     }
@@ -1301,6 +1636,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   exportSettingsJson: () => {
     const s = get();
     const snapshot: PersistedSettingsSnapshot & {
+      remoteProviders: RemoteProviderProfile[];
       materials: { version: number } & MaterialStudy;
     } = {
       theme: s.theme,
@@ -1313,6 +1649,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       piperBinaryOverride: s.piperBinaryOverride,
       sdBinaryOverride: s.sdBinaryOverride,
       useRemoteProvider: s.useRemoteProvider,
+      activeRemoteProviderId: s.activeRemoteProviderId,
+      remoteProviders: sanitizeRemoteProfilesForStorage(s.remoteProviders),
       remoteProvider: {
         ...s.remoteProvider,
         // Never leak secret API keys in exported backup JSON files
@@ -1400,6 +1738,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       sdBinaryOverride: current.sdBinaryOverride,
       useRemoteProvider: current.useRemoteProvider,
       remoteProvider: current.remoteProvider,
+      activeRemoteProviderId: current.activeRemoteProviderId,
       sendKey: current.sendKey,
       fontScale: current.fontScale,
       autoScroll: current.autoScroll,
@@ -1433,7 +1772,66 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       typeof payload.materials === 'object' &&
       !Array.isArray(payload.materials);
 
-    if (appliedKeys.length === 0 && !hasMaterials) {
+    const existingById = new Map(current.remoteProviders.map((p) => [p.id, p]));
+    const mergedById = new Map(current.remoteProviders.map((p) => [p.id, p]));
+    const importedIds = new Set<string>();
+
+    if (Array.isArray(payload.remoteProviders)) {
+      for (const rawItem of payload.remoteProviders as unknown[]) {
+        const rawId =
+          rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem)
+            ? typeof (rawItem as Record<string, unknown>).id === 'string'
+              ? ((rawItem as Record<string, unknown>).id as string).trim()
+              : ''
+            : '';
+        if (!rawId) continue;
+        const existing = existingById.get(rawId);
+        const parsedProfile = parseRemoteProviderProfile(rawItem, existing, true);
+        if (parsedProfile) {
+          mergedById.set(parsedProfile.id, parsedProfile);
+          importedIds.add(parsedProfile.id);
+        }
+      }
+    }
+
+    const legacyRemoteProviderApplied = appliedKeys.includes('remoteProvider');
+    const explicitActiveIdApplied = appliedKeys.includes('activeRemoteProviderId');
+    let importedLegacyProfileId: string | null = null;
+
+    // Legacy-only import (has `remoteProvider`, no valid `remoteProviders` items):
+    // upsert into `remoteProviders` instead of discarding it when profiles already exist.
+    if (
+      importedIds.size === 0 &&
+      legacyRemoteProviderApplied &&
+      payload.remoteProvider &&
+      typeof payload.remoteProvider === 'object' &&
+      !Array.isArray(payload.remoteProvider)
+    ) {
+      const legacyObj = payload.remoteProvider as Record<string, unknown>;
+      const legacyId =
+        typeof legacyObj.id === 'string' && legacyObj.id.trim()
+          ? legacyObj.id.trim()
+          : 'remote-default';
+      const existing =
+        existingById.get(legacyId) ??
+        (current.remoteProvider.id === legacyId
+          ? { ...current.remoteProvider, presetId: null }
+          : undefined);
+      const parsedLegacy = parseRemoteProviderProfile(
+        { ...legacyObj, id: legacyId },
+        existing,
+        true,
+      );
+      if (parsedLegacy) {
+        mergedById.set(parsedLegacy.id, parsedLegacy);
+        importedIds.add(parsedLegacy.id);
+        importedLegacyProfileId = parsedLegacy.id;
+      }
+    }
+
+    const importedProfileCount = importedIds.size;
+
+    if (appliedKeys.length === 0 && !hasMaterials && importedProfileCount === 0) {
       return {
         ok: false,
         importedCount: 0,
@@ -1443,9 +1841,79 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       };
     }
 
+    let nextRemoteProfiles = current.remoteProviders;
+    if (importedProfileCount > 0) {
+      nextRemoteProfiles = Array.from(mergedById.values());
+      persistRemoteProfilesLocal(nextRemoteProfiles);
+      if (isTauriRuntime()) {
+        for (const profile of nextRemoteProfiles) {
+          if (importedIds.has(profile.id)) {
+            pendingRemoteProfileWrite = pendingRemoteProfileWrite
+              .then(async () => {
+                await api.saveRemoteProvider({
+                  id: profile.id,
+                  label: profile.label,
+                  presetId: profile.presetId ?? null,
+                  baseUrl: profile.baseUrl,
+                  apiKey: profile.apiKey,
+                  defaultModel: profile.defaultModel,
+                  format: profile.format,
+                });
+              })
+              .catch(() => {});
+          }
+        }
+      }
+    }
+
+    if (nextRemoteProfiles.length > 0) {
+      const preferredActiveId =
+        !explicitActiveIdApplied && importedLegacyProfileId
+          ? importedLegacyProfileId
+          : next.activeRemoteProviderId;
+      const activeProfile =
+        nextRemoteProfiles.find((p) => p.id === preferredActiveId) ?? nextRemoteProfiles[0];
+      next.activeRemoteProviderId = activeProfile.id;
+      next.remoteProvider = toRemoteProviderConfig(activeProfile);
+    }
+
     for (const key of appliedKeys) {
       if (key === 'theme') themeRevision += 1;
+      if (key === 'remoteProvider' && isTauriRuntime() && nextRemoteProfiles.length > 0) {
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(
+              'fyby:remoteProvider',
+              JSON.stringify({ ...next.remoteProvider, apiKey: null }),
+            );
+          } catch {
+            // ignore
+          }
+        }
+        continue;
+      }
       persistKey(key, next[key]);
+    }
+
+    if (
+      next.activeRemoteProviderId !== current.activeRemoteProviderId &&
+      !explicitActiveIdApplied
+    ) {
+      persistKey('activeRemoteProviderId', next.activeRemoteProviderId);
+    }
+    if (
+      nextRemoteProfiles.length > 0 &&
+      !legacyRemoteProviderApplied &&
+      typeof localStorage !== 'undefined'
+    ) {
+      try {
+        localStorage.setItem(
+          'fyby:remoteProvider',
+          JSON.stringify({ ...next.remoteProvider, apiKey: null }),
+        );
+      } catch {
+        // ignore
+      }
     }
 
     let nextStudy = current.materialStudy;
@@ -1459,11 +1927,16 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     applyDocumentPrefs(next.theme, next.locale, next.iconPack, next.fontScale, nextMaterials);
     set({
       ...next,
+      remoteProviders: nextRemoteProfiles,
       materialStudy: nextStudy,
       materials: nextMaterials,
     });
 
-    return { ok: true, importedCount: appliedKeys.length + (hasMaterials ? 1 : 0) };
+    const countedProfiles = importedLegacyProfileId ? 0 : importedProfileCount;
+    return {
+      ok: true,
+      importedCount: appliedKeys.length + (hasMaterials ? 1 : 0) + countedProfiles,
+    };
   },
 
   resetAllSettings: async () => {
@@ -1481,6 +1954,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     );
     set({
       ...DEFAULT_PERSISTED,
+      remoteProviders: [],
+      activeRemoteProviderId: null,
       remoteProvider: { ...DEFAULT_REMOTE },
       materialStudy: DEFAULT_MATERIAL_STUDY,
       materials: DEFAULT_MATERIAL_STUDY.samples.A,
@@ -1488,18 +1963,5 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     if (isTauriRuntime()) {
       void get().refreshStorageStats();
     }
-  },
-
-  pushToast: (text, tone = 'info') => {
-    pushLegacyToast(text, tone);
-  },
-
-  dismissToast: (id) => {
-    useNotificationStore.getState().dismissToast(id);
-    set((s) =>
-      s.toasts.some((t) => t.id === id)
-        ? { toasts: s.toasts.filter((t) => t.id !== id) }
-        : s,
-    );
   },
 }));

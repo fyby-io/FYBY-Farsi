@@ -1,11 +1,6 @@
 import { normalizePersianInput } from '@/lib/persian';
 
-export type PromptCategory =
-  | 'writing'
-  | 'translation'
-  | 'coding'
-  | 'analysis'
-  | 'custom';
+export type PromptCategory = 'writing' | 'translation' | 'coding' | 'analysis' | 'custom';
 
 export interface PromptTemplate {
   id: string;
@@ -113,8 +108,7 @@ function sanitizeStoredPrompt(raw: unknown): PromptTemplate | null {
     'custom',
   ];
   const category: PromptCategory =
-    typeof obj.category === 'string' &&
-    validCategories.includes(obj.category as PromptCategory)
+    typeof obj.category === 'string' && validCategories.includes(obj.category as PromptCategory)
       ? (obj.category as PromptCategory)
       : 'custom';
 

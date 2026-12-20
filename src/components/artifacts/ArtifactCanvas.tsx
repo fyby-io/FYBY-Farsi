@@ -1,12 +1,6 @@
 import { useMemo, useRef } from 'react';
-
-import {
-  CheckIcon,
-  CloseIcon,
-  CopyIcon,
-  PlayPreviewIcon,
-} from '@/components/icons/PersianIcons';
 import { useCopyText } from '@/components/chat/useCopyText';
+import { CheckIcon, CloseIcon, CopyIcon, PlayPreviewIcon } from '@/components/icons/PersianIcons';
 import { WoolSurface } from '@/components/materials/WoolSurface';
 import { buildArtifactSrcDoc } from '@/lib/artifactRenderer';
 import { isTauriRuntime } from '@/lib/tauri';
@@ -45,12 +39,7 @@ export function ArtifactCanvas() {
   if (!open || !artifact) return null;
 
   const handleDownload = () => {
-    const ext =
-      artifact.kind === 'svg'
-        ? 'svg'
-        : artifact.kind === 'mermaid'
-          ? 'mmd'
-          : 'html';
+    const ext = artifact.kind === 'svg' ? 'svg' : artifact.kind === 'mermaid' ? 'mmd' : 'html';
     const mime =
       artifact.kind === 'svg'
         ? 'image/svg+xml;charset=utf-8'
@@ -93,9 +82,7 @@ export function ArtifactCanvas() {
             <PlayPreviewIcon size={12} />
             <span>{artifact.kind.toUpperCase()}</span>
           </span>
-          <h3 className="truncate text-ui-13 font-semibold text-ink-primary">
-            {artifact.title}
-          </h3>
+          <h3 className="truncate text-ui-13 font-semibold text-ink-primary">{artifact.title}</h3>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">

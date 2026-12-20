@@ -7,7 +7,10 @@
   justify-content: center;
   gap: 5px;
   padding-inline: 8px;
-  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms ease, color 150ms ease;
+  transition:
+    transform 140ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms ease,
+    color 150ms ease;
 }
 .fyby-app-shell .studio-topbar .theme-menu__trigger:active {
   transform: scale(0.97);
@@ -25,7 +28,9 @@
   flex: none;
   transform: rotate(90deg);
   opacity: 0.72;
-  transition: transform 170ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms ease;
+  transition:
+    transform 170ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 140ms ease;
 }
 .theme-menu__trigger[aria-expanded="true"] .theme-menu__chevron {
   transform: rotate(270deg);
@@ -135,7 +140,11 @@
   background-color: rgba(196, 156, 93, 0.16);
   border-color: rgba(232, 186, 124, 0.48);
 }
-html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item[data-active="true"] {
+html.light:not(.plain)
+  .fyby-app-shell
+  .studio-topbar
+  #fyby-theme-menu
+  .theme-menu__item[data-active="true"] {
   background-color: rgba(112, 73, 14, 0.13);
   border-color: rgba(112, 73, 14, 0.46);
 }
@@ -181,9 +190,11 @@ html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-me
 .theme-menu__swatch[data-swatch-theme="dark"] {
   background:
     radial-gradient(circle at 80% 78%, rgba(142, 25, 40, 0.65), transparent 65%),
-    #110f0e url('../../assets/carpet/gabbeh-natural.webp') center / 58px repeat;
+    #110f0e url("../../assets/carpet/gabbeh-natural.webp") center / 58px repeat;
   border: 1.5px solid rgba(226, 178, 114, 0.62);
-  box-shadow: inset 0 0 0 1px rgba(255, 224, 170, 0.14), 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 170, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.45);
 }
 .theme-menu__swatch[data-swatch-theme="dark"] .theme-menu__swatch-bar {
   background: #f5d69a;
@@ -200,9 +211,11 @@ html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-me
 .theme-menu__swatch[data-swatch-theme="light"] {
   background:
     radial-gradient(circle at 80% 78%, rgba(128, 34, 42, 0.24), transparent 65%),
-    #e7ddc8 url('../../assets/carpet/gabbeh-ivory-natural.webp') center / 58px repeat;
+    #e7ddc8 url("../../assets/carpet/gabbeh-ivory-natural.webp") center / 58px repeat;
   border: 1.5px solid rgba(112, 73, 14, 0.52);
-  box-shadow: inset 0 0 0 1px rgba(255, 250, 240, 0.55), 0 2px 6px rgba(42, 26, 14, 0.22);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 250, 240, 0.55),
+    0 2px 6px rgba(42, 26, 14, 0.22);
 }
 .theme-menu__swatch[data-swatch-theme="light"] .theme-menu__swatch-bar {
   background: #5a3614;
@@ -217,10 +230,11 @@ html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-me
 
 /* Plain Dark obsidian swatch */
 .theme-menu__swatch[data-swatch-theme="plain"] {
-  background:
-    linear-gradient(145deg, #0b0b0e 0%, #000000 100%);
+  background: linear-gradient(145deg, #0b0b0e 0%, #000000 100%);
   border: 1.5px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.55);
 }
 .theme-menu__swatch[data-swatch-theme="plain"] .theme-menu__swatch-bar {
   background: #ffffff;
@@ -264,7 +278,9 @@ html.light:not(.plain) .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-me
   border-radius: var(--fb-radius-circle);
   color: transparent;
   background: transparent;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 .theme-menu__item[data-active="true"] .theme-menu__check {
   background: rgba(232, 186, 124, 0.22);
@@ -303,22 +319,37 @@ html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu .
   color: var(--plain-ink);
 }
 @media (hover: hover) and (pointer: fine) {
-  html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item:hover {
+  html.plain[data-theme="plain"]
+    .fyby-app-shell
+    .studio-topbar
+    #fyby-theme-menu
+    .theme-menu__item:hover {
     background-color: var(--plain-hover);
     border-color: var(--plain-line);
     color: #ffffff;
   }
 }
-html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu .theme-menu__item[data-active="true"] {
+html.plain[data-theme="plain"]
+  .fyby-app-shell
+  .studio-topbar
+  #fyby-theme-menu
+  .theme-menu__item[data-active="true"] {
   background-color: var(--plain-raised);
   border-color: var(--plain-gold-line);
 }
-html.plain[data-theme="plain"] .fyby-app-shell #fyby-theme-menu .theme-menu__item[data-active="true"] .theme-menu__check {
+html.plain[data-theme="plain"]
+  .fyby-app-shell
+  #fyby-theme-menu
+  .theme-menu__item[data-active="true"]
+  .theme-menu__check {
   background: var(--plain-gold);
   color: #000000;
   box-shadow: none;
 }
-html.plain[data-theme="plain"] .fyby-app-shell .studio-topbar #fyby-theme-menu-btn[aria-expanded="true"] {
+html.plain[data-theme="plain"]
+  .fyby-app-shell
+  .studio-topbar
+  #fyby-theme-menu-btn[aria-expanded="true"] {
   background: var(--plain-raised);
   color: var(--plain-ink);
 }

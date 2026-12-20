@@ -20,9 +20,7 @@ function readTtsSettings(): ExtendedTtsSettings {
   return {
     locale: s.locale === 'en' ? 'en' : 'fa',
     notifyOnDownloadComplete:
-      typeof s.notifyOnDownloadComplete === 'boolean'
-        ? s.notifyOnDownloadComplete
-        : true,
+      typeof s.notifyOnDownloadComplete === 'boolean' ? s.notifyOnDownloadComplete : true,
     hfToken: typeof s.hfToken === 'string' ? s.hfToken : '',
     hfMirror: typeof s.hfMirror === 'string' ? s.hfMirror : '',
   };
@@ -39,7 +37,7 @@ export interface TtsStore {
   playback: AudioQueueState;
   voiceDownloads: Record<string, DownloadProgressEvent>;
 
-  hydrate: () => Promise<void>;
+  hydrate: (savedSettings?: Record<string, unknown>) => Promise<void>;
   refreshStatus: () => Promise<void>;
   setSelectedVoiceId: (voiceId: string) => void;
   setSpeed: (speed: number) => void;
@@ -58,7 +56,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
   let lastSurfacedAudioErr: string | null = null;
 
   // Keep WebAudio queue state synchronized into Zustand.
-  // Preserve `activeMessageId` across CPU sentence-synthesis gaps until `streamComplete` is true (#66 #15).
+  // Preserve `activeMessageId` across CPU sentence-synthesis gaps until `streamComplete` is true.
   ttsAudioQueue.subscribe((playback) => {
     if (playback.lastError && playback.lastError !== lastSurfacedAudioErr) {
       lastSurfacedAudioErr = playback.lastError;
@@ -101,7 +99,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
     playback: ttsAudioQueue.getState(),
     voiceDownloads: {},
 
-    hydrate: async () => {
+    hydrate: async (savedSettings) => {
       if (!isTauriRuntime()) {
         set({
           status: {
@@ -117,8 +115,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
                 genderFa: 'زن',
                 quality: 'medium',
                 engine: 'piper-onnx',
-                descriptionFa:
-                  'صدای فارسی بسیار طبیعی و رسا مبتنی بر پروژه Mana-Persian-Piper.',
+                descriptionFa: 'صدای فارسی بسیار طبیعی و رسا مبتنی بر پروژه Mana-Persian-Piper.',
                 approxSizeMb: 63,
                 sampleRate: 22050,
                 onnxFilename: 'fa_IR-mana-medium.onnx',
@@ -136,11 +133,9 @@ export const useTtsStore = create<TtsStore>((set, get) => {
       }
 
       try {
-        const settings = await api.getAllSettings();
+        const settings = savedSettings ?? (await api.getAllSettings());
         const selectedVoiceId =
-          typeof settings.ttsVoiceId === 'string'
-            ? settings.ttsVoiceId
-            : 'fa_IR-mana-medium';
+          typeof settings.ttsVoiceId === 'string' ? settings.ttsVoiceId : 'fa_IR-mana-medium';
         const speed = typeof settings.ttsSpeed === 'number' ? settings.ttsSpeed : 1.0;
         const autoSpeak =
           typeof settings.ttsAutoSpeak === 'boolean' ? settings.ttsAutoSpeak : false;
@@ -225,10 +220,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
         const currentPrefs = readTtsSettings();
         const shouldNotifyDownload = currentPrefs.notifyOnDownloadComplete ?? true;
         notify({
-          title:
-            currentPrefs.locale === 'fa'
-              ? 'بسته صدای فارسی آماده شد'
-              : 'Persian Voice Ready',
+          title: currentPrefs.locale === 'fa' ? 'بسته صدای فارسی آماده شد' : 'Persian Voice Ready',
           message:
             currentPrefs.locale === 'fa'
               ? 'بسته صدای فارسی با موفقیت دانلود و آماده استفاده شد.'
@@ -293,8 +285,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
         await api.removeTtsVoice(voiceId);
         await get().refreshStatus();
         notify({
-          message:
-            ext.locale === 'fa' ? 'بسته صدای فارسی حذف شد.' : 'Persian voice removed.',
+          message: ext.locale === 'fa' ? 'بسته صدای فارسی حذف شد.' : 'Persian voice removed.',
           tone: 'info',
           category: 'tts',
         });
@@ -352,9 +343,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
             receivedAnyChunk = true;
             if (chunk.isFinal) receivedFinal = true;
             set((s) =>
-              s.activeSessionId === chunk.sessionId
-                ? s
-                : { activeSessionId: chunk.sessionId },
+              s.activeSessionId === chunk.sessionId ? s : { activeSessionId: chunk.sessionId },
             );
             ttsAudioQueue.enqueue({
               sessionId: chunk.sessionId,
@@ -364,7 +353,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
               wavBase64: chunk.wavBase64,
               durationMs: chunk.durationMs,
               isFinal: chunk.isFinal,
-              // Pass Piper's synthesis speed so WebAudio plays at 1.0x pitch (#66 #15)
+              // Pass Piper's synthesis speed so WebAudio plays at 1.0x pitch
               synthesizedSpeed: speed,
             });
           },
@@ -378,10 +367,7 @@ export const useTtsStore = create<TtsStore>((set, get) => {
         ttsAudioQueue.stop();
         set({ activeMessageId: null, activeSessionId: null });
         const payload = extractErrorPayload(err);
-        if (
-          payload.code === 'TTS_VOICE_NOT_INSTALLED' ||
-          payload.code === 'TTS_BINARY_NOT_FOUND'
-        ) {
+        if (payload.code === 'TTS_VOICE_NOT_INSTALLED' || payload.code === 'TTS_BINARY_NOT_FOUND') {
           notifyErrorPayload(payload, {
             title: dict.persianVoice,
             tone: 'warning',

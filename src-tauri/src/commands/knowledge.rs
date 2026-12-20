@@ -2,15 +2,190 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use base64::Engine;
+use serde::Serialize;
 use tauri::State;
 
+use crate::commands::chat::estimate_persian_tokens;
 use crate::db::Conversation;
 use crate::error::AppError;
 use crate::knowledge::{
-    extract_document_from_path, scan_folder_for_documents, KnowledgeCollection, KnowledgeDocument,
-    KnowledgeImportSummary, KnowledgeSearchHit,
+    extract_chat_document_from_bytes, extract_document_from_path, inline_knowledge_token_budget,
+    render_extracted_document_text, scan_folder_for_documents, KnowledgeCollection,
+    KnowledgeDocument, KnowledgeImportSummary, KnowledgeSearchHit, MAX_KNOWLEDGE_FILE_BYTES,
 };
 use crate::state::AppState;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDocumentAttachmentResult {
+    /// `"inline"` when full normalized text fits within the active model's inline token budget,
+    /// or `"retrieval"` when indexed into an ephemeral conversation-scoped SQLite FTS5 collection.
+    pub mode: String,
+    pub file_name: String,
+    pub file_kind: String,
+    pub size_bytes: u64,
+    pub char_count: usize,
+    pub line_count: usize,
+    pub section_count: usize,
+    pub estimated_tokens: usize,
+    pub token_budget: usize,
+    pub text: Option<String>,
+    pub collection_id: Option<String>,
+    pub document_id: Option<String>,
+}
+
+/// Core pure-Rust handler for attaching a PDF or DOCX document directly in chat.
+/// Extracted as a standalone function so unit tests can exercise both inline and
+/// ephemeral FTS5 retrieval paths without a Tauri runtime handle.
+pub fn process_chat_document_bytes(
+    db: &crate::db::Database,
+    file_name: &str,
+    bytes: &[u8],
+    conversation_id: Option<&str>,
+    ephemeral_collection_id: Option<&str>,
+    ctx_limit: usize,
+    existing_inline_tokens: usize,
+) -> Result<ChatDocumentAttachmentResult, AppError> {
+    if bytes.len() as u64 > MAX_KNOWLEDGE_FILE_BYTES {
+        return Err(AppError::InvalidInput(format!(
+            "DOCUMENT_TOO_LARGE: حجم فایل «{file_name}» بیش از حد مجاز ۱۵ مگابایت است."
+        )));
+    }
+
+    let extracted = extract_chat_document_from_bytes(file_name, bytes)?;
+    let full_text = render_extracted_document_text(&extracted);
+    let line_count = if full_text.is_empty() {
+        0
+    } else {
+        full_text.lines().count().max(1)
+    };
+    let token_budget = inline_knowledge_token_budget(ctx_limit.max(2048));
+    let estimated_tokens = estimate_persian_tokens(&full_text);
+    let remaining_inline_budget = token_budget.saturating_sub(existing_inline_tokens);
+
+    if estimated_tokens <= remaining_inline_budget {
+        return Ok(ChatDocumentAttachmentResult {
+            mode: "inline".to_string(),
+            file_name: extracted.file_name,
+            file_kind: extracted.file_kind,
+            size_bytes: extracted.size_bytes,
+            char_count: extracted.char_count,
+            line_count,
+            section_count: extracted.sections.len(),
+            estimated_tokens,
+            token_budget,
+            text: Some(full_text),
+            collection_id: None,
+            document_id: None,
+        });
+    }
+
+    // Oversized document -> index into hidden ephemeral conversation-scoped SQLite FTS5 collection
+    let col = db.get_or_create_ephemeral_collection(conversation_id, ephemeral_collection_id)?;
+    let (doc, _) = db.upsert_knowledge_document(&col.id, &extracted)?;
+
+    Ok(ChatDocumentAttachmentResult {
+        mode: "retrieval".to_string(),
+        file_name: doc.file_name,
+        file_kind: doc.file_kind,
+        size_bytes: doc.size_bytes,
+        char_count: doc.char_count,
+        line_count,
+        section_count: doc.section_count,
+        estimated_tokens,
+        token_budget,
+        text: None,
+        collection_id: Some(col.id),
+        document_id: Some(doc.id),
+    })
+}
+
+#[tauri::command]
+pub async fn extract_chat_document(
+    state: State<'_, AppState>,
+    file_name: String,
+    bytes_base64: String,
+    conversation_id: Option<String>,
+    ephemeral_collection_id: Option<String>,
+    ctx_limit: Option<usize>,
+    existing_inline_tokens: Option<usize>,
+) -> Result<ChatDocumentAttachmentResult, AppError> {
+    // Fast pre-decode length check (~4/3 base64 expansion + margin) to avoid allocating huge buffers
+    let max_b64_len = ((MAX_KNOWLEDGE_FILE_BYTES as usize) * 4) / 3 + 1024;
+    if bytes_base64.len() > max_b64_len {
+        return Err(AppError::InvalidInput(format!(
+            "DOCUMENT_TOO_LARGE: حجم فایل «{file_name}» بیش از حد مجاز ۱۵ مگابایت است."
+        )));
+    }
+
+    let db = Arc::clone(&state.db);
+    let effective_ctx = ctx_limit.unwrap_or(8192).max(2048);
+    let prior_inline_tokens = existing_inline_tokens.unwrap_or(0);
+
+    tokio::task::spawn_blocking(move || -> Result<ChatDocumentAttachmentResult, AppError> {
+        let stripped = bytes_base64
+            .split_once(',')
+            .map(|(_, b)| b)
+            .unwrap_or(bytes_base64.as_str())
+            .trim();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(stripped)
+            .map_err(|e| {
+                AppError::InvalidInput(format!(
+                    "DOCUMENT_DECODE_FAILED: رمزگشایی داده فایل ناموفق بود: {e}"
+                ))
+            })?;
+
+        process_chat_document_bytes(
+            &db,
+            &file_name,
+            &bytes,
+            conversation_id.as_deref(),
+            ephemeral_collection_id.as_deref(),
+            effective_ctx,
+            prior_inline_tokens,
+        )
+    })
+    .await
+    .map_err(|e| AppError::Io(format!("Document extraction task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn remove_chat_document(
+    state: State<'_, AppState>,
+    document_id: String,
+) -> Result<(), AppError> {
+    state
+        .db
+        .run_blocking(move |db| db.delete_ephemeral_document(&document_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn list_conversation_ephemeral_documents(
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> Result<Vec<KnowledgeDocument>, AppError> {
+    state
+        .db
+        .run_blocking(move |db| db.list_ephemeral_documents_for_conversation(&conversation_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn bind_ephemeral_knowledge_collection(
+    state: State<'_, AppState>,
+    collection_id: String,
+    conversation_id: String,
+) -> Result<(), AppError> {
+    state
+        .db
+        .run_blocking(move |db| {
+            db.bind_ephemeral_collection_to_conversation(&collection_id, &conversation_id)
+        })
+        .await
+}
 
 #[tauri::command]
 pub fn list_knowledge_collections(
@@ -135,7 +310,8 @@ pub async fn import_knowledge_files(
 
             match extract_document_from_path(&path, None) {
                 Ok(extracted) => {
-                    if existing_by_path.get(&extracted.source_path) == Some(&extracted.content_hash) {
+                    if existing_by_path.get(&extracted.source_path) == Some(&extracted.content_hash)
+                    {
                         skipped_unchanged += 1;
                         continue;
                     }
@@ -207,7 +383,8 @@ pub async fn import_knowledge_folder(
                             .unwrap_or("Local Folder")
                             .to_string()
                     });
-                let col = db.create_knowledge_collection(&default_name, None, Some(&folder_path))?;
+                let col =
+                    db.create_knowledge_collection(&default_name, None, Some(&folder_path))?;
                 col.id
             }
         };
@@ -249,7 +426,12 @@ fn sync_scanned_folder_into_collection(
     let existing = db.list_knowledge_documents(collection_id)?;
     let existing_by_rel: HashMap<String, (String, String)> = existing
         .iter()
-        .map(|d| (d.relative_path.clone(), (d.id.clone(), d.content_hash.clone())))
+        .map(|d| {
+            (
+                d.relative_path.clone(),
+                (d.id.clone(), d.content_hash.clone()),
+            )
+        })
         .collect();
 
     let mut seen_rels: HashSet<String> = HashSet::new();
@@ -286,10 +468,8 @@ fn sync_scanned_folder_into_collection(
     // Remove docs that were deleted from the linked folder
     let mut removed_missing = 0usize;
     for (rel, (doc_id, _)) in &existing_by_rel {
-        if !seen_rels.contains(rel) {
-            if db.delete_knowledge_document(doc_id).is_ok() {
-                removed_missing += 1;
-            }
+        if !seen_rels.contains(rel) && db.delete_knowledge_document(doc_id).is_ok() {
+            removed_missing += 1;
         }
     }
 
@@ -305,4 +485,301 @@ fn sync_scanned_folder_into_collection(
         removed_missing,
         failed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    use crate::db::Database;
+    use crate::knowledge::build_knowledge_grounding;
+
+    fn make_docx_bytes(heading: &str, body_paragraphs: &[&str]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut zip_w = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            zip_w.start_file("word/document.xml", opts).unwrap();
+            let mut xml = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            );
+            xml.push_str(&format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{heading}</w:t></w:r></w:p>"#
+            ));
+            for p in body_paragraphs {
+                xml.push_str(&format!(r#"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>"#));
+            }
+            xml.push_str("</w:body></w:document>");
+            zip_w.write_all(xml.as_bytes()).unwrap();
+            zip_w.finish().unwrap();
+        }
+        buf
+    }
+
+    #[test]
+    fn short_persian_docx_attaches_inline_preserving_zwnj() {
+        let db = Database::open_in_memory().unwrap();
+        let docx = make_docx_bytes(
+            "قرارداد همکاری",
+            &["این متن فارسی شامل نیم‌فاصله و عبارت‌های دقیق قرارداد است."],
+        );
+
+        let result =
+            process_chat_document_bytes(&db, "contract.docx", &docx, None, None, 8192, 0).unwrap();
+        assert_eq!(result.mode, "inline");
+        assert_eq!(result.file_kind, "docx");
+        assert!(result.collection_id.is_none());
+        assert!(result.document_id.is_none());
+        let text = result.text.expect("inline mode must return extracted text");
+        assert!(text.contains("قرارداد همکاری"));
+        assert!(text.contains("نیم\u{200c}فاصله"));
+    }
+
+    #[test]
+    fn large_docx_falls_back_to_hidden_ephemeral_fts5_retrieval_and_cleans_up() {
+        let db = Database::open_in_memory().unwrap();
+        let conv = db
+            .create_conversation(Some("Large doc chat".into()), None, None)
+            .unwrap();
+
+        // Generate a large Persian+English DOCX exceeding the ~2457-token inline budget for ctx=8192
+        let repeated_para = "بخش فنی سیستم فای بای شامل معماری جستجوی سریع FTS5 و رتبه‌بندی BM25 برای اسناد فارسی و انگلیسی است. ".repeat(35);
+        let paragraphs: Vec<&str> = (0..12).map(|_| repeated_para.as_str()).collect();
+        let docx = make_docx_bytes("راهنمای جامع معماری", &paragraphs);
+
+        let result =
+            process_chat_document_bytes(&db, "manual.docx", &docx, Some(&conv.id), None, 8192, 0)
+                .unwrap();
+
+        assert_eq!(result.mode, "retrieval");
+        assert!(result.text.is_none());
+        let col_id = result
+            .collection_id
+            .expect("retrieval must return collection_id");
+        let doc_id = result
+            .document_id
+            .expect("retrieval must return document_id");
+        db.verify_fts5_integrity().unwrap();
+
+        // Hidden from permanent Knowledge Base collections and global KB search
+        assert!(db.list_knowledge_collections().unwrap().is_empty());
+        assert!(db
+            .search_knowledge_sections(None, "معماری FTS5", 10)
+            .unwrap()
+            .is_empty());
+
+        // Grounding on the conversation's ephemeral collection returns BM25 citations
+        let eph = db
+            .get_ephemeral_collection_for_conversation(&conv.id)
+            .unwrap()
+            .expect("ephemeral collection should exist for conversation");
+        assert_eq!(eph.id, col_id);
+
+        let grounding = build_knowledge_grounding(&db, &eph.id, "معماری FTS5 و BM25", None, 8192)
+            .unwrap()
+            .expect("grounding should be built");
+        assert_eq!(grounding.mode, "bm25");
+        assert!(!grounding.citations.is_empty());
+        assert_eq!(grounding.citations[0].file_name, "manual.docx");
+
+        // Removing the document chip deletes FTS5 rows and the now-empty ephemeral collection
+        db.delete_ephemeral_document(&doc_id).unwrap();
+        db.verify_fts5_integrity().unwrap();
+        assert!(db
+            .search_knowledge_sections(Some(&col_id), "FTS5", 10)
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .get_ephemeral_collection_for_conversation(&conv.id)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn clear_and_delete_conversation_clean_up_ephemeral_fts5_records() {
+        let db = Database::open_in_memory().unwrap();
+        let repeated_para =
+            "محتوای قرارداد بزرگ شامل بندهای حقوقی و تعهدات مالی طرفین است. ".repeat(40);
+        let paragraphs: Vec<&str> = (0..12).map(|_| repeated_para.as_str()).collect();
+        let docx = make_docx_bytes("بندهای قرارداد", &paragraphs);
+
+        // 1. Test clear_conversation_messages cleanup
+        let conv1 = db
+            .create_conversation(Some("Clear test".into()), None, None)
+            .unwrap();
+        let res1 =
+            process_chat_document_bytes(&db, "big1.docx", &docx, Some(&conv1.id), None, 8192, 0)
+                .unwrap();
+        let col1 = res1.collection_id.unwrap();
+        assert!(!db
+            .search_knowledge_sections(Some(&col1), "تعهدات مالی", 5)
+            .unwrap()
+            .is_empty());
+
+        db.clear_conversation_messages(&conv1.id).unwrap();
+        db.verify_fts5_integrity().unwrap();
+        assert!(db
+            .search_knowledge_sections(Some(&col1), "تعهدات مالی", 5)
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .get_ephemeral_collection_for_conversation(&conv1.id)
+            .unwrap()
+            .is_none());
+
+        // 2. Test pending -> bind -> delete_conversation cleanup
+        let pending_res =
+            process_chat_document_bytes(&db, "big2.docx", &docx, None, None, 8192, 0).unwrap();
+        let col2 = pending_res.collection_id.unwrap();
+        let conv2 = db
+            .create_conversation(Some("Delete test".into()), None, None)
+            .unwrap();
+        db.bind_ephemeral_collection_to_conversation(&col2, &conv2.id)
+            .unwrap();
+        assert_eq!(
+            db.list_ephemeral_documents_for_conversation(&conv2.id)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        db.delete_conversation(&conv2.id).unwrap();
+        db.verify_fts5_integrity().unwrap();
+        assert!(db
+            .search_knowledge_sections(Some(&col2), "تعهدات مالی", 5)
+            .unwrap()
+            .is_empty());
+        assert!(db.get_knowledge_collection(&col2).unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_oversized_and_corrupted_pdf_without_panicking() {
+        let db = Database::open_in_memory().unwrap();
+
+        // > 15 MiB limit
+        let huge = vec![0u8; (MAX_KNOWLEDGE_FILE_BYTES as usize) + 1];
+        let err_size = process_chat_document_bytes(&db, "huge.pdf", &huge, None, None, 8192, 0)
+            .expect_err("files > 15 MiB must be rejected");
+        assert!(err_size.to_string().contains("DOCUMENT_TOO_LARGE"));
+
+        // Malformed PDF bytes must return Err without panicking
+        let bad_pdf = b"%PDF-1.4\nnot valid pdf structure at all";
+        let err_pdf = process_chat_document_bytes(&db, "broken.pdf", bad_pdf, None, None, 8192, 0)
+            .expect_err("corrupted PDF must return an error");
+        assert!(
+            err_pdf.to_string().contains("PDF_"),
+            "unexpected error: {err_pdf}"
+        );
+    }
+
+    #[test]
+    fn ephemeral_endpoints_cannot_mutate_or_delete_permanent_knowledge_base() {
+        let db = Database::open_in_memory().unwrap();
+        let perm_col = db
+            .create_knowledge_collection("Permanent KB", None, None)
+            .unwrap();
+        let docx = make_docx_bytes(
+            "Permanent Policy",
+            &["This permanent handbook must never be deleted via ephemeral endpoints."],
+        );
+        let extracted = extract_chat_document_from_bytes("policy.docx", &docx).unwrap();
+        let (perm_doc, _) = db
+            .upsert_knowledge_document(&perm_col.id, &extracted)
+            .unwrap();
+
+        // 1. Passing permanent collection_id to get_or_create_ephemeral_collection must NOT reuse it
+        let eph = db
+            .get_or_create_ephemeral_collection(None, Some(&perm_col.id))
+            .unwrap();
+        assert_ne!(
+            eph.id, perm_col.id,
+            "permanent KB collection must never be reused as an ephemeral collection"
+        );
+
+        // 2. delete_ephemeral_document must reject deleting permanent KB docs and leave them intact
+        let err = db
+            .delete_ephemeral_document(&perm_doc.id)
+            .expect_err("deleting a permanent KB document via ephemeral endpoint must fail");
+        assert!(err.to_string().contains("پایگاه دانش"));
+        assert_eq!(db.list_knowledge_documents(&perm_col.id).unwrap().len(), 1);
+        db.verify_fts5_integrity().unwrap();
+    }
+
+    #[test]
+    fn cumulative_inline_tokens_switch_subsequent_docs_to_retrieval_and_startup_purges_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("ephemeral_test.db");
+
+        let medium_para =
+            "مستند فنی پروژه شامل جزئیات معماری و تنظیمات پایگاه داده است. ".repeat(25);
+        let docx = make_docx_bytes("بخش اول", &[&medium_para, &medium_para]);
+        let col_id;
+        {
+            let db = Database::open(&db_path).unwrap();
+            // First attach fits inline with 0 prior tokens (ctx=4096 -> budget=1600)
+            let first =
+                process_chat_document_bytes(&db, "part1.docx", &docx, None, None, 4096, 0).unwrap();
+            assert_eq!(first.mode, "inline");
+            assert!(first.estimated_tokens > 0 && first.estimated_tokens < first.token_budget);
+
+            // Second attach with prior inline tokens leaving less than estimated_tokens switches to retrieval
+            let second = process_chat_document_bytes(
+                &db,
+                "part2.docx",
+                &docx,
+                None,
+                None,
+                4096,
+                first
+                    .token_budget
+                    .saturating_sub(first.estimated_tokens / 2),
+            )
+            .unwrap();
+            assert_eq!(second.mode, "retrieval");
+            col_id = second.collection_id.expect("pending collection id");
+            db.verify_fts5_integrity().unwrap();
+        }
+
+        // Re-opening the DB runs `run_migrations` which must purge stale `pending:*` collections cleanly
+        let reopened = Database::open(&db_path).unwrap();
+        assert!(reopened
+            .get_knowledge_collection(&col_id)
+            .unwrap()
+            .is_none());
+        assert!(reopened
+            .search_knowledge_sections(Some(&col_id), "معماری", 10)
+            .unwrap()
+            .is_empty());
+        reopened.verify_fts5_integrity().unwrap();
+    }
+
+    #[test]
+    fn dual_source_halved_budget_keeps_4k_context_bounded() {
+        let db = Database::open_in_memory().unwrap();
+        let long_para =
+            "جزئیات کامل سیستم مدیریت منابع محلی و معماری حافظه در فای بای. ".repeat(40);
+        let paragraphs: Vec<&str> = (0..10).map(|_| long_para.as_str()).collect();
+        let docx = make_docx_bytes("معماری منابع", &paragraphs);
+        let extracted = extract_chat_document_from_bytes("arch.docx", &docx).unwrap();
+        let col = db.create_knowledge_collection("KB", None, None).unwrap();
+        db.upsert_knowledge_document(&col.id, &extracted).unwrap();
+
+        let total_budget = inline_knowledge_token_budget(4096); // 1600
+        let half_budget = (total_budget / 2).max(400); // 800
+        let grounding = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db,
+            &col.id,
+            "معماری حافظه و منابع محلی",
+            None,
+            half_budget,
+        )
+        .unwrap()
+        .expect("grounding built");
+        let block_tokens = estimate_persian_tokens(&grounding.prompt_block);
+        assert!(
+            block_tokens <= half_budget + 120,
+            "halved grounding block ({block_tokens} tokens) should stay bounded near half_budget ({half_budget})"
+        );
+    }
 }

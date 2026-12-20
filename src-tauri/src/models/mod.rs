@@ -1,7 +1,8 @@
 pub mod downloader;
+pub mod huggingface;
 
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
@@ -201,6 +202,16 @@ pub struct GgufInspection {
     pub context_length: Option<u32>,
     #[serde(default)]
     pub has_recurrent_state: bool,
+    #[serde(default)]
+    pub attention_head_count: Option<u32>,
+    #[serde(default)]
+    pub attention_head_count_kv: Option<u32>,
+    #[serde(default)]
+    pub attention_key_length: Option<u32>,
+    #[serde(default)]
+    pub attention_value_length: Option<u32>,
+    #[serde(default)]
+    pub embedding_length: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -453,6 +464,11 @@ pub fn inspect_gguf_file(path: &Path) -> Result<GgufInspection, AppError> {
         block_count: parsed_meta.block_count,
         context_length: parsed_meta.context_length,
         has_recurrent_state: parsed_meta.has_recurrent_state,
+        attention_head_count: parsed_meta.attention_head_count,
+        attention_head_count_kv: parsed_meta.attention_head_count_kv,
+        attention_key_length: parsed_meta.attention_key_length,
+        attention_value_length: parsed_meta.attention_value_length,
+        embedding_length: parsed_meta.embedding_length,
     })
 }
 
@@ -462,6 +478,23 @@ struct GgufMetadataSummary {
     block_count: Option<u32>,
     context_length: Option<u32>,
     has_recurrent_state: bool,
+    attention_head_count: Option<u32>,
+    attention_head_count_kv: Option<u32>,
+    attention_key_length: Option<u32>,
+    attention_value_length: Option<u32>,
+    embedding_length: Option<u32>,
+}
+
+fn read_u8_le<R: Read>(r: &mut R) -> std::io::Result<u8> {
+    let mut b = [0u8; 1];
+    r.read_exact(&mut b)?;
+    Ok(b[0])
+}
+
+fn read_u16_le<R: Read>(r: &mut R) -> std::io::Result<u16> {
+    let mut b = [0u8; 2];
+    r.read_exact(&mut b)?;
+    Ok(u16::from_le_bytes(b))
 }
 
 fn read_u32_le<R: Read>(r: &mut R) -> std::io::Result<u32> {
@@ -476,7 +509,132 @@ fn read_u64_le<R: Read>(r: &mut R) -> std::io::Result<u64> {
     Ok(u64::from_le_bytes(b))
 }
 
-fn read_gguf_string<R: Read>(r: &mut R, version: u32, max_len: usize) -> std::io::Result<Option<String>> {
+fn is_gguf_int_type(val_type: u32) -> bool {
+    matches!(val_type, 0 | 1 | 2 | 3 | 4 | 5 | 10 | 11)
+}
+
+fn read_gguf_int_as_u32<R: Read>(r: &mut R, val_type: u32) -> std::io::Result<Option<u32>> {
+    let parsed = match val_type {
+        0 => Some(read_u8_le(r)? as u32),
+        1 => {
+            let v = read_u8_le(r)? as i8;
+            (v >= 0).then_some(v as u32)
+        }
+        2 => Some(read_u16_le(r)? as u32),
+        3 => {
+            let v = read_u16_le(r)? as i16;
+            (v >= 0).then_some(v as u32)
+        }
+        4 => Some(read_u32_le(r)?),
+        5 => {
+            let v = read_u32_le(r)? as i32;
+            (v >= 0).then_some(v as u32)
+        }
+        10 => u32::try_from(read_u64_le(r)?).ok(),
+        11 => {
+            let v = read_u64_le(r)? as i64;
+            if v >= 0 {
+                u32::try_from(v as u64).ok()
+            } else {
+                None
+            }
+        }
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "not an integer gguf value type",
+            ));
+        }
+    };
+    Ok(parsed)
+}
+
+fn skip_gguf_array_body<R: Read + Seek>(
+    r: &mut BufReader<R>,
+    version: u32,
+    elem_type: u32,
+    count: u64,
+) -> std::io::Result<()> {
+    let fixed_elem_size: Option<u64> = match elem_type {
+        0 | 1 | 7 => Some(1),
+        2 | 3 => Some(2),
+        4..=6 => Some(4),
+        10..=12 => Some(8),
+        _ => None,
+    };
+    if let Some(sz) = fixed_elem_size {
+        let total = count.checked_mul(sz).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "array overflow")
+        })?;
+        let total_i64 = i64::try_from(total).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "array seek overflow")
+        })?;
+        r.seek_relative(total_i64)?;
+    } else if elem_type == 8 {
+        // Skip string arrays (e.g., tokenizer vocab) bounded safely
+        if count > 512_000 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "string array too large",
+            ));
+        }
+        for _ in 0..count {
+            skip_gguf_value(r, version, 8)?;
+        }
+    } else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unsupported nested array type",
+        ));
+    }
+    Ok(())
+}
+
+/// Reads a GGUF scalar integer OR a per-layer integer array (e.g., hybrid GQA
+/// `*.attention.head_count_kv`), returning the scalar value or `ceil(sum / len)`
+/// for bounded integer arrays. Always advances the stream past the full value.
+fn read_gguf_u32_or_array_mean<R: Read + Seek>(
+    r: &mut BufReader<R>,
+    version: u32,
+    val_type: u32,
+) -> std::io::Result<Option<u32>> {
+    if is_gguf_int_type(val_type) {
+        return read_gguf_int_as_u32(r, val_type);
+    }
+    if val_type == 9 {
+        let elem_type = read_u32_le(r)?;
+        let count = if version == 1 {
+            read_u32_le(r)? as u64
+        } else {
+            read_u64_le(r)?
+        };
+        if is_gguf_int_type(elem_type) && count > 0 && count <= 4_096 {
+            let mut sum = 0u64;
+            let mut valid_count = 0u64;
+            for _ in 0..count {
+                if let Some(v) = read_gguf_int_as_u32(r, elem_type)? {
+                    sum = sum.saturating_add(v as u64);
+                    valid_count += 1;
+                }
+            }
+            if valid_count > 0 && sum > 0 {
+                let avg_ceil = sum.div_ceil(valid_count);
+                return Ok(u32::try_from(avg_ceil).ok());
+            }
+            return Ok(None);
+        }
+        skip_gguf_array_body(r, version, elem_type, count)?;
+        return Ok(None);
+    }
+    skip_gguf_value(r, version, val_type)?;
+    Ok(None)
+}
+
+fn read_gguf_string<R: Read>(
+    r: &mut R,
+    version: u32,
+    max_len: usize,
+) -> std::io::Result<Option<String>> {
     let len = if version == 1 {
         read_u32_le(r)? as u64
     } else {
@@ -490,19 +648,23 @@ fn read_gguf_string<R: Read>(r: &mut R, version: u32, max_len: usize) -> std::io
     Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
-fn skip_gguf_value<R: Read + Seek>(r: &mut R, version: u32, val_type: u32) -> std::io::Result<()> {
+fn skip_gguf_value<R: Read + Seek>(
+    r: &mut BufReader<R>,
+    version: u32,
+    val_type: u32,
+) -> std::io::Result<()> {
     match val_type {
         0 | 1 | 7 => {
-            r.seek(SeekFrom::Current(1))?;
+            r.seek_relative(1)?;
         } // UINT8, INT8, BOOL
         2 | 3 => {
-            r.seek(SeekFrom::Current(2))?;
+            r.seek_relative(2)?;
         } // UINT16, INT16
-        4 | 5 | 6 => {
-            r.seek(SeekFrom::Current(4))?;
+        4..=6 => {
+            r.seek_relative(4)?;
         } // UINT32, INT32, FLOAT32
-        10 | 11 | 12 => {
-            r.seek(SeekFrom::Current(8))?;
+        10..=12 => {
+            r.seek_relative(8)?;
         } // UINT64, INT64, FLOAT64
         8 => {
             // STRING
@@ -513,7 +675,7 @@ fn skip_gguf_value<R: Read + Seek>(r: &mut R, version: u32, val_type: u32) -> st
                     std::io::Error::new(std::io::ErrorKind::InvalidData, "string too large")
                 })?
             };
-            r.seek(SeekFrom::Current(len))?;
+            r.seek_relative(len)?;
         }
         9 => {
             // ARRAY: elem_type (u32), count (u64/u32)
@@ -523,38 +685,7 @@ fn skip_gguf_value<R: Read + Seek>(r: &mut R, version: u32, val_type: u32) -> st
             } else {
                 read_u64_le(r)?
             };
-            let fixed_elem_size: Option<u64> = match elem_type {
-                0 | 1 | 7 => Some(1),
-                2 | 3 => Some(2),
-                4 | 5 | 6 => Some(4),
-                10 | 11 | 12 => Some(8),
-                _ => None,
-            };
-            if let Some(sz) = fixed_elem_size {
-                let total = count.checked_mul(sz).ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, "array overflow")
-                })?;
-                let total_i64 = i64::try_from(total).map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, "array seek overflow")
-                })?;
-                r.seek(SeekFrom::Current(total_i64))?;
-            } else if elem_type == 8 {
-                // Skip string arrays (e.g., tokenizer vocab) bounded safely
-                if count > 512_000 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "string array too large",
-                    ));
-                }
-                for _ in 0..count {
-                    skip_gguf_value(r, version, 8)?;
-                }
-            } else {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "unsupported nested array type",
-                ));
-            }
+            skip_gguf_array_body(r, version, elem_type, count)?;
         }
         _ => {
             return Err(std::io::Error::new(
@@ -577,7 +708,7 @@ fn parse_gguf_metadata_summary(
     if kv_count == 0 {
         return out;
     }
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
     let max_entries = kv_count.min(256);
 
     for _ in 0..max_entries {
@@ -621,11 +752,9 @@ fn parse_gguf_metadata_summary(
             continue;
         }
 
-        if key_lower.ends_with(".block_count") && (val_type == 4 || val_type == 5 || val_type == 10) {
-            let parsed = match val_type {
-                4 | 5 => read_u32_le(&mut reader).ok(),
-                10 => read_u64_le(&mut reader).ok().map(|v| v as u32),
-                _ => None,
+        if key_lower.ends_with(".block_count") && is_gguf_int_type(val_type) {
+            let Ok(parsed) = read_gguf_int_as_u32(&mut reader, val_type) else {
+                break;
             };
             if let Some(n) = parsed.filter(|&n| (1..=512).contains(&n)) {
                 out.block_count = Some(n);
@@ -633,15 +762,62 @@ fn parse_gguf_metadata_summary(
             continue;
         }
 
-        if key_lower.ends_with(".context_length") && (val_type == 4 || val_type == 5 || val_type == 10)
-        {
-            let parsed = match val_type {
-                4 | 5 => read_u32_le(&mut reader).ok(),
-                10 => read_u64_le(&mut reader).ok().map(|v| v as u32),
-                _ => None,
+        if key_lower.ends_with(".context_length") && is_gguf_int_type(val_type) {
+            let Ok(parsed) = read_gguf_int_as_u32(&mut reader, val_type) else {
+                break;
             };
             if let Some(n) = parsed.filter(|&n| (256..=4_194_304).contains(&n)) {
                 out.context_length = Some(n);
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".attention.head_count") && is_gguf_int_type(val_type) {
+            let Ok(parsed) = read_gguf_int_as_u32(&mut reader, val_type) else {
+                break;
+            };
+            if let Some(n) = parsed.filter(|&n| (1..=1_024).contains(&n)) {
+                out.attention_head_count = Some(n);
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".attention.head_count_kv") {
+            let Ok(parsed) = read_gguf_u32_or_array_mean(&mut reader, version, val_type) else {
+                break;
+            };
+            if let Some(n) = parsed.filter(|&n| (1..=1_024).contains(&n)) {
+                out.attention_head_count_kv = Some(n);
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".attention.key_length") && is_gguf_int_type(val_type) {
+            let Ok(parsed) = read_gguf_int_as_u32(&mut reader, val_type) else {
+                break;
+            };
+            if let Some(n) = parsed.filter(|&n| (1..=4_096).contains(&n)) {
+                out.attention_key_length = Some(n);
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".attention.value_length") && is_gguf_int_type(val_type) {
+            let Ok(parsed) = read_gguf_int_as_u32(&mut reader, val_type) else {
+                break;
+            };
+            if let Some(n) = parsed.filter(|&n| (1..=4_096).contains(&n)) {
+                out.attention_value_length = Some(n);
+            }
+            continue;
+        }
+
+        if key_lower.ends_with(".embedding_length") && is_gguf_int_type(val_type) {
+            let Ok(parsed) = read_gguf_int_as_u32(&mut reader, val_type) else {
+                break;
+            };
+            if let Some(n) = parsed.filter(|&n| (64..=131_072).contains(&n)) {
+                out.embedding_length = Some(n);
             }
             continue;
         }
@@ -655,15 +831,82 @@ fn parse_gguf_metadata_summary(
 }
 
 pub fn infer_quant_from_filename(upper_name: &str) -> String {
-    for tag in [
-        "IQ2_XS", "IQ3_XXS", "IQ4_XS", "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_K_S",
-        "Q4_K_M", "Q5_0", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "F16",
-    ] {
+    const TAGS: &[&str] = &[
+        // Unsloth Dynamic (UD-*) — longest first so UD-* never collapses to plain Q*/IQ*
+        "UD-IQ2_XXS",
+        "UD-IQ3_XXS",
+        "UD-Q2_K_XL",
+        "UD-Q3_K_XL",
+        "UD-Q4_K_XL",
+        "UD-Q5_K_XL",
+        "UD-Q6_K_XL",
+        "UD-Q8_K_XL",
+        "UD-IQ2_XS",
+        "UD-IQ3_XS",
+        "UD-IQ4_XS",
+        "UD-IQ4_NL",
+        "UD-IQ1_S",
+        "UD-IQ1_M",
+        "UD-IQ2_S",
+        "UD-IQ2_M",
+        "UD-IQ3_S",
+        "UD-IQ3_M",
+        // Standard IQ quants (longer suffixes first)
+        "IQ2_XXS",
+        "IQ3_XXS",
+        "IQ2_XS",
+        "IQ3_XS",
+        "IQ4_XS",
+        "IQ4_NL",
+        "IQ1_S",
+        "IQ1_M",
+        "IQ2_S",
+        "IQ2_M",
+        "IQ3_S",
+        "IQ3_M",
+        // Standard K/XL quants (longer suffixes before bare Q2_K / Q6_K)
+        "Q2_K_XL",
+        "Q3_K_XL",
+        "Q4_K_XL",
+        "Q5_K_XL",
+        "Q6_K_XL",
+        "Q8_K_XL",
+        "Q2_K_L",
+        "Q2_K_S",
+        "Q3_K_L",
+        "Q3_K_M",
+        "Q3_K_S",
+        "Q4_K_L",
+        "Q4_K_M",
+        "Q4_K_S",
+        "Q5_K_L",
+        "Q5_K_M",
+        "Q5_K_S",
+        "Q6_K_L",
+        "Q2_K",
+        "Q6_K",
+        // MXFP / Ternary / Legacy / Float formats
+        "MXFP4_MOE",
+        "MXFP4",
+        "TQ1_0",
+        "TQ2_0",
+        "Q4_0",
+        "Q4_1",
+        "Q5_0",
+        "Q5_1",
+        "Q8_0",
+        "BF16",
+        "FP16",
+        "FP32",
+        "F16",
+        "F32",
+    ];
+    for tag in TAGS {
         if upper_name.contains(tag) {
-            return tag.to_string();
+            return (*tag).to_string();
         }
     }
-    "Q4_K_M".to_string()
+    "GGUF".to_string()
 }
 
 pub fn build_profile_from_catalog(catalog: &CatalogModel, local_path: &Path) -> ModelProfile {
@@ -759,6 +1002,24 @@ mod tests {
     }
 
     #[test]
+    fn infers_extended_gguf_quants_longest_first_and_defaults_to_gguf() {
+        assert_eq!(
+            infer_quant_from_filename("MODEL-UD-Q4_K_XL.GGUF"),
+            "UD-Q4_K_XL"
+        );
+        assert_eq!(infer_quant_from_filename("MODEL-Q4_K_XL.GGUF"), "Q4_K_XL");
+        assert_eq!(infer_quant_from_filename("MODEL-IQ1_S.GGUF"), "IQ1_S");
+        assert_eq!(infer_quant_from_filename("MODEL-IQ2_XXS.GGUF"), "IQ2_XXS");
+        assert_eq!(infer_quant_from_filename("MODEL-IQ3_XS.GGUF"), "IQ3_XS");
+        assert_eq!(infer_quant_from_filename("MODEL-IQ4_NL.GGUF"), "IQ4_NL");
+        assert_eq!(infer_quant_from_filename("MODEL-Q2_K_L.GGUF"), "Q2_K_L");
+        assert_eq!(infer_quant_from_filename("MODEL-Q6_K_L.GGUF"), "Q6_K_L");
+        assert_eq!(infer_quant_from_filename("MODEL-F32.GGUF"), "F32");
+        assert_eq!(infer_quant_from_filename("MMPROJ-BF16.GGUF"), "BF16");
+        assert_eq!(infer_quant_from_filename("CUSTOM-WEIGHTS.GGUF"), "GGUF");
+    }
+
+    #[test]
     fn inspects_gguf_metadata_for_hybrid_ssm_architecture_and_layers() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("Qwen3.8-27B-Q4_K_M.gguf");
@@ -799,8 +1060,178 @@ mod tests {
     }
 
     #[test]
+    fn parses_gguf_metadata_after_skipping_large_string_array() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("Qwen2.5-7B-Instruct-Q4_K_M.gguf");
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes()); // v3
+        buf.extend_from_slice(&200u64.to_le_bytes()); // tensor_count
+        buf.extend_from_slice(&4u64.to_le_bytes()); // kv_count
+
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+
+        // 1. tokenizer.ggml.tokens = large string array (20,000 entries > 64 KiB buffer)
+        push_str(&mut buf, "tokenizer.ggml.tokens");
+        buf.extend_from_slice(&9u32.to_le_bytes()); // ARRAY
+        buf.extend_from_slice(&8u32.to_le_bytes()); // STRING elements
+        let token_count: u64 = 20_000;
+        buf.extend_from_slice(&token_count.to_le_bytes());
+        for i in 0..token_count {
+            let tok = format!("tok_{i:05}");
+            push_str(&mut buf, &tok);
+        }
+
+        // 2. general.architecture = "qwen2"
+        push_str(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, "qwen2");
+
+        // 3. qwen2.block_count = 28
+        push_str(&mut buf, "qwen2.block_count");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&28u32.to_le_bytes());
+
+        // 4. qwen2.context_length = 32768
+        push_str(&mut buf, "qwen2.context_length");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&32_768u32.to_le_bytes());
+
+        std::fs::write(&file, &buf).unwrap();
+        let info = inspect_gguf_file(&file).unwrap();
+        assert!(info.valid);
+        assert_eq!(info.architecture.as_deref(), Some("qwen2"));
+        assert_eq!(info.block_count, Some(28));
+        assert_eq!(info.context_length, Some(32_768));
+        assert!(!info.has_recurrent_state);
+    }
+
+    #[test]
+    fn rejects_oversized_gguf_string_array_without_panicking() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&8u32.to_le_bytes()); // STRING elem_type
+        payload.extend_from_slice(&512_001u64.to_le_bytes()); // exceeds 512_000 bound
+        let mut reader = BufReader::new(std::io::Cursor::new(payload));
+        let err = skip_gguf_value(&mut reader, 3, 9).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn extracts_scalar_attention_dimensions_and_embedding_length_from_gguf() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("Qwen2.5-7B-Q4_K_M.gguf");
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes()); // v3
+        buf.extend_from_slice(&339u64.to_le_bytes()); // tensor_count
+        buf.extend_from_slice(&8u64.to_le_bytes()); // kv_count
+
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+        let push_u32_kv = |b: &mut Vec<u8>, key: &str, val: u32| {
+            push_str(b, key);
+            b.extend_from_slice(&4u32.to_le_bytes());
+            b.extend_from_slice(&val.to_le_bytes());
+        };
+
+        push_str(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, "qwen2");
+
+        push_u32_kv(&mut buf, "qwen2.block_count", 28);
+        push_u32_kv(&mut buf, "qwen2.context_length", 32_768);
+        push_u32_kv(&mut buf, "qwen2.embedding_length", 3_584);
+        push_u32_kv(&mut buf, "qwen2.attention.head_count", 28);
+        push_u32_kv(&mut buf, "qwen2.attention.head_count_kv", 4);
+        push_u32_kv(&mut buf, "qwen2.attention.key_length", 128);
+        push_u32_kv(&mut buf, "qwen2.attention.value_length", 128);
+
+        std::fs::write(&file, &buf).unwrap();
+        let info = inspect_gguf_file(&file).unwrap();
+        assert!(info.valid);
+        assert_eq!(info.architecture.as_deref(), Some("qwen2"));
+        assert_eq!(info.block_count, Some(28));
+        assert_eq!(info.context_length, Some(32_768));
+        assert_eq!(info.embedding_length, Some(3_584));
+        assert_eq!(info.attention_head_count, Some(28));
+        assert_eq!(info.attention_head_count_kv, Some(4));
+        assert_eq!(info.attention_key_length, Some(128));
+        assert_eq!(info.attention_value_length, Some(128));
+    }
+
+    #[test]
+    fn extracts_per_layer_array_head_count_kv_and_tolerates_truncated_headers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("Hybrid-GQA-Q4_K_M.gguf");
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes()); // v3
+        buf.extend_from_slice(&64u64.to_le_bytes()); // tensor_count
+        buf.extend_from_slice(&5u64.to_le_bytes()); // kv_count
+
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+
+        // 1. general.architecture = "jamba"
+        push_str(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, "jamba");
+
+        // 2. jamba.block_count = 8
+        push_str(&mut buf, "jamba.block_count");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&8u32.to_le_bytes());
+
+        // 3. jamba.attention.head_count_kv = [0, 0, 0, 8, 0, 0, 0, 8] (type 9 = ARRAY of u32)
+        push_str(&mut buf, "jamba.attention.head_count_kv");
+        buf.extend_from_slice(&9u32.to_le_bytes()); // ARRAY
+        buf.extend_from_slice(&4u32.to_le_bytes()); // elem_type = u32
+        buf.extend_from_slice(&8u64.to_le_bytes()); // len = 8
+        for &v in &[0u32, 0, 0, 8, 0, 0, 0, 8] {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+
+        // 4. Subsequent keys must remain stream-aligned after reading the array
+        push_str(&mut buf, "jamba.attention.head_count");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&32u32.to_le_bytes());
+
+        // 5. jamba.embedding_length = 4096
+        push_str(&mut buf, "jamba.embedding_length");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&4_096u32.to_le_bytes());
+
+        std::fs::write(&file, &buf).unwrap();
+        let info = inspect_gguf_file(&file).unwrap();
+        assert!(info.valid);
+        assert!(info.has_recurrent_state);
+        assert_eq!(info.block_count, Some(8));
+        assert_eq!(info.attention_head_count_kv, Some(2));
+        assert_eq!(info.attention_head_count, Some(32));
+        assert_eq!(info.embedding_length, Some(4_096));
+
+        // Truncated header mid-KV must remain non-fatal and preserve already parsed fields
+        let trunc_file = tmp.path().join("Truncated-Q4_K_M.gguf");
+        let trunc_len = buf.len() - 6;
+        std::fs::write(&trunc_file, &buf[..trunc_len]).unwrap();
+        let trunc_info = inspect_gguf_file(&trunc_file).unwrap();
+        assert!(trunc_info.valid);
+        assert_eq!(trunc_info.attention_head_count_kv, Some(2));
+        assert_eq!(trunc_info.attention_head_count, Some(32));
+        assert_eq!(trunc_info.embedding_length, None);
+    }
+
+    #[test]
     fn ensures_fyby_identity_and_dedication_in_both_languages_without_duplication() {
-        let fa_default = ensure_fyby_identity_in_system_prompt(LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT, "fa");
+        let fa_default =
+            ensure_fyby_identity_in_system_prompt(LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT, "fa");
         assert!(fa_default.contains(FYBY_INTRO_FA));
         assert!(fa_default.contains("شهاب محی"));
         assert!(fa_default.contains("Shahab Mohi"));
@@ -825,12 +1256,15 @@ mod tests {
             assert_eq!(fa_upgraded, DEFAULT_FARSI_SYSTEM_PROMPT);
         }
 
-        let en_default = ensure_fyby_identity_in_system_prompt(LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT, "en");
+        let en_default =
+            ensure_fyby_identity_in_system_prompt(LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT, "en");
         assert!(en_default.contains(FYBY_INTRO_EN));
         assert!(en_default.contains("Abdolhamid Badi'ol-Zamani Kordestani"));
         assert!(en_default.contains("FYBY app environment"));
         assert!(en_default.contains("Active app language: English (EN)"));
-        assert!(en_default.contains("never mention, question, or adopt any underlying base-model name"));
+        assert!(
+            en_default.contains("never mention, question, or adopt any underlying base-model name")
+        );
         assert!(!en_default.to_lowercase().contains("mohsen"));
 
         let custom_en = ensure_fyby_identity_in_system_prompt("You are a Rust expert.", "en");

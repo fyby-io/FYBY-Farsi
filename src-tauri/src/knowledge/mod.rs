@@ -13,6 +13,8 @@ use crate::normalization::{normalize_for_fts_index, normalize_persian_preserve_z
 
 /// Safety limits for zero-embedding local document ingestion.
 pub const MAX_KNOWLEDGE_FILE_BYTES: u64 = 15 * 1024 * 1024; // 15 MiB per file
+/// Hard cap on decompressed `word/document.xml` bytes to defeat ZIP-bomb OOM DoS attacks.
+pub const MAX_DOCX_XML_BYTES: usize = 32 * 1024 * 1024; // 32 MiB decompressed XML
 pub const MAX_FOLDER_DOCUMENTS: usize = 400;
 pub const MAX_FOLDER_DEPTH: usize = 8;
 const TARGET_SECTION_CHARS: usize = 1600;
@@ -51,20 +53,126 @@ const TEXT_CODE_EXTS: &[&str] = &[
 ];
 
 const PERSIAN_STOPWORDS: &[&str] = &[
-    "از", "در", "به", "با", "که", "را", "این", "آن", "ان", "برای", "براي", "است", "هست",
-    "نیست", "می", "های", "ها", "یک", "چه", "چرا", "چگونه", "آیا", "ایا", "توضیح", "بده",
-    "کن", "کنید", "شد", "شده", "شود", "بود", "باشد", "دارد", "دارند", "هم", "یا", "اما",
-    "اگر", "تا", "بر", "پس", "من", "تو", "او", "ما", "شما", "آنها", "انها", "خود", "همه",
-    "فقط", "خیلی", "بیشتر", "درباره", "مورد", "لطفا", "سلام", "میشه", "میشود", "بگو",
-    "بنویس", "خلاصه", "فایل", "سند", "اسناد",
+    "از",
+    "در",
+    "به",
+    "با",
+    "که",
+    "را",
+    "این",
+    "آن",
+    "ان",
+    "برای",
+    "براي",
+    "است",
+    "هست",
+    "نیست",
+    "می",
+    "های",
+    "ها",
+    "یک",
+    "چه",
+    "چرا",
+    "چگونه",
+    "آیا",
+    "ایا",
+    "توضیح",
+    "بده",
+    "کن",
+    "کنید",
+    "شد",
+    "شده",
+    "شود",
+    "بود",
+    "باشد",
+    "دارد",
+    "دارند",
+    "هم",
+    "یا",
+    "اما",
+    "اگر",
+    "تا",
+    "بر",
+    "پس",
+    "من",
+    "تو",
+    "او",
+    "ما",
+    "شما",
+    "آنها",
+    "انها",
+    "خود",
+    "همه",
+    "فقط",
+    "خیلی",
+    "بیشتر",
+    "درباره",
+    "مورد",
+    "لطفا",
+    "سلام",
+    "میشه",
+    "میشود",
+    "بگو",
+    "بنویس",
+    "خلاصه",
+    "فایل",
+    "سند",
+    "اسناد",
 ];
 
 const ENGLISH_STOPWORDS: &[&str] = &[
-    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
-    "had", "not", "but", "what", "how", "why", "when", "where", "who", "which", "about", "into",
-    "your", "our", "their", "there", "here", "can", "could", "would", "should", "will", "just",
-    "please", "explain", "tell", "describe", "summarize", "summary", "give", "show", "find",
-    "does", "did", "file", "files", "document", "documents", "folder", "page",
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "from",
+    "are",
+    "was",
+    "were",
+    "have",
+    "has",
+    "had",
+    "not",
+    "but",
+    "what",
+    "how",
+    "why",
+    "when",
+    "where",
+    "who",
+    "which",
+    "about",
+    "into",
+    "your",
+    "our",
+    "their",
+    "there",
+    "here",
+    "can",
+    "could",
+    "would",
+    "should",
+    "will",
+    "just",
+    "please",
+    "explain",
+    "tell",
+    "describe",
+    "summarize",
+    "summary",
+    "give",
+    "show",
+    "find",
+    "does",
+    "did",
+    "file",
+    "files",
+    "document",
+    "documents",
+    "folder",
+    "page",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,11 +405,119 @@ fn decode_utf8_text(bytes: &[u8]) -> Result<String, AppError> {
     Ok(normalize_persian_preserve_zwnj(cleaned))
 }
 
-fn extract_pdf_sections(bytes: &[u8]) -> Result<Vec<ExtractedSection>, AppError> {
+/// Reserves ~30% of the active model context window for inline document injection
+/// or grounded local knowledge (clamped to 1,600..10,000 tokens).
+pub fn inline_knowledge_token_budget(ctx_limit: usize) -> usize {
+    ((ctx_limit * 30) / 100).clamp(1600, 10000)
+}
+
+/// Extracts structured sections from raw PDF or DOCX bytes uploaded directly in chat.
+/// Enforces `MAX_KNOWLEDGE_FILE_BYTES`, preserves Persian ZWNJ normalization, and catches panics.
+pub fn extract_chat_document_from_bytes(
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<ExtractedDocument, AppError> {
+    let clean_name = Path::new(file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("document")
+        .trim()
+        .to_string();
+    let display_name = if clean_name.is_empty() {
+        "document".to_string()
+    } else {
+        clean_name
+    };
+
+    let size_bytes = bytes.len() as u64;
+    if size_bytes == 0 {
+        return Err(AppError::InvalidInput(format!(
+            "DOCUMENT_EMPTY: فایل «{display_name}» خالی است."
+        )));
+    }
+    if size_bytes > MAX_KNOWLEDGE_FILE_BYTES {
+        return Err(AppError::InvalidInput(format!(
+            "DOCUMENT_TOO_LARGE: حجم فایل «{display_name}» بیش از حد مجاز ۱۵ مگابایت است."
+        )));
+    }
+
+    let file_kind = classify_file_kind(Path::new(&display_name))
+        .filter(|k| matches!(*k, "pdf" | "docx"))
+        .ok_or_else(|| {
+            AppError::InvalidInput(format!(
+                "DOCUMENT_UNSUPPORTED: فرمت فایل پشتیبانی نمی‌شود: {display_name}"
+            ))
+        })?;
+
+    let sections = match file_kind {
+        "pdf" => extract_pdf_sections(bytes)?,
+        "docx" => extract_docx_sections(bytes)?,
+        _ => unreachable!(),
+    };
+
+    if sections.is_empty() {
+        if file_kind == "pdf" {
+            return Err(AppError::InvalidInput(format!(
+                "PDF_SCANNED_OR_EMPTY: متن قابل خواندنی در فایل «{display_name}» یافت نشد (در صورت اسکن تصویری بودن PDF، تصویر صفحات آن را در گفت‌وگو پیوست کنید)."
+            )));
+        }
+        return Err(AppError::InvalidInput(format!(
+            "DOCUMENT_EMPTY: متن قابل خواندنی در فایل «{display_name}» یافت نشد."
+        )));
+    }
+
+    let char_count = sections.iter().map(|s| s.char_count).sum();
+    let content_hash = sha256_hex(bytes);
+    let modified_ms = chrono::Utc::now().timestamp_millis();
+
+    Ok(ExtractedDocument {
+        file_name: display_name.clone(),
+        relative_path: display_name.clone(),
+        source_path: format!("chat-upload://{content_hash}/{display_name}"),
+        file_kind: file_kind.to_string(),
+        size_bytes,
+        modified_ms,
+        content_hash,
+        char_count,
+        sections,
+    })
+}
+
+/// Renders an extracted document's sections into clean normalized full text for inline prompt injection.
+pub fn render_extracted_document_text(doc: &ExtractedDocument) -> String {
+    let mut parts = Vec::with_capacity(doc.sections.len());
+    for sec in &doc.sections {
+        let heading = sec.heading.trim();
+        if heading.is_empty() || heading == "Document" {
+            parts.push(sec.content.clone());
+        } else {
+            parts.push(format!("### {heading}\n{}", sec.content));
+        }
+    }
+    parts.join("\n\n")
+}
+
+pub fn extract_pdf_sections(bytes: &[u8]) -> Result<Vec<ExtractedSection>, AppError> {
     let owned = bytes.to_vec();
     let extracted = std::panic::catch_unwind(move || pdf_extract::extract_text_from_mem(&owned))
-        .map_err(|_| AppError::InvalidInput("خطای داخلی هنگام خواندن ساختار PDF.".into()))?
-        .map_err(|e| AppError::InvalidInput(format!("استخراج متن PDF ناموفق بود: {e}")))?;
+        .map_err(|_| {
+            AppError::InvalidInput("PDF_CORRUPT: خطای داخلی هنگام خواندن ساختار PDF.".into())
+        })?
+        .map_err(|e| {
+            let err_str = e.to_string();
+            let lower = err_str.to_ascii_lowercase();
+            if lower.contains("encrypt") || lower.contains("password") || lower.contains("decrypt")
+            {
+                AppError::InvalidInput(
+                    "PDF_ENCRYPTED: این فایل PDF رمزگذاری‌شده است و امکان استخراج متن آن وجود ندارد."
+                        .into(),
+                )
+            } else {
+                AppError::InvalidInput(format!(
+                    "PDF_EXTRACT_FAILED: استخراج متن PDF ناموفق بود: {err_str}"
+                ))
+            }
+        })?;
 
     let normalized = normalize_persian_preserve_zwnj(&extracted);
     let mut out = Vec::new();
@@ -341,15 +557,26 @@ pub fn extract_docx_sections(bytes: &[u8]) -> Result<Vec<ExtractedSection>, AppE
     let mut archive = zip::ZipArchive::new(cursor)
         .map_err(|e| AppError::InvalidInput(format!("فایل DOCX نامعتبر است: {e}")))?;
 
-    let mut xml = String::new();
-    {
-        let mut doc_entry = archive.by_name("word/document.xml").map_err(|_| {
+    let xml = {
+        let doc_entry = archive.by_name("word/document.xml").map_err(|_| {
             AppError::InvalidInput("ساختار word/document.xml در فایل DOCX یافت نشد.".into())
         })?;
+        // Read with a strict decompressed byte cap rather than trusting ZIP header `size()`
+        // so crafted ZIP bombs cannot expand into multi-GB allocations.
+        let mut xml_bytes = Vec::new();
         doc_entry
-            .read_to_string(&mut xml)
+            .take((MAX_DOCX_XML_BYTES as u64) + 1)
+            .read_to_end(&mut xml_bytes)
             .map_err(|e| AppError::InvalidInput(format!("خواندن متن DOCX ناموفق بود: {e}")))?;
-    }
+        if xml_bytes.len() > MAX_DOCX_XML_BYTES {
+            return Err(AppError::InvalidInput(
+                "DOCUMENT_TOO_LARGE: حجم متن استخراج‌شده فایل DOCX بیش از حد مجاز ۳۲ مگابایت است."
+                    .into(),
+            ));
+        }
+        String::from_utf8(xml_bytes)
+            .map_err(|e| AppError::InvalidInput(format!("خواندن متن DOCX ناموفق بود: {e}")))?
+    };
 
     let paragraphs = parse_docx_paragraphs(&xml);
     if paragraphs.is_empty() {
@@ -443,7 +670,10 @@ fn find_xml_open_tag(haystack: &str, tag: &str) -> Option<usize> {
         let abs = offset + pos;
         let next_idx = abs + needle.len();
         let next_ch = haystack[next_idx..].chars().next();
-        if matches!(next_ch, Some(' ') | Some('>') | Some('/') | Some('\t') | Some('\n') | Some('\r')) {
+        if matches!(
+            next_ch,
+            Some(' ') | Some('>') | Some('/') | Some('\t') | Some('\n') | Some('\r')
+        ) {
             return Some(abs);
         }
         offset = next_idx;
@@ -470,8 +700,8 @@ fn extract_docx_runs_text(p_body: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'<' {
             let tail = &p_body[i..];
-            if tail.starts_with("<w:t") {
-                let next_ch = tail[4..].chars().next();
+            if let Some(after_tag) = tail.strip_prefix("<w:t") {
+                let next_ch = after_tag.chars().next();
                 if matches!(next_ch, Some('>') | Some(' ')) {
                     if let Some(gt) = tail.find('>') {
                         let content_start = i + gt + 1;
@@ -517,7 +747,9 @@ fn decode_xml_entities(input: &str) -> String {
                         "apos" => Some('\''),
                         "nbsp" => Some(' '),
                         e if e.starts_with("#x") || e.starts_with("#X") => {
-                            u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32)
+                            u32::from_str_radix(&e[2..], 16)
+                                .ok()
+                                .and_then(char::from_u32)
                         }
                         e if e.starts_with('#') => {
                             e[1..].parse::<u32>().ok().and_then(char::from_u32)
@@ -907,7 +1139,7 @@ pub fn build_knowledge_bm25_query(raw_query: &str) -> Option<String> {
     }
 
     // Prioritize longer, more informative domain terms while preserving order up to 14 terms
-    keywords.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()));
+    keywords.sort_by_key(|b| std::cmp::Reverse(b.chars().count()));
     keywords.truncate(14);
 
     let clauses: Vec<String> = keywords
@@ -929,6 +1161,25 @@ pub fn build_knowledge_grounding(
     recent_user_hint: Option<&str>,
     ctx_limit: usize,
 ) -> Result<Option<KnowledgeGroundingContext>, AppError> {
+    build_knowledge_grounding_with_budget(
+        db,
+        collection_id,
+        user_query,
+        recent_user_hint,
+        inline_knowledge_token_budget(ctx_limit),
+    )
+}
+
+/// Same as [`build_knowledge_grounding`], but accepts an explicit `token_budget` directly
+/// so dual-source grounding (permanent KB + ephemeral chat docs) can split the budget cleanly
+/// without exceeding small context windows (e.g., 4K).
+pub fn build_knowledge_grounding_with_budget(
+    db: &Database,
+    collection_id: &str,
+    user_query: &str,
+    recent_user_hint: Option<&str>,
+    token_budget: usize,
+) -> Result<Option<KnowledgeGroundingContext>, AppError> {
     let Some(collection) = db.get_knowledge_collection(collection_id)? else {
         return Ok(None);
     };
@@ -937,12 +1188,8 @@ pub fn build_knowledge_grounding(
         return Ok(None);
     }
 
-    // Reserve ~30% of context window for grounded local knowledge (1600..10000 tokens)
-    let token_budget = ((ctx_limit * 30) / 100).clamp(1600, 10000);
-    let est_full_tokens: usize = docs
-        .iter()
-        .map(|d| (d.char_count / 2).max(16) + 24)
-        .sum();
+    let token_budget = token_budget.max(256);
+    let est_full_tokens: usize = docs.iter().map(|d| (d.char_count / 2).max(16) + 24).sum();
 
     let mut prompt_block = String::new();
     prompt_block.push_str("\n\n<local_knowledge collection=\"");
@@ -1090,10 +1337,7 @@ pub fn build_knowledge_grounding(
         let Some((_, heading, content)) = db.get_adjacent_knowledge_section(&doc.id, 0)? else {
             continue;
         };
-        let entry = format!(
-            "### [{} · {}]\n{}\n\n",
-            doc.relative_path, heading, content
-        );
+        let entry = format!("### [{} · {}]\n{}\n\n", doc.relative_path, heading, content);
         let entry_tokens = estimate_persian_tokens(&entry);
         if used_tokens + entry_tokens > token_budget && !citations.is_empty() {
             break;
@@ -1179,5 +1423,38 @@ mod tests {
         assert!(q.contains("\"معماری\"*"));
         assert!(q.contains("\"rust\"*"));
         assert!(!q.contains("\"درباره\"*"));
+    }
+
+    #[test]
+    fn rejects_docx_zip_bomb_exceeding_decompressed_xml_cap() {
+        let mut buf = Vec::new();
+        {
+            let mut zip_w = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip_w.start_file("word/document.xml", opts).unwrap();
+            zip_w
+                .write_all(b"<w:document><w:body><w:p><w:r><w:t>")
+                .unwrap();
+            // Highly compressible 33 MiB payload compresses to ~33 KiB on disk
+            let chunk = vec![b'A'; 1024 * 1024];
+            for _ in 0..33 {
+                zip_w.write_all(&chunk).unwrap();
+            }
+            zip_w
+                .write_all(b"</w:t></w:r></w:p></w:body></w:document>")
+                .unwrap();
+            zip_w.finish().unwrap();
+        }
+        assert!(
+            (buf.len() as u64) < MAX_KNOWLEDGE_FILE_BYTES,
+            "compressed test zip bomb should be well under 15 MiB"
+        );
+        let err = extract_docx_sections(&buf)
+            .expect_err("DOCX expanding past MAX_DOCX_XML_BYTES must be rejected");
+        assert!(
+            err.to_string().contains("DOCUMENT_TOO_LARGE"),
+            "unexpected error: {err}"
+        );
     }
 }

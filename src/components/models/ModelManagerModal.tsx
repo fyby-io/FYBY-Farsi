@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-
-import { PackCheckbox } from '@/components/dialogs/PackFormControls';
-import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
+import { useEffect, useRef, useState } from 'react';
 import { DialogTabs } from '@/components/dialogs/DialogTabs';
+import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
+import { PackCheckbox } from '@/components/dialogs/PackFormControls';
 import { StudioDialog, useDialogPresence } from '@/components/dialogs/StudioDialog';
 import { useDialogCopy } from '@/components/dialogs/useDialogCopy';
 import {
@@ -11,7 +10,6 @@ import {
   CopyIcon,
   DownloadIcon,
   EditIcon,
-  LachakCorner,
   PackArtwork,
   PlusIcon,
   RefreshIcon,
@@ -23,7 +21,6 @@ import {
 import { WoolSurface } from '@/components/materials/WoolSurface';
 import { getDict } from '@/lib/i18n';
 import { formatBytes, formatDigits, formatEta, formatSpeed } from '@/lib/persian';
-import { isImeComposing } from '@/lib/shortcuts';
 import { isTauriRuntime } from '@/lib/tauri';
 import type { ModelProfile } from '@/lib/types';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
@@ -31,9 +28,13 @@ import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import { CustomProfileForm } from './CustomProfileForm';
+import {
+  type CatalogueSourceFilter,
+  getGpuFitTier,
+  HfCatalogueSection,
+} from './HfCatalogueSection';
 
 type TabKey = 'installed' | 'catalog' | 'custom';
-type GpuFitTier = 'full' | 'partial' | 'cpu';
 
 function getBackendBadgeMeta(backend: string): { label: string; pillClass: string } {
   const normalized = backend.trim().toLowerCase();
@@ -49,12 +50,6 @@ function getBackendBadgeMeta(backend: string): { label: string; pillClass: strin
     default:
       return { label: normalized.toUpperCase() || 'CPU', pillClass: 'fyby-teal-pill' };
   }
-}
-
-function getGpuFitTier(gpuVramMb: number, minVramMb: number): GpuFitTier {
-  if (gpuVramMb >= minVramMb) return 'full';
-  if (gpuVramMb > 0) return 'partial';
-  return 'cpu';
 }
 
 export function ModelManagerModal() {
@@ -84,11 +79,10 @@ export function ModelManagerModal() {
   const stopModel = useModelStore((s) => s.stopModel);
   const deleteProfile = useModelStore((s) => s.deleteProfile);
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
 
   const [tab, setTab] = useState<TabKey>('installed');
+  const [catalogueSource, setCatalogueSource] = useState<CatalogueSourceFilter>('curated');
   const [editingProfile, setEditingProfile] = useState<ModelProfile | null>(null);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [logsCopied, setLogsCopied] = useState(false);
@@ -103,11 +97,6 @@ export function ModelManagerModal() {
   const dict = getDict(locale);
   const isEn = locale === 'en';
 
-  useLayoutEffect(() => {
-    dialogRef.current = anchorRef.current?.closest('dialog') ?? null;
-  }, [present]);
-
-  useModalFocusTrap(dialogRef, isOpen, { restoreFocus: false });
   useModalFocusTrap(deleteDialogRef, isOpen && deleteTarget !== null);
 
   // Refresh sidecar status & partial .part downloads whenever the modal opens
@@ -117,36 +106,6 @@ export function ModelManagerModal() {
     void refreshPartialDownloads();
   }, [isOpen, refreshPartialDownloads, refreshSidecar]);
 
-  // Intercept Escape for nested sub-views (delete dialog / editingProfile) & IME guard
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (isImeComposing(e)) {
-        e.stopPropagation();
-        return;
-      }
-      if (useSettingsStore.getState().confirmDialog) return;
-      if (deleteTarget) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!deleting) {
-          setDeleteTarget(null);
-          setDeleteDiskFile(false);
-        }
-        return;
-      }
-      if (editingProfile) {
-        e.preventDefault();
-        e.stopPropagation();
-        setEditingProfile(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [deleteTarget, deleting, editingProfile, isOpen]);
-
   const closeModal = () => {
     setEditingProfile(null);
     setDeleteTarget(null);
@@ -155,8 +114,6 @@ export function ModelManagerModal() {
   };
 
   const handleDismiss = () => {
-    const state = useSettingsStore.getState();
-    if (state.confirmDialog || state.commandPaletteOpen) return;
     if (deleteTarget) {
       if (!deleting) {
         setDeleteTarget(null);
@@ -176,9 +133,7 @@ export function ModelManagerModal() {
   const isMac = hardware?.os === 'macos';
   const isAppleGpu = hardware?.primaryGpu?.vendor === 'apple';
   const llamaBinName = isMac ? 'llama-server' : 'llama-server.exe';
-  const sidecarScriptName = isMac
-    ? 'scripts/fetch-sidecars.sh'
-    : 'scripts/fetch-sidecars.ps1';
+  const sidecarScriptName = isMac ? 'scripts/fetch-sidecars.sh' : 'scripts/fetch-sidecars.ps1';
   const gpuVram = hardware?.primaryGpu?.vramTotalMb ?? 0;
   const gpuVramGb = gpuVram > 0 ? (gpuVram / 1024).toFixed(1) : null;
   const ramGb = hardware ? Math.round(hardware.ramTotalMb / 1024) : null;
@@ -190,9 +145,7 @@ export function ModelManagerModal() {
   const recommendedBackendBadge = hardware
     ? getBackendBadgeMeta(hardware.recommendedBackend)
     : null;
-  const verifiedBackendBadge = verifiedBackend
-    ? getBackendBadgeMeta(verifiedBackend)
-    : null;
+  const verifiedBackendBadge = verifiedBackend ? getBackendBadgeMeta(verifiedBackend) : null;
 
   const totalPartialBytes = partialDownloads.reduce((sum, item) => sum + item.bytes, 0);
   const hasActiveDownloads = Object.keys(downloads).length > 0;
@@ -237,10 +190,7 @@ export function ModelManagerModal() {
 
     if (confirmBeforeDelete && stalePartials.length > 0) {
       requestConfirm({
-        title: copy(
-          'پاک‌سازی دانلودهای نیمه‌تمام (.part)؟',
-          'Clean Incomplete Downloads (.part)?',
-        ),
+        title: copy('پاک‌سازی دانلودهای نیمه‌تمام (.part)؟', 'Clean Incomplete Downloads (.part)?'),
         description: copy(
           `این کار ${formatBytes(totalPartialBytes, locale, numerals)} از فایل‌های نیمه‌تمام دانلود را حذف می‌کند. مدل‌های کامل دست‌نخورده می‌مانند.`,
           `This deletes ${formatBytes(totalPartialBytes, locale, numerals)} of paused/incomplete download fragments. Completed models are untouched.`,
@@ -259,22 +209,31 @@ export function ModelManagerModal() {
     <StudioDialog
       titleId="fyby-models-modal-title"
       width="wide"
+      trapFocus
+      guardOverlayDismiss
+      guardImeEscape
+      cornerOrnamentSize={32}
+      onEscapeCapture={(e) => {
+        if (useSettingsStore.getState().confirmDialog) return;
+        if (deleteTarget) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!deleting) {
+            setDeleteTarget(null);
+            setDeleteDiskFile(false);
+          }
+          return;
+        }
+        if (editingProfile) {
+          e.preventDefault();
+          e.stopPropagation();
+          setEditingProfile(null);
+        }
+      }}
       onDismiss={handleDismiss}
     >
-      <LachakCorner
-        className="pointer-events-none absolute start-2.5 top-2.5 text-gold/35 rtl:-scale-x-100"
-        size={32}
-      />
-      <LachakCorner
-        className="pointer-events-none absolute end-2.5 top-2.5 text-gold/35 ltr:-scale-x-100"
-        size={32}
-      />
-
       {/* Modal Header */}
-      <div
-        ref={anchorRef}
-        className="fyby-dialog-heading relative flex items-start justify-between gap-4 px-6 py-4.5"
-      >
+      <div className="fyby-dialog-heading relative flex items-start justify-between gap-4 px-6 py-4.5">
         <div className="flex min-w-0 items-center gap-3.5">
           <PackArtwork name="models" size={48} framed rounded="2xl" />
           <div className="min-w-0">
@@ -378,8 +337,7 @@ export function ModelManagerModal() {
             label: (
               <>
                 <ShamsehIcon size={16} />
-                {copy('نصب‌شده', 'Installed')}{' '}
-                <span>{formatDigits(profiles.length, numerals)}</span>
+                {copy('نصب‌شده', 'Installed')} <span>{formatDigits(profiles.length, numerals)}</span>
               </>
             ),
           },
@@ -409,6 +367,7 @@ export function ModelManagerModal() {
         role="tabpanel"
         id="fyby-model-tabs-panel"
         aria-labelledby={`fyby-model-tabs-${editingProfile ? 'custom' : tab}`}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable tabpanel needs keyboard focus for scrolling
         tabIndex={0}
         className="flex-1 overflow-y-auto bg-canvas/40 p-6"
       >
@@ -431,10 +390,7 @@ export function ModelManagerModal() {
                 {copy('بازگشت به فهرست', 'Back to list')}
               </button>
             </div>
-            <CustomProfileForm
-              existing={editingProfile}
-              onDone={() => setEditingProfile(null)}
-            />
+            <CustomProfileForm existing={editingProfile} onDone={() => setEditingProfile(null)} />
           </div>
         ) : tab === 'custom' ? (
           <div className="fyby-enter">
@@ -515,17 +471,11 @@ export function ModelManagerModal() {
                     {isEn ? (
                       <>
                         Run{' '}
-                        <code
-                          dir="ltr"
-                          className="bidi-ltr-isolate font-mono text-gold-bright"
-                        >
+                        <code dir="ltr" className="bidi-ltr-isolate font-mono text-gold-bright">
                           {sidecarScriptName}
                         </code>{' '}
                         or point to your local{' '}
-                        <code
-                          dir="ltr"
-                          className="bidi-ltr-isolate font-mono text-gold-bright"
-                        >
+                        <code dir="ltr" className="bidi-ltr-isolate font-mono text-gold-bright">
                           {llamaBinName}
                         </code>{' '}
                         in Settings → Hardware before loading GGUF models.
@@ -533,17 +483,11 @@ export function ModelManagerModal() {
                     ) : (
                       <>
                         پیش از بارگذاری مدل‌های GGUF، اسکریپت{' '}
-                        <code
-                          dir="ltr"
-                          className="bidi-ltr-isolate font-mono text-gold-bright"
-                        >
+                        <code dir="ltr" className="bidi-ltr-isolate font-mono text-gold-bright">
                           {sidecarScriptName}
                         </code>{' '}
                         را اجرا کنید یا مسیر{' '}
-                        <code
-                          dir="ltr"
-                          className="bidi-ltr-isolate font-mono text-gold-bright"
-                        >
+                        <code dir="ltr" className="bidi-ltr-isolate font-mono text-gold-bright">
                           {llamaBinName}
                         </code>{' '}
                         را در «تنظیمات ← سخت‌افزار» مشخص نمایید.
@@ -567,9 +511,7 @@ export function ModelManagerModal() {
                       }`}
                     />
                     <span className="font-bold text-ink-primary">
-                      {sidecar?.running
-                        ? sidecar.modelName ?? dict.readyLocal
-                        : dict.sidecarLogs}
+                      {sidecar?.running ? (sidecar.modelName ?? dict.readyLocal) : dict.sidecarLogs}
                     </span>
                     {verifiedBackendBadge && (
                       <span
@@ -678,9 +620,7 @@ export function ModelManagerModal() {
                 className="fyby-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border-gold-hairline/70 p-3.5 text-xs"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-ink-primary">
-                    {dict.partialDownloads}
-                  </div>
+                  <div className="font-semibold text-ink-primary">{dict.partialDownloads}</div>
                   <p className="fyby-tabular-nums mt-0.5 text-ui-11 text-ink-secondary">
                     {isEn
                       ? `${formatDigits(stalePartials.length, numerals)} resumable partial file(s) (${formatBytes(totalPartialBytes, locale, numerals)}). Resume from Catalogue or clean to free disk space.`
@@ -713,10 +653,7 @@ export function ModelManagerModal() {
                   className="mx-auto mb-4"
                 />
                 <p className="brand-heading text-sm font-bold text-ink-primary">
-                  {copy(
-                    'هنوز مدلی روی سیستم ثبت نشده است',
-                    'Your model library is empty',
-                  )}
+                  {copy('هنوز مدلی روی سیستم ثبت نشده است', 'Your model library is empty')}
                 </p>
                 <p className="mx-auto mt-1.5 max-w-md text-xs leading-6 text-ink-secondary">
                   {copy(
@@ -745,17 +682,14 @@ export function ModelManagerModal() {
               </div>
             ) : (
               profiles.map((profile) => {
-                const isActive =
-                  sidecar?.running && sidecar.modelProfileId === profile.id;
+                const isActive = sidecar?.running && sidecar.modelProfileId === profile.id;
                 const isLoading = loadingModelId === profile.id;
 
                 return (
                   <div
                     key={profile.id}
                     className={`fyby-card relative overflow-hidden rounded-2xl p-4.5 transition-[border-color,box-shadow] duration-200 ${
-                      isActive
-                        ? 'border-turquoise-bright/70 ring-1 ring-turquoise-bright/20'
-                        : ''
+                      isActive ? 'border-turquoise-bright/70 ring-1 ring-turquoise-bright/20' : ''
                     }`}
                   >
                     {isActive && (
@@ -781,9 +715,7 @@ export function ModelManagerModal() {
                               <span className="fb-stream-dot h-1.5 w-1.5 rounded-full bg-turquoise-bright" />
                               <span>
                                 {copy('در حال اجرا', 'Running')}
-                                {verifiedBackend
-                                  ? ` (${verifiedBackend.toUpperCase()})`
-                                  : ''}
+                                {verifiedBackend ? ` (${verifiedBackend.toUpperCase()})` : ''}
                               </span>
                             </span>
                           )}
@@ -826,9 +758,7 @@ export function ModelManagerModal() {
                         {/* Telemetry chips */}
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-ui-11">
                           <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-ink-secondary">
-                            <span className="text-ink-muted">
-                              {copy('زمینه:', 'Context')}
-                            </span>
+                            <span className="text-ink-muted">{copy('زمینه:', 'Context')}</span>
                             <span className="font-semibold text-ink-primary">
                               {formatDigits(profile.ctxSize, numerals)}
                             </span>
@@ -859,9 +789,7 @@ export function ModelManagerModal() {
                             className="inline-flex items-center gap-1.5 rounded-xl border border-ruby-bright/60 bg-ruby-soft px-3.5 py-2 text-xs font-semibold text-ink-primary transition-[transform,background-color,border-color,color] duration-150 hover:border-gold-hairline hover:bg-ruby hover:text-ink-on-accent active:scale-[0.98]"
                           >
                             <StopIcon size={13} />
-                            <span>
-                              {copy('توقف و آزادسازی VRAM', 'Stop & release VRAM')}
-                            </span>
+                            <span>{copy('توقف و آزادسازی VRAM', 'Stop & release VRAM')}</span>
                           </button>
                         ) : (
                           <button
@@ -931,13 +859,21 @@ export function ModelManagerModal() {
               </div>
             )}
 
-            {catalog.length === 0 && (
+            <HfCatalogueSection
+              sourceFilter={catalogueSource}
+              onSourceFilterChange={setCatalogueSource}
+              gpuVram={gpuVram}
+              profiles={profiles}
+              downloads={downloads}
+              partialDownloads={partialDownloads}
+              onOpenHfSettings={() => openSettingsTab('hardware')}
+              onViewInstalled={() => setTab('installed')}
+            />
+
+            {catalogueSource === 'curated' && catalog.length === 0 && (
               <div className="fyby-card space-y-3 rounded-2xl p-5 text-center">
                 <p className="brand-heading font-semibold text-ink-primary">
-                  {copy(
-                    'فهرست مدل‌ها در دسترس نیست.',
-                    'The model catalogue is unavailable.',
-                  )}
+                  {copy('فهرست مدل‌ها در دسترس نیست.', 'The model catalogue is unavailable.')}
                 </p>
                 <button
                   type="button"
@@ -949,239 +885,229 @@ export function ModelManagerModal() {
               </div>
             )}
 
-            {catalog.map((item) => {
-              const dl = downloads[item.id];
-              const alreadyInstalled = profiles.some((p) => p.catalogId === item.id);
-              const partialFile = !alreadyInstalled
-                ? partialDownloads.find(
-                    (p) =>
-                      p.filename === `${item.filename}.part` ||
-                      p.filename.startsWith(item.filename),
-                  )
-                : undefined;
-              const fitTier = getGpuFitTier(gpuVram, item.minVramMb);
-              const minVramGb = Math.max(1, Math.round(item.minVramMb / 1024));
-              const recRamGb = Math.max(1, Math.round(item.recommendedRamMb / 1024));
-              const clampedPercent = dl ? Math.min(100, Math.max(0, dl.percent)) : 0;
+            {catalogueSource === 'curated' &&
+              catalog.map((item) => {
+                const dl = downloads[item.id];
+                const alreadyInstalled = profiles.some((p) => p.catalogId === item.id);
+                const partialFile = !alreadyInstalled
+                  ? partialDownloads.find(
+                      (p) =>
+                        p.filename === `${item.filename}.part` ||
+                        p.filename.startsWith(item.filename),
+                    )
+                  : undefined;
+                const fitTier = getGpuFitTier(gpuVram, item.minVramMb);
+                const minVramGb = Math.max(1, Math.round(item.minVramMb / 1024));
+                const recRamGb = Math.max(1, Math.round(item.recommendedRamMb / 1024));
+                const clampedPercent = dl ? Math.min(100, Math.max(0, dl.percent)) : 0;
 
-              return (
-                <div
-                  key={item.id}
-                  className={`fyby-card relative overflow-hidden rounded-2xl p-4.5 transition-[border-color,box-shadow] duration-200 ${
-                    alreadyInstalled
-                      ? 'border-turquoise-bright/50'
-                      : dl
-                        ? 'border-gold-active/70'
-                        : ''
-                  }`}
-                >
-                  <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-                    <div className="min-w-0 flex-1">
-                      {/* Title & Primary Badges */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="brand-heading text-sm font-bold text-ink-primary">
-                          {copy(item.displayNameFa, item.name)}
-                        </span>
-                        <span
-                          dir="ltr"
-                          className="fyby-gold-pill bidi-ltr-isolate rounded-md px-2 py-0.5 font-mono text-ui-10 font-semibold"
-                        >
-                          {item.quantization}
-                        </span>
-
-                        {partialFile && !dl && (
-                          <span className="fyby-gold-pill fyby-tabular-nums rounded-full px-2.5 py-0.5 text-ui-10 font-semibold">
-                            {isEn
-                              ? `Partial saved • ${formatBytes(partialFile.bytes, locale, numerals)}`
-                              : `نیمه‌تمام ذخیره شده • ${formatBytes(partialFile.bytes, locale, numerals)}`}
+                return (
+                  <div
+                    key={item.id}
+                    className={`fyby-card relative overflow-hidden rounded-2xl p-4.5 transition-[border-color,box-shadow] duration-200 ${
+                      alreadyInstalled
+                        ? 'border-turquoise-bright/50'
+                        : dl
+                          ? 'border-gold-active/70'
+                          : ''
+                    }`}
+                  >
+                    <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+                      <div className="min-w-0 flex-1">
+                        {/* Title & Primary Badges */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="brand-heading text-sm font-bold text-ink-primary">
+                            {copy(item.displayNameFa, item.name)}
                           </span>
-                        )}
-
-                        {/* 3-Tier GPU Fit Badge */}
-                        {fitTier === 'full' ? (
-                          <span className="fyby-teal-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-10 font-semibold">
-                            <span className="h-1.5 w-1.5 rounded-full bg-turquoise-bright" />
-                            <span>
-                              {copy('سازگار کامل با GPU شما', 'Fits your GPU')}
-                            </span>
-                          </span>
-                        ) : fitTier === 'partial' ? (
-                          <span className="fyby-gold-pill fyby-tabular-nums inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-10 font-semibold">
-                            <span className="h-1.5 w-1.5 rounded-full bg-gold-bright" />
-                            <span>
-                              {copy(
-                                'بارگذاری جزئی GPU • نیاز',
-                                'Partial GPU offload · needs',
-                              )}{' '}
-                              {formatDigits(minVramGb, numerals)}{' '}
-                              {copy('گیگابایت VRAM', 'GB VRAM')}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-10 font-medium text-ink-secondary">
-                            <span className="h-1.5 w-1.5 rounded-full bg-ink-muted" />
-                            <span>
-                              {copy(
-                                'اجرای CPU • پیشنهاد VRAM:',
-                                'CPU inference · recommended VRAM',
-                              )}{' '}
-                              {formatDigits(minVramGb, numerals)}{' '}
-                              {copy('گیگابایت', 'GB')}
-                            </span>
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="mt-2 text-xs leading-6 text-ink-secondary">
-                        {locale === 'fa' ? item.descriptionFa : item.descriptionEn}
-                      </p>
-
-                      {/* Telemetry & Tags Row */}
-                      <div className="mt-3 flex flex-wrap items-center gap-2 text-ui-11">
-                        <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-ink-secondary">
-                          <span className="text-ink-muted">{copy('حجم:', 'Size')}</span>
-                          <span className="font-semibold text-ink-primary">
-                            {formatBytes(item.sizeBytes, locale, numerals)}
-                          </span>
-                        </span>
-                        <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-ink-secondary">
-                          <span className="text-ink-muted">
-                            {copy('حداقل VRAM:', 'Minimum VRAM')}
-                          </span>
-                          <span className="font-semibold text-gold">
-                            {formatDigits(minVramGb, numerals)}{' '}
-                            {copy('گیگابایت', 'GB')}
-                          </span>
-                        </span>
-                        <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-ink-secondary">
-                          <span className="text-ink-muted">
-                            {copy('رم پیشنهادی:', 'Recommended RAM')}
-                          </span>
-                          <span className="font-semibold text-ink-primary">
-                            {formatDigits(recRamGb, numerals)}{' '}
-                            {copy('گیگابایت', 'GB')}
-                          </span>
-                        </span>
-                        {item.farsiRating > 0 && (
-                          <span className="fyby-gold-pill fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ui-10 font-semibold">
-                            <StarIcon size={12} filled />
-                            <span>
-                              {copy('فارسی', 'Persian')}{' '}
-                              {formatDigits(item.farsiRating, numerals)}/
-                              {formatDigits(5, numerals)}
-                            </span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {item.tags.map((tag) => (
                           <span
-                            key={tag}
-                            className="rounded-lg border border-border-subtle bg-surface/80 px-2.5 py-0.5 text-ui-10 font-medium text-ink-secondary"
+                            dir="ltr"
+                            className="fyby-gold-pill bidi-ltr-isolate rounded-md px-2 py-0.5 font-mono text-ui-10 font-semibold"
                           >
-                            {tag}
+                            {item.quantization}
                           </span>
-                        ))}
+
+                          {partialFile && !dl && (
+                            <span className="fyby-gold-pill fyby-tabular-nums rounded-full px-2.5 py-0.5 text-ui-10 font-semibold">
+                              {isEn
+                                ? `Partial saved • ${formatBytes(partialFile.bytes, locale, numerals)}`
+                                : `نیمه‌تمام ذخیره شده • ${formatBytes(partialFile.bytes, locale, numerals)}`}
+                            </span>
+                          )}
+
+                          {/* 3-Tier GPU Fit Badge */}
+                          {fitTier === 'full' ? (
+                            <span className="fyby-teal-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-10 font-semibold">
+                              <span className="h-1.5 w-1.5 rounded-full bg-turquoise-bright" />
+                              <span>{copy('سازگار کامل با GPU شما', 'Fits your GPU')}</span>
+                            </span>
+                          ) : fitTier === 'partial' ? (
+                            <span className="fyby-gold-pill fyby-tabular-nums inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-10 font-semibold">
+                              <span className="h-1.5 w-1.5 rounded-full bg-gold-bright" />
+                              <span>
+                                {copy('بارگذاری جزئی GPU • نیاز', 'Partial GPU offload · needs')}{' '}
+                                {formatDigits(minVramGb, numerals)}{' '}
+                                {copy('گیگابایت VRAM', 'GB VRAM')}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-10 font-medium text-ink-secondary">
+                              <span className="h-1.5 w-1.5 rounded-full bg-ink-muted" />
+                              <span>
+                                {copy(
+                                  'اجرای CPU • پیشنهاد VRAM:',
+                                  'CPU inference · recommended VRAM',
+                                )}{' '}
+                                {formatDigits(minVramGb, numerals)} {copy('گیگابایت', 'GB')}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-2 text-xs leading-6 text-ink-secondary">
+                          {locale === 'fa' ? item.descriptionFa : item.descriptionEn}
+                        </p>
+
+                        {/* Telemetry & Tags Row */}
+                        <div className="mt-3 flex flex-wrap items-center gap-2 text-ui-11">
+                          <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-ink-secondary">
+                            <span className="text-ink-muted">{copy('حجم:', 'Size')}</span>
+                            <span className="font-semibold text-ink-primary">
+                              {formatBytes(item.sizeBytes, locale, numerals)}
+                            </span>
+                          </span>
+                          <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-ink-secondary">
+                            <span className="text-ink-muted">
+                              {copy('حداقل VRAM:', 'Minimum VRAM')}
+                            </span>
+                            <span className="font-semibold text-gold">
+                              {formatDigits(minVramGb, numerals)} {copy('گیگابایت', 'GB')}
+                            </span>
+                          </span>
+                          <span className="fyby-inset-well fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-ink-secondary">
+                            <span className="text-ink-muted">
+                              {copy('رم پیشنهادی:', 'Recommended RAM')}
+                            </span>
+                            <span className="font-semibold text-ink-primary">
+                              {formatDigits(recRamGb, numerals)} {copy('گیگابایت', 'GB')}
+                            </span>
+                          </span>
+                          {item.farsiRating > 0 && (
+                            <span className="fyby-gold-pill fyby-tabular-nums inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ui-10 font-semibold">
+                              <StarIcon size={12} filled />
+                              <span>
+                                {copy('فارسی', 'Persian')}{' '}
+                                {formatDigits(item.farsiRating, numerals)}/
+                                {formatDigits(5, numerals)}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {item.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-lg border border-border-subtle bg-surface/80 px-2.5 py-0.5 text-ui-10 font-medium text-ink-secondary"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Catalog Action Button */}
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        {alreadyInstalled ? (
+                          <button
+                            type="button"
+                            onClick={() => setTab('installed')}
+                            className="fyby-teal-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+                          >
+                            <CheckIcon size={14} />
+                            <span>{copy('نصب‌شده — مشاهده', 'View installed model')}</span>
+                          </button>
+                        ) : dl ? (
+                          <button
+                            type="button"
+                            onClick={() => void cancelDownload(item.id)}
+                            className="fyby-tabular-nums inline-flex items-center gap-1.5 rounded-xl border border-ruby-bright/60 bg-ruby-soft px-3.5 py-2 text-xs font-semibold text-ink-primary transition-[transform,background-color,border-color,color] duration-150 hover:border-gold-hairline hover:bg-ruby hover:text-ink-on-accent active:scale-[0.98]"
+                          >
+                            <StopIcon size={13} />
+                            <span>
+                              {copy('توقف موقت (', 'Pause (')}
+                              {formatDigits(`${dl.percent.toFixed(1)}%`, numerals)})
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (desktopActionAvailable()) {
+                                void downloadCatalogModel(item.id);
+                              }
+                            }}
+                            className="fyby-velvet-btn inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+                          >
+                            <DownloadIcon size={15} />
+                            <span>
+                              {partialFile
+                                ? copy('ادامه دانلود', 'Resume download')
+                                : copy('دانلود از HuggingFace', 'Download from Hugging Face')}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    {/* Catalog Action Button */}
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      {alreadyInstalled ? (
-                        <button
-                          type="button"
-                          onClick={() => setTab('installed')}
-                          className="fyby-teal-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
-                        >
-                          <CheckIcon size={14} />
-                          <span>
-                            {copy('نصب‌شده — مشاهده', 'View installed model')}
+                    {/* Sleek Gradient Download Progress Track */}
+                    {dl && (
+                      <div className="fyby-inset-well mt-4 space-y-2 rounded-xl p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-ui-11">
+                          <span className="font-semibold text-turquoise-bright">
+                            {dl.stage === 'verifying'
+                              ? copy(
+                                  'در حال تأیید یکپارچگی فایل (SHA-256)…',
+                                  'Verifying file checksum (SHA-256)…',
+                                )
+                              : copy('در حال دریافت فایل GGUF…', 'Downloading GGUF…')}
                           </span>
-                        </button>
-                      ) : dl ? (
-                        <button
-                          type="button"
-                          onClick={() => void cancelDownload(item.id)}
-                          className="fyby-tabular-nums inline-flex items-center gap-1.5 rounded-xl border border-ruby-bright/60 bg-ruby-soft px-3.5 py-2 text-xs font-semibold text-ink-primary transition-[transform,background-color,border-color,color] duration-150 hover:border-gold-hairline hover:bg-ruby hover:text-ink-on-accent active:scale-[0.98]"
-                        >
-                          <StopIcon size={13} />
-                          <span>
-                            {copy('توقف موقت (', 'Pause (')}
-                            {formatDigits(`${dl.percent.toFixed(1)}%`, numerals)})
+                          <span className="fyby-tabular-nums font-bold text-gold-bright">
+                            {formatDigits(`${dl.percent.toFixed(1)}%`, numerals)}
                           </span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (desktopActionAvailable()) {
-                              void downloadCatalogModel(item.id);
-                            }
-                          }}
-                          className="fyby-velvet-btn inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
-                        >
-                          <DownloadIcon size={15} />
+                        </div>
+                        <div className="fyby-progress-track h-2.5 w-full rounded-full">
+                          <div
+                            className="fyby-progress-fill h-full rounded-full"
+                            style={{ width: `${clampedPercent}%` }}
+                          />
+                        </div>
+                        <div className="fyby-tabular-nums flex flex-wrap justify-between gap-2 text-ui-11 text-ink-secondary">
                           <span>
-                            {partialFile
-                              ? copy('ادامه دانلود', 'Resume download')
-                              : copy(
-                                  'دانلود از HuggingFace',
-                                  'Download from Hugging Face',
-                                )}
+                            {formatBytes(dl.downloadedBytes, locale, numerals)}
+                            {dl.totalBytes
+                              ? ` / ${formatBytes(dl.totalBytes, locale, numerals)}`
+                              : ''}
                           </span>
-                        </button>
-                      )}
-                    </div>
+                          <span>
+                            {formatSpeed(dl.speedBytesPerSec, locale, numerals)}
+                            {dl.etaSeconds
+                              ? ` • ${copy('زمان باقی‌مانده', 'remaining')} ${formatEta(dl.etaSeconds, locale, numerals)}`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
-
-                  {/* Sleek Gradient Download Progress Track */}
-                  {dl && (
-                    <div className="fyby-inset-well mt-4 space-y-2 rounded-xl p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-ui-11">
-                        <span className="font-semibold text-turquoise-bright">
-                          {dl.stage === 'verifying'
-                            ? copy(
-                                'در حال تأیید یکپارچگی فایل (SHA-256)…',
-                                'Verifying file checksum (SHA-256)…',
-                              )
-                            : copy('در حال دریافت فایل GGUF…', 'Downloading GGUF…')}
-                        </span>
-                        <span className="fyby-tabular-nums font-bold text-gold-bright">
-                          {formatDigits(`${dl.percent.toFixed(1)}%`, numerals)}
-                        </span>
-                      </div>
-                      <div className="fyby-progress-track h-2.5 w-full rounded-full">
-                        <div
-                          className="fyby-progress-fill h-full rounded-full"
-                          style={{ width: `${clampedPercent}%` }}
-                        />
-                      </div>
-                      <div className="fyby-tabular-nums flex flex-wrap justify-between gap-2 text-ui-11 text-ink-secondary">
-                        <span>
-                          {formatBytes(dl.downloadedBytes, locale, numerals)}
-                          {dl.totalBytes
-                            ? ` / ${formatBytes(dl.totalBytes, locale, numerals)}`
-                            : ''}
-                        </span>
-                        <span>
-                          {formatSpeed(dl.speedBytesPerSec, locale, numerals)}
-                          {dl.etaSeconds
-                            ? ` • ${copy('زمان باقی‌مانده', 'remaining')} ${formatEta(dl.etaSeconds, locale, numerals)}`
-                            : ''}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         )}
       </div>
 
       {/* Delete Model Profile Dialog with Optional Disk File Cleanup (inside top-layer StudioDialog) */}
       {deleteTarget && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click dismissal; keyboard dismissal is handled via Escape
+        // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard dismissal is handled via Escape key handler
         <div
           id="fyby-delete-model-dialog-backdrop"
           className="fyby-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4"
@@ -1228,7 +1154,10 @@ export function ModelManagerModal() {
                   : `آیا می‌خواهید مدل «${deleteTarget.displayNameFa}» را از فهرست مدل‌های ثبت‌شده حذف کنید؟`}
               </p>
 
-              <label className="fyby-inset-well flex cursor-pointer items-start gap-2.5 rounded-xl p-3">
+              <label
+                htmlFor="fyby-delete-model-disk-checkbox"
+                className="fyby-inset-well flex cursor-pointer items-start gap-2.5 rounded-xl p-3"
+              >
                 <PackCheckbox
                   id="fyby-delete-model-disk-checkbox"
                   checked={deleteDiskFile}

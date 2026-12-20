@@ -7,10 +7,7 @@ import { MessageBubble } from '@/components/chat/MessageBubble';
 import { OomRecoveryBanner } from '@/components/chat/OomRecoveryBanner';
 import type { Message } from '@/lib/types';
 import { useModelStore } from '@/stores/modelStore';
-import {
-  notifyErrorPayload,
-  useNotificationStore,
-} from '@/stores/notificationStore';
+import { notifyErrorPayload, useNotificationStore } from '@/stores/notificationStore';
 import {
   DEFAULT_ENGLISH_SYSTEM_PROMPT,
   DEFAULT_FARSI_SYSTEM_PROMPT,
@@ -185,7 +182,9 @@ describe('Goal audit: RTL/LTR message mirroring, carpet surfaces, paddings, and 
     );
     expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain(FYBY_INTRO_EN);
     expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain("Abdolhamid Badi'ol-Zamani Kordestani");
-    expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain('never mention, question, or adopt any underlying base-model name');
+    expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain(
+      'never mention, question, or adopt any underlying base-model name',
+    );
     expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain('FYBY app environment');
     expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain('Live Artifacts');
     expect(DEFAULT_ENGLISH_SYSTEM_PROMPT).toContain('Image Studio');
@@ -242,7 +241,9 @@ describe('Goal audit: RTL/LTR message mirroring, carpet surfaces, paddings, and 
     expect(host.textContent).not.toContain('پیشنهاد فارسی');
 
     notifyErrorPayload(payload, { dedupeKey: 'test-oom-en' });
-    const latest = useNotificationStore.getState().toasts.find((t) => t.dedupeKey === 'test-oom-en');
+    const latest = useNotificationStore
+      .getState()
+      .toasts.find((t) => t.dedupeKey === 'test-oom-en');
     expect(latest?.suggestion).toBe('Auto-recovery suggestion: lower GPU layers to 32.');
   });
 });

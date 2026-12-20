@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { messageReadingDirection, renderProseHtml, splitMarkdownSegments } from '@/lib/markdown';
 import {
-  ZWNJ,
   formatBytes,
   normalizePersianInput,
   toLatinDigits,
   toPersianDigits,
+  ZWNJ,
 } from '@/lib/persian';
 
 describe('Persian orthography & numeral utilities', () => {
@@ -26,7 +26,9 @@ describe('Persian orthography & numeral utilities', () => {
 
 describe('Incremental streaming Markdown & Bidi isolation', () => {
   it('anchors message chrome to prose across locales, skipping neutral and Markdown prefaces', () => {
-    const preface = ['۱۲۳، 456 … 👩🏽‍💻', '', '```ts', 'const label = "test";', '```', ''].join('\n');
+    const preface = ['۱۲۳، 456 … 👩🏽‍💻', '', '```ts', 'const label = "test";', '```', ''].join(
+      '\n',
+    );
     expect(messageReadingDirection(preface + '\n`getName()` **سلام** دوست من', 'ltr')).toBe('rtl');
     expect(messageReadingDirection(preface + '\n`نام` **Écoutez** ici.', 'rtl')).toBe('ltr');
     expect(messageReadingDirection('https://example.org\n\nسلام!', 'ltr')).toBe('rtl');
@@ -47,14 +49,17 @@ describe('Incremental streaming Markdown & Bidi isolation', () => {
   });
 
   it('places a quotation’s stitched edge on the side of its own prose', () => {
-    const html = renderProseHtml('English intro\n\n> `const x` ۱۲۳ متن فارسی\n>\n> > Nested English quote\n\nمتن\n\n> $x$ **English** quotation');
-    const quotes = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('blockquote');
+    const html = renderProseHtml(
+      'English intro\n\n> `const x` ۱۲۳ متن فارسی\n>\n> > Nested English quote\n\nمتن\n\n> $x$ **English** quotation',
+    );
+    const quotes = new DOMParser()
+      .parseFromString(html, 'text/html')
+      .querySelectorAll('blockquote');
     expect(Array.from(quotes, (quote) => quote.dir)).toEqual(['rtl', 'ltr', 'ltr']);
   });
 
   it('applies dir="auto" to prose and dir="ltr" isolation to inline code, URLs, and KaTeX', () => {
-    const md =
-      'متن فارسی با `const x = 1404;` و لینک https://example.com و فرمول $E = mc^2$';
+    const md = 'متن فارسی با `const x = 1404;` و لینک https://example.com و فرمول $E = mc^2$';
     const html = renderProseHtml(md);
 
     expect(html).toContain('dir="auto"');

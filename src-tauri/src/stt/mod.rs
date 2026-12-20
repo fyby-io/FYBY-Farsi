@@ -111,7 +111,8 @@ pub fn whisper_model_catalog(paths: &AppPaths) -> Vec<SttModelSpec> {
         .map(
             |(id, name, fa, filename, url, size, rating, desc_fa, desc_en, rec)| {
                 let path = dir.join(filename);
-                let installed = path.is_file() && std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000);
+                let installed =
+                    path.is_file() && std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000);
                 SttModelSpec {
                     id: id.to_string(),
                     name: name.to_string(),
@@ -131,10 +132,7 @@ pub fn whisper_model_catalog(paths: &AppPaths) -> Vec<SttModelSpec> {
         .collect()
 }
 
-pub fn inspect_stt_runtime(
-    paths: &AppPaths,
-    binary_override: Option<&Path>,
-) -> SttRuntimeStatus {
+pub fn inspect_stt_runtime(paths: &AppPaths, binary_override: Option<&Path>) -> SttRuntimeStatus {
     let bin = paths.find_whisper_binary(whisper_binary_names(), binary_override);
     let models = whisper_model_catalog(paths);
     SttRuntimeStatus {
@@ -251,7 +249,9 @@ pub fn build_whisper_command(
         .kill_on_drop(true);
 
     if let Some(prefix) = output_prefix {
-        cmd.arg("-otxt").arg("-of").arg(to_short_path_if_non_ascii(prefix));
+        cmd.arg("-otxt")
+            .arg("-of")
+            .arg(to_short_path_if_non_ascii(prefix));
     }
 
     configure_hidden_command(&mut cmd);
@@ -307,9 +307,7 @@ pub async fn run_whisper_transcription(
     let output = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output())
         .await
         .map_err(|_| {
-            AppError::Provider(
-                "تبدیل گفتار به متن بیش از ۹۰ ثانیه طول کشید و متوقف شد.".into(),
-            )
+            AppError::Provider("تبدیل گفتار به متن بیش از ۹۰ ثانیه طول کشید و متوقف شد.".into())
         })?
         .map_err(|e| AppError::Io(format!("اجرای موتور whisper-cli ناموفق بود: {e}")))?;
 

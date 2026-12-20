@@ -1,6 +1,8 @@
 pub mod downloader;
 pub mod piper;
 
+pub use piper::TtsWorkerManager;
+
 use std::path::PathBuf;
 
 use async_trait::async_trait;

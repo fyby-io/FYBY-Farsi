@@ -57,10 +57,7 @@ pub enum AppError {
     },
 
     #[error("Insufficient disk space: required {required_mb} MB, available {available_mb} MB")]
-    InsufficientDiskSpace {
-        required_mb: u64,
-        available_mb: u64,
-    },
+    InsufficientDiskSpace { required_mb: u64, available_mb: u64 },
 
     #[error("Response stream timed out waiting for tokens")]
     StreamTimeout,
@@ -214,10 +211,7 @@ pub fn detect_context_exceeded(body: &str) -> Option<(usize, usize)> {
             .get("n_prompt_tokens")
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as usize;
-        let ctx_limit = err_obj
-            .get("n_ctx")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as usize;
+        let ctx_limit = err_obj.get("n_ctx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         return Some((prompt_tokens, ctx_limit));
     }
 
@@ -484,20 +478,153 @@ impl AppError {
                         .to_string(),
                 ),
             },
-            AppError::DownloadFailed(reason) => ErrorPayload {
-                code: ErrorCode::DownloadFailed,
-                message: format!("Download failed: {reason}"),
-                message_fa: "دانلود فایل متوقف شد یا با خطای شبکه مواجه گردید.".to_string(),
-                recoverable: true,
-                suggestion_fa: Some(
-                    "اتصال اینترنت را بررسی کرده و روی «ادامه دانلود» کلیک کنید؛ پیشرفت قبلی ذخیره شده است."
-                        .to_string(),
-                ),
-                suggestion_en: Some(
-                    "Check your internet connection and click Resume Download; previous progress is saved."
-                        .to_string(),
-                ),
-            },
+            AppError::DownloadFailed(reason) => {
+                let lower = reason.to_ascii_lowercase();
+                let is_hf_error = lower.contains("huggingface")
+                    || lower.contains("hf_token")
+                    || lower.contains("hf token")
+                    || lower.contains("hf-mirror");
+
+                let (message_fa, suggestion_fa, suggestion_en) = if lower.contains("http 401")
+                    || lower.contains("http 403")
+                {
+                    if is_hf_error {
+                        (
+                            "دسترسی به این مخزن یا فایل در HuggingFace محدود است (HTTP 401/403)."
+                                .to_string(),
+                            Some(
+                                "در «تنظیمات ← سخت‌افزار» توکن دسترسی HuggingFace (HF Token) را وارد کرده و شرایط مدل را در سایت HuggingFace بپذیرید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "Enter your Hugging Face access token (HF Token) in Settings → Hardware and ensure you have accepted the model's license."
+                                    .to_string(),
+                            ),
+                        )
+                    } else {
+                        (
+                            "دسترسی به فایل دانلودشده مجاز نیست (HTTP 401/403).".to_string(),
+                            Some(
+                                "مجوز دسترسی یا توکن احراز هویت سرور دانلود را بررسی کرده و دوباره تلاش کنید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "Verify access permissions or credentials for the download source and try again."
+                                    .to_string(),
+                            ),
+                        )
+                    }
+                } else if lower.contains("http 404") {
+                    if is_hf_error {
+                        (
+                            "مخزن یا فایل مورد نظر در HuggingFace یافت نشد (HTTP 404)."
+                                .to_string(),
+                            Some(
+                                "شناسه مخزن (owner/repo)، نشانی واردشده یا نام فایل GGUF را بررسی کنید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "Verify the repository identifier (owner/repo), URL, or GGUF filename."
+                                    .to_string(),
+                            ),
+                        )
+                    } else {
+                        (
+                            "فایل مورد نظر در سرور دانلود یافت نشد (HTTP 404).".to_string(),
+                            Some(
+                                "نشانی دانلود یا دسترس‌پذیری نسخه در سرور منبع را بررسی کرده و دوباره تلاش کنید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "The requested release or file was not found on the download server (HTTP 404)."
+                                    .to_string(),
+                            ),
+                        )
+                    }
+                } else if lower.contains("http 429") || lower.contains("rate limit") {
+                    if is_hf_error {
+                        (
+                            "محدودیت نرخ درخواست HuggingFace فعال شده است (HTTP 429).".to_string(),
+                            Some(
+                                "چند ثانیه صبر کرده و دوباره تلاش کنید، یا برای سهمیه بالاتر توکن HuggingFace خود را در تنظیمات وارد نمایید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "Wait a moment and retry, or add a Hugging Face token in Settings for higher rate limits."
+                                    .to_string(),
+                            ),
+                        )
+                    } else {
+                        (
+                            "محدودیت نرخ درخواست سرور دانلود فعال شده است (HTTP 429)."
+                                .to_string(),
+                            Some(
+                                "چند لحظه صبر کرده و دوباره تلاش کنید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "The download server rate-limited this request (HTTP 429). Wait a moment and retry."
+                                    .to_string(),
+                            ),
+                        )
+                    }
+                } else if lower.contains("dns error")
+                    || lower.contains("failed to lookup")
+                    || lower.contains("no such host")
+                    || lower.contains("connection refused")
+                    || lower.contains("error sending request")
+                    || lower.contains("network is unreachable")
+                    || lower.contains("timed out")
+                {
+                    if is_hf_error {
+                        (
+                            "ارتباط با سرور HuggingFace برقرار نشد (حالت آفلاین یا خطای شبکه)."
+                                .to_string(),
+                            Some(
+                                "اتصال اینترنت، تنظیمات VPN/پروکسی یا آینه دانلود (HF Mirror) را در «تنظیمات ← سخت‌افزار» بررسی کنید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "Check your internet connection, proxy/VPN, or configure a Hugging Face Mirror in Settings → Hardware."
+                                    .to_string(),
+                            ),
+                        )
+                    } else {
+                        (
+                            "ارتباط با سرور دانلود برقرار نشد (حالت آفلاین یا خطای شبکه)."
+                                .to_string(),
+                            Some(
+                                "اتصال اینترنت و تنظیمات VPN یا پروکسی را بررسی کرده و روی «ادامه دانلود» کلیک کنید."
+                                    .to_string(),
+                            ),
+                            Some(
+                                "Unable to reach the download server (offline or network error). Check your internet/proxy and retry."
+                                    .to_string(),
+                            ),
+                        )
+                    }
+                } else {
+                    (
+                        "دانلود فایل متوقف شد یا با خطای شبکه مواجه گردید.".to_string(),
+                        Some(
+                            "اتصال اینترنت را بررسی کرده و روی «ادامه دانلود» کلیک کنید؛ پیشرفت قبلی ذخیره شده است."
+                                .to_string(),
+                        ),
+                        Some(
+                            "Check your internet connection and click Resume Download; previous progress is saved."
+                                .to_string(),
+                        ),
+                    )
+                };
+                ErrorPayload {
+                    code: ErrorCode::DownloadFailed,
+                    message: format!("Download failed: {reason}"),
+                    message_fa,
+                    recoverable: true,
+                    suggestion_fa,
+                    suggestion_en,
+                }
+            }
             AppError::ChecksumMismatch { expected, actual } => ErrorPayload {
                 code: ErrorCode::ChecksumMismatch,
                 message: format!("SHA-256 mismatch (expected {expected}, got {actual})"),
@@ -773,5 +900,53 @@ impl Serialize for AppError {
         S: serde::Serializer,
     {
         self.to_payload().serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_failed_payload_scopes_huggingface_wording_to_hf_errors() {
+        let gh_404 = AppError::DownloadFailed(
+            "HTTP 404 — فایل cudart-llama-bin-win-cu12.4-x64.zip در نشانی مورد نظر یافت نشد."
+                .into(),
+        )
+        .to_payload();
+        assert!(!gh_404.message_fa.contains("HuggingFace"));
+        assert!(!gh_404
+            .suggestion_en
+            .as_deref()
+            .unwrap_or("")
+            .contains("Hugging Face"));
+
+        let gh_dns = AppError::DownloadFailed(
+            "error sending request for url (https://github.com/...)".into(),
+        )
+        .to_payload();
+        assert!(!gh_dns.message_fa.contains("HuggingFace"));
+        assert!(!gh_dns
+            .suggestion_en
+            .as_deref()
+            .unwrap_or("")
+            .contains("Hugging Face"));
+
+        let hf_404 = AppError::DownloadFailed(
+            "HTTP 404 — مخزن یا فایل owner/repo در HuggingFace یافت نشد.".into(),
+        )
+        .to_payload();
+        assert!(hf_404.message_fa.contains("HuggingFace"));
+
+        let hf_dns = AppError::DownloadFailed(
+            "HuggingFace Hub request failed: dns error: failed to lookup address".into(),
+        )
+        .to_payload();
+        assert!(hf_dns.message_fa.contains("HuggingFace"));
+        assert!(hf_dns
+            .suggestion_en
+            .as_deref()
+            .unwrap_or("")
+            .contains("Hugging Face"));
     }
 }

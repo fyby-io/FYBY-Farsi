@@ -1,9 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { CommandPalette } from '@/components/common/CommandPalette';
 import { Composer } from '@/components/chat/Composer';
+import { CommandPalette } from '@/components/common/CommandPalette';
 import { ThemeMenu } from '@/components/layout/ThemeMenu';
 import { MaterialStudio } from '@/components/settings/MaterialStudio';
 import { VoiceManagerModal } from '@/components/tts/VoiceManagerModal';
@@ -56,7 +55,9 @@ describe('UI polish & bug fixes', () => {
     const pack = '04-carbon-and-cinnabar';
     await act(() => useSettingsStore.setState({ iconPack: pack }));
     for (const name of ['send', 'attachment', 'prompt-template', 'microphone'] as const) {
-      expect(host.querySelector(`img[data-glyph="${name}"]`)?.getAttribute('src')).toBe(getUiIconUrl(pack, name));
+      expect(host.querySelector(`img[data-glyph="${name}"]`)?.getAttribute('src')).toBe(
+        getUiIconUrl(pack, name),
+      );
     }
 
     await act(() => useSettingsStore.setState({ theme: 'plain' }));
@@ -155,8 +156,7 @@ describe('UI polish & bug fixes', () => {
     useSettingsStore.setState({ theme: 'dark', locale: 'en' });
     await act(() => root.render(<MaterialStudio visible />));
 
-    const trayAxis = () =>
-      host.querySelector('[data-material-axis="tray"]')?.textContent ?? '';
+    const trayAxis = () => host.querySelector('[data-material-axis="tray"]')?.textContent ?? '';
     expect(trayAxis()).toContain('Damascened copper');
     expect(trayAxis()).toContain('Silver-inlaid iron');
     expect(trayAxis()).toContain('Black chrome');

@@ -1,16 +1,8 @@
-import {
-  type ChangeEvent,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-
-import { PackSelect } from '@/components/dialogs/PackFormControls';
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { SwitchField } from '@/components/brand/SwitchField';
-import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
 import { DialogTabs } from '@/components/dialogs/DialogTabs';
+import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
+import { PackSelect } from '@/components/dialogs/PackFormControls';
 import { StudioDialog, useDialogPresence } from '@/components/dialogs/StudioDialog';
 import {
   CheckIcon,
@@ -34,17 +26,17 @@ import {
   StopIcon,
   TrashIcon,
 } from '@/components/icons/PersianIcons';
-import {
-  type ArtworkIconName,
-  ICON_PACK_LIST,
-  type UiIconName,
-  getIconPack,
-} from '@/lib/iconPacks';
-import { getTrayFinishLabel } from '@/lib/materials';
 import { TraySurface } from '@/components/materials/TraySurface';
 import { WoolSurface } from '@/components/materials/WoolSurface';
+import {
+  type ArtworkIconName,
+  getIconPack,
+  ICON_PACK_LIST,
+  type UiIconName,
+} from '@/lib/iconPacks';
+import { getTrayFinishLabel } from '@/lib/materials';
 import { formatBytes, formatDigits } from '@/lib/persian';
-import { SHORTCUTS, getDisplayShortcutKeys, isImeComposing } from '@/lib/shortcuts';
+import { getDisplayShortcutKeys, SHORTCUTS } from '@/lib/shortcuts';
 import {
   api,
   extractErrorPayload,
@@ -60,7 +52,6 @@ import type {
   PartialDownloadInfo,
   RemoteProviderConfig,
 } from '@/lib/types';
-import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useAssistantStore } from '@/stores/assistantStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useMcpStore } from '@/stores/mcpStore';
@@ -74,20 +65,15 @@ import {
 } from '@/stores/notificationStore';
 import {
   type FontScale,
+  previewRemoteChatEndpoint,
   type SettingsTab,
   TOAST_DURATION_OPTIONS,
-  previewRemoteChatEndpoint,
   useSettingsStore,
 } from '@/stores/settingsStore';
 
 import { MaterialStudio } from './MaterialStudio';
 
-const PREVIEW_ARTWORKS: readonly ArtworkIconName[] = [
-  'app-mark',
-  'new-chat',
-  'models',
-  'voice',
-];
+const PREVIEW_ARTWORKS: readonly ArtworkIconName[] = ['app-mark', 'new-chat', 'models', 'voice'];
 
 const PREVIEW_UI_ICONS: readonly UiIconName[] = [
   'send',
@@ -238,6 +224,11 @@ export function SettingsModal() {
   const setUseRemoteProvider = useSettingsStore((s) => s.setUseRemoteProvider);
   const remoteProvider = useSettingsStore((s) => s.remoteProvider);
   const setRemoteProvider = useSettingsStore((s) => s.setRemoteProvider);
+  const remoteProviders = useSettingsStore((s) => s.remoteProviders);
+  const activeRemoteProviderId = useSettingsStore((s) => s.activeRemoteProviderId);
+  const selectRemoteProviderProfile = useSettingsStore((s) => s.selectRemoteProviderProfile);
+  const saveRemoteProviderProfile = useSettingsStore((s) => s.saveRemoteProviderProfile);
+  const deleteRemoteProviderProfile = useSettingsStore((s) => s.deleteRemoteProviderProfile);
   const hardware = useSettingsStore((s) => s.hardware);
   const cudaStatus = useSettingsStore((s) => s.cudaStatus);
   const cudaDownloadProgress = useSettingsStore((s) => s.cudaDownloadProgress);
@@ -248,16 +239,10 @@ export function SettingsModal() {
   // Notifications & Sound
   const notificationsEnabled = useSettingsStore((s) => s.notificationsEnabled);
   const setNotificationsEnabled = useSettingsStore((s) => s.setNotificationsEnabled);
-  const notifyOnGenerationComplete = useSettingsStore(
-    (s) => s.notifyOnGenerationComplete,
-  );
-  const setNotifyOnGenerationComplete = useSettingsStore(
-    (s) => s.setNotifyOnGenerationComplete,
-  );
+  const notifyOnGenerationComplete = useSettingsStore((s) => s.notifyOnGenerationComplete);
+  const setNotifyOnGenerationComplete = useSettingsStore((s) => s.setNotifyOnGenerationComplete);
   const notifyOnDownloadComplete = useSettingsStore((s) => s.notifyOnDownloadComplete);
-  const setNotifyOnDownloadComplete = useSettingsStore(
-    (s) => s.setNotifyOnDownloadComplete,
-  );
+  const setNotifyOnDownloadComplete = useSettingsStore((s) => s.setNotifyOnDownloadComplete);
   const notificationSound = useSettingsStore((s) => s.notificationSound);
   const setNotificationSound = useSettingsStore((s) => s.setNotificationSound);
   const toastDurationMs = useSettingsStore((s) => s.toastDurationMs);
@@ -271,7 +256,6 @@ export function SettingsModal() {
   const importSettingsJson = useSettingsStore((s) => s.importSettingsJson);
   const resetAllSettings = useSettingsStore((s) => s.resetAllSettings);
   const requestConfirm = useSettingsStore((s) => s.requestConfirm);
-  const pushToast = useSettingsStore((s) => s.pushToast);
 
   // Cross-store live diagnostics & preview counts
   const sidecar = useModelStore((s) => s.sidecar);
@@ -291,9 +275,7 @@ export function SettingsModal() {
   const mcpServers = useMcpStore((s) => s.servers);
   const mcpRuntimes = useMcpStore((s) => s.runtimes);
 
-  const [localApiPortInput, setLocalApiPortInput] = useState(
-    String(localApiStatus.port || 1234),
-  );
+  const [localApiPortInput, setLocalApiPortInput] = useState(String(localApiStatus.port || 1234));
   const [copiedLocalApi, setCopiedLocalApi] = useState(false);
 
   useEffect(() => {
@@ -325,21 +307,12 @@ export function SettingsModal() {
   const [importPanelOpen, setImportPanelOpen] = useState(false);
   const [importDraft, setImportDraft] = useState('');
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isOpen = activeModal === 'settings';
   const plain = theme === 'plain';
   const activeTab: SettingsTab =
     plain && requestedTab === 'materials' ? 'appearance' : requestedTab;
-
-  // Bind useModalFocusTrap directly to StudioDialog's native <dialog> without wrapper divs
-  useLayoutEffect(() => {
-    dialogRef.current = anchorRef.current?.closest('dialog') ?? null;
-  }, [present]);
-
-  useModalFocusTrap(dialogRef, isOpen, { restoreFocus: false });
 
   // Sync active tab whenever modal opens or settingsInitialTab changes (e.g. Ctrl+/)
   useEffect(() => {
@@ -366,18 +339,6 @@ export function SettingsModal() {
     }
   }, [isOpen, activeTab, refreshSidecar, refreshStorageStats]);
 
-  // Guard Escape during Persian/CJK IME composition so closing an IME popup never dismisses Settings
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isImeComposing(e)) {
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen]);
-
   const filteredRemoteModels = useMemo(() => {
     const q = remoteProvider.defaultModel.trim().toLowerCase();
     if (!q) return fetchedRemoteModels;
@@ -398,10 +359,7 @@ export function SettingsModal() {
     ? profiles.find((p) => p.id === lastLoadedModelProfileId)
     : null;
 
-  const endpointPreview = previewRemoteChatEndpoint(
-    remoteProvider.baseUrl,
-    remoteProvider.format,
-  );
+  const endpointPreview = previewRemoteChatEndpoint(remoteProvider.baseUrl, remoteProvider.format);
 
   // Detect NVIDIA driver < 550.54 for CUDA 12.4 compatibility warning
   const nvidiaDriverNumber =
@@ -423,10 +381,7 @@ export function SettingsModal() {
     (sum, list) => sum + list.length,
     0,
   );
-  const previewStarredCount = conversations.reduce(
-    (sum, c) => sum + c.starredCount,
-    0,
-  );
+  const previewStarredCount = conversations.reduce((sum, c) => sum + c.starredCount, 0);
   const displayStats = {
     dataDir:
       storageStats?.dataDir ||
@@ -453,42 +408,114 @@ export function SettingsModal() {
   };
 
   const lowFreeDiskSpace =
-    displayStats.freeDiskBytes > 0 &&
-    displayStats.freeDiskBytes < LOW_DISK_WARNING_BYTES;
-
-  const handleDismiss = () => {
-    const state = useSettingsStore.getState();
-    if (state.confirmDialog || state.commandPaletteOpen) return;
-    setActiveModal(null);
-  };
+    displayStats.freeDiskBytes > 0 && displayStats.freeDiskBytes < LOW_DISK_WARNING_BYTES;
 
   const selectTab = (tab: SettingsTab) => {
     setRequestedTab(tab);
     setSettingsInitialTab(tab);
   };
 
+  const activeRemoteProfile = remoteProviders.find((p) => p.id === activeRemoteProviderId) ?? null;
+
+  const handleSelectRemoteProfile = (profileId: string) => {
+    selectRemoteProviderProfile(profileId);
+    setShowRemoteApiKey(false);
+    setFetchedRemoteModels([]);
+    setRemoteModelDropdownOpen(false);
+  };
+
+  const handleCreateCustomProfile = () => {
+    const nextIndex = remoteProviders.length + 1;
+    const label = isEn
+      ? `Custom Provider ${nextIndex}`
+      : `ارائه‌دهنده سفارشی ${formatDigits(nextIndex, numerals)}`;
+    void saveRemoteProviderProfile(
+      {
+        label,
+        presetId: null,
+        baseUrl: 'https://api.openai.com',
+        defaultModel: '',
+        format: 'open_ai_compatible',
+        apiKey: null,
+      },
+      { activate: true },
+    );
+    setShowRemoteApiKey(false);
+    setFetchedRemoteModels([]);
+    setRemoteModelDropdownOpen(false);
+  };
+
+  const handleDeleteRemoteProfile = (profileId: string) => {
+    const target = remoteProviders.find((p) => p.id === profileId);
+    const label = target?.label ?? profileId;
+
+    const runDelete = async () => {
+      try {
+        await deleteRemoteProviderProfile(profileId);
+        setShowRemoteApiKey(false);
+        setFetchedRemoteModels([]);
+        setRemoteModelDropdownOpen(false);
+        notify({
+          message: isEn ? `Removed profile "${label}".` : `پروفایل «${label}» حذف شد.`,
+          tone: 'info',
+          category: 'system',
+        });
+      } catch (err) {
+        notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
+      }
+    };
+
+    if (confirmBeforeDelete) {
+      requestConfirm({
+        title: isEn ? `Delete "${label}"?` : `حذف پروفایل «${label}»؟`,
+        description: isEn
+          ? 'This permanently removes the saved remote provider profile and its stored API key from this device.'
+          : 'این کار پروفایل ارائه‌دهنده خارجی و کلید API ذخیره‌شده آن را به‌طور دائمی از این دستگاه حذف می‌کند.',
+        confirmLabel: isEn ? 'Delete Profile' : 'حذف پروفایل',
+        cancelLabel: isEn ? 'Cancel' : 'انصراف',
+        tone: 'danger',
+        onConfirm: runDelete,
+      });
+    } else {
+      void runDelete();
+    }
+  };
+
   const handleApplyRemotePreset = (preset: RemotePreset) => {
-    setRemoteProvider({
-      ...remoteProvider,
-      id: `remote-${preset.id}`,
-      label: preset.label,
-      baseUrl: preset.baseUrl,
-      defaultModel: preset.defaultModel,
-      format: preset.format,
-      // Explicitly preserve existing saved apiKey so switching presets never loses credentials
-      apiKey: remoteProvider.apiKey,
-    });
+    const existing = remoteProviders.find(
+      (p) => p.presetId === preset.id || p.id === `remote-${preset.id}`,
+    );
+    if (existing) {
+      selectRemoteProviderProfile(existing.id);
+    } else {
+      // Never copy apiKey from the previously active profile into a new vendor preset
+      void saveRemoteProviderProfile(
+        {
+          id: `remote-${preset.id}`,
+          presetId: preset.id,
+          label: preset.label,
+          baseUrl: preset.baseUrl,
+          defaultModel: preset.defaultModel,
+          format: preset.format,
+          apiKey: null,
+        },
+        { activate: true },
+      );
+    }
+    setShowRemoteApiKey(false);
+    setRemoteModelDropdownOpen(false);
     setFetchedRemoteModels([...preset.sampleModels]);
   };
 
   const handleTestRemote = async () => {
     if (!endpointPreview.valid) {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Please enter a valid http:// or https:// Base URL first.'
           : 'لطفاً ابتدا یک آدرس معتبر http:// یا https:// وارد کنید.',
-        'error',
-      );
+        tone: 'error',
+        category: 'system',
+      });
       return;
     }
 
@@ -505,12 +532,13 @@ export function SettingsModal() {
         : [remoteProvider.defaultModel || 'qwen2.5:7b', 'gemma3:12b', 'deepseek-r1:8b'];
       setFetchedRemoteModels(previewModels);
       setRemoteModelDropdownOpen(true);
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? `Preview mode: loaded ${formatDigits(previewModels.length, numerals)} sample models (live network checks run in desktop Tauri).`
           : `حالت پیش‌نمایش: ${formatDigits(previewModels.length, numerals)} مدل نمونه بارگذاری شد (تست واقعی در نسخه دسکتاپ فعال است).`,
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
 
@@ -526,18 +554,20 @@ export function SettingsModal() {
             setRemoteProvider({ ...remoteProvider, defaultModel: ids[0] });
           }
         }
-        pushToast(
-          isEn
+        notify({
+          message: isEn
             ? `Connected (${formatDigits(ids.length, numerals)} models fetched).`
             : `اتصال برقرار شد (${formatDigits(ids.length, numerals)} مدل دریافت شد).`,
-          'success',
-        );
+          tone: 'success',
+          category: 'system',
+        });
       } else {
         setFetchedRemoteModels([]);
-        pushToast(
-          isEn ? `Connection failed: ${health.detail}` : `پاسخ ناموفق: ${health.detail}`,
-          'error',
-        );
+        notify({
+          message: isEn ? `Connection failed: ${health.detail}` : `پاسخ ناموفق: ${health.detail}`,
+          tone: 'error',
+          category: 'system',
+        });
       }
     } catch (err) {
       setFetchedRemoteModels([]);
@@ -554,15 +584,17 @@ export function SettingsModal() {
       await navigator.clipboard.writeText(text);
       setCopiedLogs(true);
       setTimeout(() => setCopiedLogs(false), 1800);
-      pushToast(
-        isEn ? 'Sidecar logs copied to clipboard.' : 'لاگ‌های موتور در حافظه کپی شد.',
-        'success',
-      );
+      notify({
+        message: isEn ? 'Sidecar logs copied to clipboard.' : 'لاگ‌های موتور در حافظه کپی شد.',
+        tone: 'success',
+        category: 'system',
+      });
     } catch {
-      pushToast(
-        isEn ? 'Failed to copy logs.' : 'امکان کپی کردن لاگ‌ها وجود نداشت.',
-        'error',
-      );
+      notify({
+        message: isEn ? 'Failed to copy logs.' : 'امکان کپی کردن لاگ‌ها وجود نداشت.',
+        tone: 'error',
+        category: 'system',
+      });
     }
   };
 
@@ -600,12 +632,13 @@ export function SettingsModal() {
   const handleCleanupPartials = () => {
     const runCleanup = async () => {
       if (!isTauriRuntime()) {
-        pushToast(
-          isEn
+        notify({
+          message: isEn
             ? 'No incomplete .part downloads to clean in browser preview.'
             : 'در پیش‌نمایش مرورگر فایل نیمه‌تمامی برای پاک‌سازی وجود ندارد.',
-          'info',
-        );
+          tone: 'info',
+          category: 'system',
+        });
         return;
       }
       setCleaningPartials(true);
@@ -613,19 +646,21 @@ export function SettingsModal() {
         const res = await api.cleanupPartialDownloads(null);
         await handleRefreshStats();
         if (res.filesRemoved > 0) {
-          pushToast(
-            isEn
+          notify({
+            message: isEn
               ? `Removed ${formatDigits(res.filesRemoved, numerals)} incomplete file(s), freeing ${formatBytes(res.bytesFreed, locale, numerals)}.`
               : `${formatDigits(res.filesRemoved, numerals)} فایل نیمه‌تمام پاک شد و ${formatBytes(res.bytesFreed, locale, numerals)} فضا آزاد گردید.`,
-            'success',
-          );
+            tone: 'success',
+            category: 'system',
+          });
         } else {
-          pushToast(
-            isEn
+          notify({
+            message: isEn
               ? 'No incomplete (.part) downloads found.'
               : 'هیچ فایل دانلود نیمه‌تمام (.part) یافت نشد.',
-            'info',
-          );
+            tone: 'info',
+            category: 'system',
+          });
         }
       } catch (err) {
         notifyErrorPayload(extractErrorPayload(err), { category: 'download' });
@@ -639,9 +674,7 @@ export function SettingsModal() {
       (displayStats.partialDownloadBytes > 0 || partialDownloads.length > 0)
     ) {
       requestConfirm({
-        title: isEn
-          ? 'Clean Incomplete Downloads (.part)?'
-          : 'پاک‌سازی دانلودهای نیمه‌تمام (.part)؟',
+        title: isEn ? 'Clean Incomplete Downloads (.part)?' : 'پاک‌سازی دانلودهای نیمه‌تمام (.part)؟',
         description: isEn
           ? `This deletes ${formatBytes(displayStats.partialDownloadBytes, locale, numerals)} of paused/incomplete download fragments. Completed models and conversations are untouched.`
           : `این کار ${formatBytes(displayStats.partialDownloadBytes, locale, numerals)} از فایل‌های نیمه‌تمام دانلود را حذف می‌کند. مدل‌های کامل و گفت‌وگوها دست‌نخورده می‌مانند.`,
@@ -663,12 +696,13 @@ export function SettingsModal() {
     setBackingUpDb(true);
     try {
       const savedPath = await api.backupDatabase(outputPath);
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? `Hot SQLite backup saved to ${savedPath}`
           : `نسخه پشتیبان SQLite با موفقیت ذخیره شد: ${savedPath}`,
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
     } finally {
@@ -699,17 +733,19 @@ export function SettingsModal() {
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        pushToast(
-          isEn
+        notify({
+          message: isEn
             ? `Exported ${formatDigits(conversations.length, numerals)} conversations to full JSON backup.`
             : `${formatDigits(conversations.length, numerals)} گفت‌وگو در پشتیبان کامل JSON ذخیره شد.`,
-          'success',
-        );
+          tone: 'success',
+          category: 'system',
+        });
       } catch {
-        pushToast(
-          isEn ? 'Failed to export backup JSON.' : 'خطا در ذخیره پشتیبان کامل JSON.',
-          'error',
-        );
+        notify({
+          message: isEn ? 'Failed to export backup JSON.' : 'خطا در ذخیره پشتیبان کامل JSON.',
+          tone: 'error',
+          category: 'system',
+        });
       }
       return;
     }
@@ -720,12 +756,13 @@ export function SettingsModal() {
     setExportingFullBackup(true);
     try {
       const res = await api.exportFullBackupJson(outputPath);
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? `Exported ${formatDigits(res.conversations, numerals)} chats & ${formatDigits(res.messages, numerals)} messages.`
           : `${formatDigits(res.conversations, numerals)} گفت‌وگو و ${formatDigits(res.messages, numerals)} پیام با موفقیت پشتیبان‌گیری شد.`,
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
     } finally {
@@ -747,12 +784,13 @@ export function SettingsModal() {
         useSettingsStore.getState().hydrate(),
         handleRefreshStats(),
       ]);
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? `Restored ${formatDigits(res.conversationsImported, numerals)} chats (${formatDigits(res.conversationsSkipped, numerals)} skipped) & ${formatDigits(res.messagesImported, numerals)} messages.`
           : `${formatDigits(res.conversationsImported, numerals)} گفت‌وگو (${formatDigits(res.conversationsSkipped, numerals)} تکراری رد شد) و ${formatDigits(res.messagesImported, numerals)} پیام بازیابی شد.`,
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
     } finally {
@@ -764,26 +802,29 @@ export function SettingsModal() {
     const result = await requestDesktopNotificationPermission();
     setDesktopPermission(result);
     if (result === 'granted') {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Desktop notifications enabled.'
           : 'مجوز اعلان‌های دسکتاپ با موفقیت فعال شد.',
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } else if (result === 'denied') {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Desktop notifications are blocked by the OS or browser.'
           : 'اعلان‌های دسکتاپ توسط سیستم‌عامل یا مرورگر مسدود شده است.',
-        'warning',
-      );
+        tone: 'warning',
+        category: 'system',
+      });
     } else if (result === 'unsupported') {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Desktop Notification API is unavailable in this environment.'
           : 'اعلان‌های سیستمی در این محیط پشتیبانی نمی‌شوند.',
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
     }
   };
 
@@ -812,17 +853,19 @@ export function SettingsModal() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Settings exported as JSON backup (API keys redacted for safety).'
           : 'فایل پشتیبان تنظیمات با فرمت JSON ذخیره شد (کلیدهای محرمانه حذف شدند).',
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } catch {
-      pushToast(
-        isEn ? 'Could not download settings file.' : 'خطا در ذخیره فایل تنظیمات.',
-        'error',
-      );
+      notify({
+        message: isEn ? 'Could not download settings file.' : 'خطا در ذخیره فایل تنظیمات.',
+        tone: 'error',
+        category: 'system',
+      });
     }
   };
 
@@ -835,17 +878,19 @@ export function SettingsModal() {
       const raw = typeof reader.result === 'string' ? reader.result : '';
       const res = importSettingsJson(raw);
       if (res.ok) {
-        pushToast(
-          isEn
+        notify({
+          message: isEn
             ? `Imported ${formatDigits(res.importedCount, numerals)} settings cleanly (saved API keys preserved).`
             : `${formatDigits(res.importedCount, numerals)} تنظیم با موفقیت بازیابی شد (کلیدهای محرمانه قبلی حفظ شدند).`,
-          'success',
-        );
+          tone: 'success',
+          category: 'system',
+        });
       } else {
-        pushToast(
-          res.error ?? (isEn ? 'Import failed.' : 'ورود تنظیمات ناموفق بود.'),
-          'error',
-        );
+        notify({
+          message: res.error ?? (isEn ? 'Import failed.' : 'ورود تنظیمات ناموفق بود.'),
+          tone: 'error',
+          category: 'system',
+        });
       }
     };
     reader.readAsText(file, 'utf-8');
@@ -857,17 +902,19 @@ export function SettingsModal() {
     if (res.ok) {
       setImportDraft('');
       setImportPanelOpen(false);
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? `Imported ${formatDigits(res.importedCount, numerals)} settings cleanly (saved API keys preserved).`
           : `${formatDigits(res.importedCount, numerals)} تنظیم با موفقیت بازیابی شد (کلیدهای محرمانه قبلی حفظ شدند).`,
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } else {
-      pushToast(
-        res.error ?? (isEn ? 'Import failed.' : 'ورود تنظیمات ناموفق بود.'),
-        'error',
-      );
+      notify({
+        message: res.error ?? (isEn ? 'Import failed.' : 'ورود تنظیمات ناموفق بود.'),
+        tone: 'error',
+        category: 'system',
+      });
     }
   };
 
@@ -883,12 +930,13 @@ export function SettingsModal() {
       onConfirm: async () => {
         try {
           await resetAllSettings();
-          pushToast(
-            isEn
+          notify({
+            message: isEn
               ? 'All settings have been restored to defaults.'
               : 'همه تنظیمات به حالت پیش‌فرض بازنشانی شد.',
-            'success',
-          );
+            tone: 'success',
+            category: 'system',
+          });
         } catch (err) {
           notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
         }
@@ -922,11 +970,8 @@ export function SettingsModal() {
   })();
 
   const composerSendShortcutKeys =
-    sendKey === 'enter'
-      ? ['Enter']
-      : getDisplayShortcutKeys(['Ctrl', 'Enter'], isMac);
-  const composerNewlineShortcutKeys =
-    sendKey === 'enter' ? ['Shift', 'Enter'] : ['Enter'];
+    sendKey === 'enter' ? ['Enter'] : getDisplayShortcutKeys(['Ctrl', 'Enter'], isMac);
+  const composerNewlineShortcutKeys = sendKey === 'enter' ? ['Shift', 'Enter'] : ['Enter'];
 
   const effectiveBackendSelectValue: BackendPreference = isMac
     ? backendPreference === 'metal' || backendPreference === 'cpu'
@@ -971,7 +1016,10 @@ export function SettingsModal() {
     <StudioDialog
       titleId="fyby-settings-modal-title"
       width="wide"
-      onDismiss={handleDismiss}
+      trapFocus
+      guardOverlayDismiss
+      guardImeEscape
+      onDismiss={() => setActiveModal(null)}
     >
       <LachakCorner
         className="pointer-events-none absolute start-2.5 top-2.5 text-gold/35"
@@ -979,10 +1027,7 @@ export function SettingsModal() {
       />
 
       {/* Modal Header */}
-      <div
-        ref={anchorRef}
-        className="fyby-dialog-heading flex items-center justify-between gap-4 px-6 py-4"
-      >
+      <div className="fyby-dialog-heading flex items-center justify-between gap-4 px-6 py-4">
         <div className="flex min-w-0 items-center gap-3.5">
           <PackArtwork name="settings" size={44} framed rounded="2xl" />
           <div className="min-w-0">
@@ -1030,6 +1075,7 @@ export function SettingsModal() {
           role="tabpanel"
           id="fyby-settings-tabs-panel"
           aria-labelledby={`fyby-settings-tabs-${activeTab}`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable tabpanel needs keyboard focus for scrolling
           tabIndex={0}
           className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs"
         >
@@ -1102,20 +1148,13 @@ export function SettingsModal() {
                           onClick={() => selectTab('materials')}
                           className="fyby-ghost-btn inline-flex items-center gap-1 rounded-lg px-2 py-1 text-ui-11 font-semibold text-gold"
                         >
-                          <span>
-                            {isEn ? 'Open Material Studio' : 'کارگاه متریال'}
-                          </span>
+                          <span>{isEn ? 'Open Material Studio' : 'کارگاه متریال'}</span>
                           <ChevronRightIcon size={13} className="rtl:rotate-180" />
                         </button>
                       </div>
                       <div className="appearance-tray-picker__options">
                         {(
-                          [
-                            'carpet',
-                            'blackened-copper',
-                            'smoked-chrome',
-                            'black-chrome',
-                          ] as const
+                          ['carpet', 'blackened-copper', 'smoked-chrome', 'black-chrome'] as const
                         ).map((trayOption) => {
                           const selected = materials.tray === trayOption;
                           return (
@@ -1144,10 +1183,7 @@ export function SettingsModal() {
                               <span className="appearance-tray-choice__label">
                                 {getTrayFinishLabel(trayOption, theme, locale)}
                               </span>
-                              <span
-                                className="appearance-tray-choice__check"
-                                aria-hidden="true"
-                              >
+                              <span className="appearance-tray-choice__check" aria-hidden="true">
                                 <CheckIcon size={13} />
                               </span>
                             </label>
@@ -1158,9 +1194,9 @@ export function SettingsModal() {
                   )}
 
                   <div>
-                    <label className="mb-1.5 block font-medium text-ink-secondary">
+                    <span className="mb-1.5 block font-medium text-ink-secondary">
                       {isEn ? 'Interface Language' : 'زبان رابط کاربری'}
-                    </label>
+                    </span>
                     <div className="fyby-segmented-control grid w-full grid-cols-2 rounded-xl">
                       <button
                         type="button"
@@ -1184,9 +1220,9 @@ export function SettingsModal() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block font-medium text-ink-secondary">
+                    <span className="mb-1.5 block font-medium text-ink-secondary">
                       {isEn ? 'Default Calendar' : 'تقویم پیش‌فرض'}
-                    </label>
+                    </span>
                     <div className="fyby-segmented-control grid w-full grid-cols-2 rounded-xl">
                       <button
                         type="button"
@@ -1210,11 +1246,11 @@ export function SettingsModal() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block font-medium text-ink-secondary">
+                    <span className="mb-1.5 block font-medium text-ink-secondary">
                       {isEn
                         ? 'UI Numerals (Code & math always remain Latin)'
                         : 'اعداد رابط کاربری (کد و ریاضی همیشه لاتین می‌ماند)'}
-                    </label>
+                    </span>
                     <div className="fyby-segmented-control grid w-full grid-cols-2 rounded-xl">
                       <button
                         type="button"
@@ -1240,9 +1276,9 @@ export function SettingsModal() {
                   {/* Font Scale Selector */}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label className="font-medium text-ink-secondary">
+                      <span className="font-medium text-ink-secondary">
                         {isEn ? 'Reading & UI Font Size' : 'اندازه فونت متن و رابط کاربری'}
-                      </label>
+                      </span>
                       <span className="fyby-gold-pill rounded-full px-2 py-0.5 text-ui-10 font-semibold">
                         {fontScale === 'sm'
                           ? isEn
@@ -1396,19 +1432,11 @@ export function SettingsModal() {
                         <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle/80 bg-inset-well/70 px-2.5 py-1.5">
                           <div className="flex items-center gap-2">
                             {PREVIEW_UI_ICONS.map((uiName) => (
-                              <PackUiIcon
-                                key={uiName}
-                                name={uiName}
-                                packId={pack.id}
-                                size={16}
-                              />
+                              <PackUiIcon key={uiName} name={uiName} packId={pack.id} size={16} />
                             ))}
                           </div>
 
-                          <div
-                            className="flex shrink-0 items-center gap-1"
-                            aria-hidden="true"
-                          >
+                          <div className="flex shrink-0 items-center gap-1" aria-hidden="true">
                             <span
                               className="h-3 w-3 rounded-full border border-white/25 shadow-xs"
                               style={{ backgroundColor: pack.swatches.primary }}
@@ -1448,9 +1476,9 @@ export function SettingsModal() {
 
                 {/* Send-Key Mode */}
                 <div>
-                  <label className="mb-1.5 block font-medium text-ink-secondary">
+                  <span className="mb-1.5 block font-medium text-ink-secondary">
                     {isEn ? 'Send Message Shortcut' : 'کلید ارسال پیام در کادر متن'}
-                  </label>
+                  </span>
                   <div className="fyby-segmented-control grid w-full grid-cols-2 rounded-xl">
                     <button
                       type="button"
@@ -1486,11 +1514,7 @@ export function SettingsModal() {
                 <div className="space-y-2.5">
                   <SwitchField
                     className="fyby-inset-well gap-4 rounded-xl px-3.5 py-2.5"
-                    label={
-                      isEn
-                        ? 'Auto-Scroll While Streaming'
-                        : 'اسکرول خودکار هنگام نگارش پاسخ'
-                    }
+                    label={isEn ? 'Auto-Scroll While Streaming' : 'اسکرول خودکار هنگام نگارش پاسخ'}
                     description={
                       isEn
                         ? 'Follow incoming tokens smoothly unless you manually scroll up to read earlier messages.'
@@ -1502,11 +1526,7 @@ export function SettingsModal() {
 
                   <SwitchField
                     className="fyby-inset-well gap-4 rounded-xl px-3.5 py-2.5"
-                    label={
-                      isEn
-                        ? 'Show Token & Speed Metrics'
-                        : 'نمایش آمار توکن و سرعت (tok/s)'
-                    }
+                    label={isEn ? 'Show Token & Speed Metrics' : 'نمایش آمار توکن و سرعت (tok/s)'}
                     description={
                       isEn
                         ? 'Display token count, generation speed, and live streaming telemetry badges on assistant replies.'
@@ -1549,15 +1569,13 @@ export function SettingsModal() {
                       isEn ? (
                         <>
                           Disable if you frequently discuss dollar prices (
-                          <bdi dir="ltr">$100–$200</bdi>). Block math (
-                          <bdi dir="ltr">$$...$$</bdi>) and{' '}
-                          <bdi dir="ltr">{'\\(...\\)'}</bdi> always remain active.
+                          <bdi dir="ltr">$100–$200</bdi>). Block math (<bdi dir="ltr">$$...$$</bdi>)
+                          and <bdi dir="ltr">{'\\(...\\)'}</bdi> always remain active.
                         </>
                       ) : (
                         <>
-                          در صورت کار زیاد با مبالغ دلاری (
-                          <bdi dir="ltr">$100–$200</bdi>) می‌توانید غیرفعال کنید؛
-                          فرمول‌های <bdi dir="ltr">$$...$$</bdi> و{' '}
+                          در صورت کار زیاد با مبالغ دلاری (<bdi dir="ltr">$100–$200</bdi>) می‌توانید
+                          غیرفعال کنید؛ فرمول‌های <bdi dir="ltr">$$...$$</bdi> و{' '}
                           <bdi dir="ltr">{'\\(...\\)'}</bdi> همواره فعال‌اند.
                         </>
                       )
@@ -1573,15 +1591,11 @@ export function SettingsModal() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h3 className="text-ui-13 font-bold text-gold">
-                      {isEn
-                        ? 'Global Default System Prompt'
-                        : 'پرامپت سیستمی پیش‌فرض سراسری'}
+                      {isEn ? 'Global Default System Prompt' : 'پرامپت سیستمی پیش‌فرض سراسری'}
                     </h3>
                     <span
                       className={`${
-                        defaultSystemPrompt.trim()
-                          ? 'fyby-teal-pill'
-                          : 'fyby-gold-pill'
+                        defaultSystemPrompt.trim() ? 'fyby-teal-pill' : 'fyby-gold-pill'
                       } rounded-full px-2 py-0.5 text-ui-10 font-semibold`}
                     >
                       {defaultSystemPrompt.trim()
@@ -1632,8 +1646,7 @@ export function SettingsModal() {
                       : 'برای موتور محلی llama-server و سرورهای خارجی اعمال می‌شود.'}
                   </span>
                   <span>
-                    {formatDigits(defaultSystemPrompt.length, numerals)}{' '}
-                    {isEn ? 'chars' : 'نویسه'}
+                    {formatDigits(defaultSystemPrompt.length, numerals)} {isEn ? 'chars' : 'نویسه'}
                   </span>
                 </div>
               </section>
@@ -1873,8 +1886,7 @@ export function SettingsModal() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="fyby-teal-pill fyby-tabular-nums rounded-full px-2.5 py-0.5 text-ui-11 font-semibold">
                       {isEn ? 'Recommended: ' : 'پیشنهاد سیستم: '}
-                      {hardware?.recommendedBackend?.toUpperCase() ??
-                        (isMac ? 'METAL' : 'VULKAN')}
+                      {hardware?.recommendedBackend?.toUpperCase() ?? (isMac ? 'METAL' : 'VULKAN')}
                     </span>
                     {sidecar?.running && (
                       <span
@@ -1973,8 +1985,7 @@ export function SettingsModal() {
                               (hardware.primaryGpu.vramTotalMb / 1024).toFixed(1),
                               numerals,
                             )}{' '}
-                            {isEn ? 'GB' : 'گیگابایت'} (
-                            {hardware.primaryGpu.source.toUpperCase()})
+                            {isEn ? 'GB' : 'گیگابایت'} ({hardware.primaryGpu.source.toUpperCase()})
                             {hardware.primaryGpu.driverVersion
                               ? ` • ${isEn ? 'Driver' : 'درایور'} ${hardware.primaryGpu.driverVersion}`
                               : ''}
@@ -2088,11 +2099,7 @@ export function SettingsModal() {
                           className="fyby-velvet-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
                         >
                           <DownloadIcon size={14} />
-                          <span>
-                            {isEn
-                              ? 'Download CUDA Pack'
-                              : 'دانلود بسته شتاب‌دهنده CUDA'}
-                          </span>
+                          <span>{isEn ? 'Download CUDA Pack' : 'دانلود بسته شتاب‌دهنده CUDA'}</span>
                         </button>
                       )}
                     </div>
@@ -2134,13 +2141,11 @@ export function SettingsModal() {
                     label={
                       isEn ? (
                         <>
-                          Disable Memory-Mapped Loading (
-                          <bdi dir="ltr">--no-mmap</bdi>)
+                          Disable Memory-Mapped Loading (<bdi dir="ltr">--no-mmap</bdi>)
                         </>
                       ) : (
                         <>
-                          غیرفعال‌سازی بارگذاری mmap (
-                          <bdi dir="ltr">--no-mmap</bdi>)
+                          غیرفعال‌سازی بارگذاری mmap (<bdi dir="ltr">--no-mmap</bdi>)
                         </>
                       )
                     }
@@ -2166,9 +2171,7 @@ export function SettingsModal() {
                     <PackSelect
                       id="fyby-settings-backend"
                       value={effectiveBackendSelectValue}
-                      onChange={(e) =>
-                        setBackendPreference(e.target.value as BackendPreference)
-                      }
+                      onChange={(e) => setBackendPreference(e.target.value as BackendPreference)}
                       className="fyby-inset-well w-full rounded-xl px-3 py-2 text-ink-primary outline-none"
                     >
                       <option value="auto" className="bg-surface text-ink-primary">
@@ -2297,6 +2300,7 @@ export function SettingsModal() {
                       </option>
                       {hardware.gpus.map((gpu, idx) => (
                         <option
+                          // biome-ignore lint/suspicious/noArrayIndexKey: multi-GPU rigs with identical cards share gpu.name
                           key={`${gpu.name}-${idx}`}
                           value={String(idx)}
                           className="bg-surface text-ink-primary"
@@ -2346,13 +2350,7 @@ export function SettingsModal() {
                         onClick={() => setShowHfToken((prev) => !prev)}
                         className="fyby-ghost-btn shrink-0 rounded-xl border border-border-subtle px-2.5 py-2 text-ui-11 font-medium text-ink-secondary"
                       >
-                        {showHfToken
-                          ? isEn
-                            ? 'Hide'
-                            : 'مخفی'
-                          : isEn
-                            ? 'Show'
-                            : 'نمایش'}
+                        {showHfToken ? (isEn ? 'Hide' : 'مخفی') : isEn ? 'Show' : 'نمایش'}
                       </button>
                       {hfToken && (
                         <button
@@ -2438,16 +2436,128 @@ export function SettingsModal() {
                   <>
                     <div className="fyby-gold-rule" />
 
+                    {/* Saved Provider Profiles Registry */}
+                    <div data-remote-profiles-section="" className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-ui-11 font-medium text-ink-secondary">
+                            {isEn ? 'Saved Provider Profiles' : 'پروفایل‌های ذخیره‌شده'}
+                          </span>
+                          <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-ui-10 font-semibold text-ink-muted">
+                            {formatDigits(remoteProviders.length, numerals)}
+                          </span>
+                        </div>
+                        <button
+                          id="fyby-new-remote-profile-btn"
+                          type="button"
+                          onClick={handleCreateCustomProfile}
+                          className="fyby-card-interactive rounded-xl px-2.5 py-1 text-ui-11 font-semibold text-turquoise-bright hover:text-ink-primary"
+                        >
+                          {isEn ? '+ New Custom Profile' : '+ پروفایل سفارشی جدید'}
+                        </button>
+                      </div>
+
+                      {remoteProviders.length === 0 ? (
+                        <div
+                          data-remote-profiles-empty=""
+                          className="fyby-inset-well rounded-xl px-3 py-2.5 text-ui-11 text-ink-muted"
+                        >
+                          {isEn
+                            ? 'No saved provider profiles yet. Pick a preset below or create a custom profile with isolated credentials.'
+                            : 'هنوز پروفایلی ذخیره نشده است. یکی از پیش‌تنظیم‌های زیر را انتخاب کنید یا یک پروفایل سفارشی با کلید مجزا بسازید.'}
+                        </div>
+                      ) : (
+                        <div
+                          data-remote-profiles-list=""
+                          className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                        >
+                          {remoteProviders.map((profile) => {
+                            const isActive = profile.id === activeRemoteProviderId;
+                            const hasKey = Boolean(profile.apiKey?.trim());
+                            return (
+                              <div
+                                key={profile.id}
+                                data-remote-profile={profile.id}
+                                data-active={isActive ? 'true' : undefined}
+                                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors ${
+                                  isActive
+                                    ? 'border-turquoise-bright/50 bg-turquoise-soft/30'
+                                    : 'border-border-subtle bg-surface-subtle/40 hover:border-border-strong'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  data-select-remote-profile={profile.id}
+                                  aria-current={isActive ? 'true' : undefined}
+                                  onClick={() => handleSelectRemoteProfile(profile.id)}
+                                  className="min-w-0 flex-1 text-start outline-none"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-xs font-semibold text-ink-primary">
+                                      {profile.label ||
+                                        (isEn ? 'Unnamed Profile' : 'پروفایل بدون نام')}
+                                    </span>
+                                    {isActive && (
+                                      <span className="shrink-0 rounded-full bg-turquoise-soft px-1.5 py-0.5 text-ui-10 font-semibold text-turquoise-bright">
+                                        {isEn ? 'Active' : 'فعال'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-2 text-ui-10 text-ink-muted">
+                                    <span dir="ltr" className="bidi-ltr-isolate truncate font-mono">
+                                      {profile.defaultModel || profile.baseUrl}
+                                    </span>
+                                    <span className="shrink-0">•</span>
+                                    <span
+                                      className={`shrink-0 ${
+                                        hasKey ? 'text-turquoise-bright' : 'text-ink-muted'
+                                      }`}
+                                    >
+                                      {hasKey
+                                        ? isEn
+                                          ? 'Key saved'
+                                          : 'کلید ذخیره شده'
+                                        : isEn
+                                          ? 'No key'
+                                          : 'بدون کلید'}
+                                    </span>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  data-delete-remote-profile={profile.id}
+                                  onClick={() => handleDeleteRemoteProfile(profile.id)}
+                                  aria-label={
+                                    isEn
+                                      ? `Delete profile ${profile.label}`
+                                      : `حذف پروفایل ${profile.label}`
+                                  }
+                                  title={isEn ? 'Delete profile' : 'حذف پروفایل'}
+                                  className="fyby-ghost-btn shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-ruby-soft hover:text-ruby-bright"
+                                >
+                                  <TrashIcon size={13} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
                     {/* 1-Click Provider Presets */}
                     <div>
                       <div className="mb-1.5 text-ui-11 font-medium text-ink-secondary">
-                        {isEn ? 'Quick 1-Click Presets' : 'پیش‌تنظیم‌های آماده (یک کلیک)'}
+                        {isEn
+                          ? 'Quick Presets (Select or Add Profile)'
+                          : 'پیش‌تنظیم‌های آماده (انتخاب یا افزودن پروفایل)'}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {REMOTE_PROVIDER_PRESETS.map((preset) => {
-                          const isMatch =
-                            remoteProvider.baseUrl.trim().replace(/\/+$/, '') ===
-                              preset.baseUrl && remoteProvider.format === preset.format;
+                          const isMatch = activeRemoteProfile
+                            ? activeRemoteProfile.presetId === preset.id ||
+                              activeRemoteProfile.id === `remote-${preset.id}`
+                            : remoteProvider.baseUrl.trim().replace(/\/+$/, '') ===
+                                preset.baseUrl && remoteProvider.format === preset.format;
                           return (
                             <button
                               key={preset.id}
@@ -2470,6 +2580,32 @@ export function SettingsModal() {
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="fyby-remote-label-input"
+                          className="mb-1.5 block font-medium text-ink-secondary"
+                        >
+                          {isEn ? 'Profile Name' : 'نام پروفایل'}
+                        </label>
+                        <input
+                          id="fyby-remote-label-input"
+                          type="text"
+                          value={remoteProvider.label}
+                          onChange={(e) =>
+                            setRemoteProvider({
+                              ...remoteProvider,
+                              label: e.target.value,
+                            })
+                          }
+                          placeholder={
+                            isEn
+                              ? 'e.g. Personal OpenAI, Work Gateway'
+                              : 'مثلاً OpenAI شخصی یا گیت‌وی شرکت'
+                          }
+                          className="fyby-inset-well w-full rounded-xl px-3 py-2 text-xs text-ink-primary outline-none"
+                        />
+                      </div>
+
                       <div>
                         <label
                           htmlFor="fyby-settings-protocol"
@@ -2483,9 +2619,7 @@ export function SettingsModal() {
                           onChange={(e) =>
                             setRemoteProvider({
                               ...remoteProvider,
-                              format: e.target.value as
-                                | 'open_ai_compatible'
-                                | 'anthropic_messages',
+                              format: e.target.value as 'open_ai_compatible' | 'anthropic_messages',
                             })
                           }
                           className="fyby-inset-well w-full rounded-xl px-3 py-2 text-ink-primary outline-none"
@@ -2517,9 +2651,7 @@ export function SettingsModal() {
                           {fetchedRemoteModels.length > 0 && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setRemoteModelDropdownOpen((prev) => !prev)
-                              }
+                              onClick={() => setRemoteModelDropdownOpen((prev) => !prev)}
                               className="text-ui-10-5 font-semibold text-turquoise-bright hover:underline"
                             >
                               {isEn
@@ -2558,23 +2690,17 @@ export function SettingsModal() {
                           <div
                             id="fyby-remote-model-picker"
                             role="listbox"
-                            aria-label={
-                              isEn ? 'Fetched remote models' : 'مدل‌های دریافت‌شده'
-                            }
+                            aria-label={isEn ? 'Fetched remote models' : 'مدل‌های دریافت‌شده'}
                             className="fyby-modal-shell wool-host absolute inset-x-0 top-full z-20 mt-1 max-h-40 overflow-y-auto rounded-xl p-1.5"
                           >
                             <WoolSurface />
                             <div className="relative flex items-center justify-between px-2 py-1 text-ui-10 text-ink-muted">
-                              <span>
-                                {isEn ? 'Select fetched model' : 'انتخاب از مدل‌های سرور'}
-                              </span>
+                              <span>{isEn ? 'Select fetched model' : 'انتخاب از مدل‌های سرور'}</span>
                               <button
                                 type="button"
                                 onClick={() => setRemoteModelDropdownOpen(false)}
                                 className="text-ink-secondary hover:text-ink-primary"
-                                aria-label={
-                                  isEn ? 'Close model list' : 'بستن فهرست مدل'
-                                }
+                                aria-label={isEn ? 'Close model list' : 'بستن فهرست مدل'}
                               >
                                 <CloseIcon size={12} />
                               </button>
@@ -2644,10 +2770,7 @@ export function SettingsModal() {
                               <span className="truncate">{endpointPreview.url}</span>
                             </span>
                           ) : (
-                            <span
-                              id="fyby-remote-endpoint-error"
-                              className="text-ruby-bright"
-                            >
+                            <span id="fyby-remote-endpoint-error" className="text-ruby-bright">
                               {isEn
                                 ? 'Enter a valid http:// or https:// URL'
                                 : 'آدرس باید با http:// یا https:// شروع شود'}
@@ -2691,21 +2814,13 @@ export function SettingsModal() {
                             onClick={() => setShowRemoteApiKey((prev) => !prev)}
                             className="fyby-ghost-btn shrink-0 rounded-xl border border-border-subtle px-2.5 py-2 text-ui-11 font-medium text-ink-secondary"
                           >
-                            {showRemoteApiKey
-                              ? isEn
-                                ? 'Hide'
-                                : 'مخفی'
-                              : isEn
-                                ? 'Show'
-                                : 'نمایش'}
+                            {showRemoteApiKey ? (isEn ? 'Hide' : 'مخفی') : isEn ? 'Show' : 'نمایش'}
                           </button>
                           {remoteProvider.apiKey && (
                             <button
                               id="fyby-remote-apikey-clear"
                               type="button"
-                              onClick={() =>
-                                setRemoteProvider({ ...remoteProvider, apiKey: null })
-                              }
+                              onClick={() => setRemoteProvider({ ...remoteProvider, apiKey: null })}
                               className="fyby-ghost-btn shrink-0 rounded-xl border border-ruby-bright/50 px-2.5 py-2 text-ui-11 font-medium text-ink-secondary hover:bg-ruby-soft"
                             >
                               {isEn ? 'Clear' : 'پاک'}
@@ -2742,10 +2857,7 @@ export function SettingsModal() {
               </section>
 
               {/* Opt-In Local OpenAI-Compatible API Server (`127.0.0.1:<port>/v1`) */}
-              <section
-                data-local-api-card=""
-                className="fyby-card space-y-3.5 rounded-2xl p-4"
-              >
+              <section data-local-api-card="" className="fyby-card space-y-3.5 rounded-2xl p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <ServerApiIcon size={16} />
@@ -2784,7 +2896,9 @@ export function SettingsModal() {
                       }
                     }}
                     className={`${
-                      localApiStatus.running ? 'fyby-ghost-btn border border-ruby-bright/50 text-ruby-bright' : 'fyby-teal-btn'
+                      localApiStatus.running
+                        ? 'fyby-ghost-btn border border-ruby-bright/50 text-ruby-bright'
+                        : 'fyby-teal-btn'
                     } rounded-xl px-3.5 py-1.5 text-ui-11 font-semibold`}
                   >
                     {localApiBusy
@@ -2829,11 +2943,15 @@ export function SettingsModal() {
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="mb-1 block text-ui-11 font-medium text-ink-secondary">
+                    <label
+                      htmlFor="fyby-local-api-base-url"
+                      className="mb-1 block text-ui-11 font-medium text-ink-secondary"
+                    >
                       {isEn ? 'OpenAI Base URL' : 'نشانی Base URL'}
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
+                        id="fyby-local-api-base-url"
                         type="text"
                         dir="ltr"
                         readOnly
@@ -2857,7 +2975,9 @@ export function SettingsModal() {
                         className="fyby-ghost-btn inline-flex shrink-0 items-center gap-1 rounded-xl border border-border-subtle px-2.5 py-2 text-ui-11 font-medium text-ink-secondary"
                       >
                         {copiedLocalApi ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-                        <span>{copiedLocalApi ? (isEn ? 'Copied' : 'کپی شد') : isEn ? 'Copy' : 'کپی'}</span>
+                        <span>
+                          {copiedLocalApi ? (isEn ? 'Copied' : 'کپی شد') : isEn ? 'Copy' : 'کپی'}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -2917,9 +3037,7 @@ export function SettingsModal() {
                     <PackSelect
                       id="fyby-websearch-provider"
                       value={webSearchConfig.provider}
-                      onChange={(e) =>
-                        updateWebSearchConfig({ provider: e.target.value })
-                      }
+                      onChange={(e) => updateWebSearchConfig({ provider: e.target.value })}
                       className="fyby-inset-well w-full rounded-xl px-3 py-2 text-xs text-ink-primary outline-none"
                     >
                       <option value="duckduckgo" className="bg-surface text-ink-primary">
@@ -2979,9 +3097,7 @@ export function SettingsModal() {
                         type="url"
                         dir="ltr"
                         value={webSearchConfig.searxngUrl ?? ''}
-                        onChange={(e) =>
-                          updateWebSearchConfig({ searxngUrl: e.target.value })
-                        }
+                        onChange={(e) => updateWebSearchConfig({ searxngUrl: e.target.value })}
                         placeholder="http://127.0.0.1:8080"
                         className="fyby-inset-well bidi-ltr-isolate w-full rounded-xl px-3 py-2 font-mono text-xs text-ink-primary outline-none"
                       />
@@ -3002,9 +3118,7 @@ export function SettingsModal() {
                         type="password"
                         dir="ltr"
                         value={webSearchConfig.apiKey ?? ''}
-                        onChange={(e) =>
-                          updateWebSearchConfig({ apiKey: e.target.value })
-                        }
+                        onChange={(e) => updateWebSearchConfig({ apiKey: e.target.value })}
                         placeholder="API key..."
                         className="fyby-inset-well bidi-ltr-isolate w-full rounded-xl px-3 py-2 font-mono text-xs text-ink-primary outline-none"
                       />
@@ -3077,8 +3191,7 @@ export function SettingsModal() {
                   </div>
 
                   <span className="fyby-tabular-nums text-ui-11 text-ink-muted">
-                    {formatDigits(recentLogs.length, numerals)}{' '}
-                    {isEn ? 'lines' : 'خط'}
+                    {formatDigits(recentLogs.length, numerals)} {isEn ? 'lines' : 'خط'}
                   </span>
                 </button>
 
@@ -3180,9 +3293,7 @@ export function SettingsModal() {
                 <div className="space-y-2.5">
                   <SwitchField
                     className="fyby-inset-well gap-4 rounded-xl px-3.5 py-2.5"
-                    label={
-                      isEn ? 'Enable In-App Notifications' : 'فعال‌سازی اعلان‌های برنامه'
-                    }
+                    label={isEn ? 'Enable In-App Notifications' : 'فعال‌سازی اعلان‌های برنامه'}
                     description={
                       isEn
                         ? 'Show floating toast alerts for downloads, background replies, and system events.'
@@ -3228,9 +3339,7 @@ export function SettingsModal() {
 
                   <SwitchField
                     className="fyby-inset-well gap-4 rounded-xl px-3.5 py-2.5"
-                    label={
-                      isEn ? 'Subtle Harmonic Chime Sound' : 'صدای زنگوله ملایم (WebAudio)'
-                    }
+                    label={isEn ? 'Subtle Harmonic Chime Sound' : 'صدای زنگوله ملایم (WebAudio)'}
                     description={
                       isEn
                         ? 'Play a gentle synthesized chime for key completions (100% offline, respects reduced-motion preferences).'
@@ -3244,11 +3353,11 @@ export function SettingsModal() {
 
                 {/* Toast Duration */}
                 <div className="pt-1">
-                  <label className="mb-1.5 block font-medium text-ink-secondary">
+                  <span className="mb-1.5 block font-medium text-ink-secondary">
                     {isEn
                       ? 'Toast Auto-Dismiss Duration (Hovering always pauses countdown)'
                       : 'مدت زمان نمایش اعلان (نگه‌داشتن ماوس شمارش را متوقف می‌کند)'}
-                  </label>
+                  </span>
                   <div className="fyby-segmented-control grid w-full grid-cols-3 rounded-xl">
                     {TOAST_DURATION_OPTIONS.map((ms) => {
                       const seconds = ms / 1000;
@@ -3299,8 +3408,7 @@ export function SettingsModal() {
                   <button
                     type="button"
                     disabled={
-                      desktopPermission === 'granted' ||
-                      desktopPermission === 'unsupported'
+                      desktopPermission === 'granted' || desktopPermission === 'unsupported'
                     }
                     onClick={() => void handleRequestDesktopPermission()}
                     className="fyby-ghost-btn rounded-xl border border-gold-hairline/70 px-3.5 py-2 text-xs font-semibold text-ink-primary disabled:opacity-45"
@@ -3336,9 +3444,7 @@ export function SettingsModal() {
                     className="fyby-teal-btn inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
                   >
                     <NeyWaveIcon size={15} />
-                    <span>
-                      {isEn ? 'Send Test Notification' : 'ارسال اعلان آزمایشی'}
-                    </span>
+                    <span>{isEn ? 'Send Test Notification' : 'ارسال اعلان آزمایشی'}</span>
                   </button>
                 </div>
               </section>
@@ -3399,17 +3505,19 @@ export function SettingsModal() {
                     {displayStats.dataDir}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {(['models', 'image-models', 'images', 'tts', 'exports'] as const).map((sub) => (
-                      <button
-                        key={sub}
-                        type="button"
-                        onClick={() => void handleOpenDataDir(sub)}
-                        dir="ltr"
-                        className="bidi-ltr-isolate rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-ui-10 text-ink-secondary transition-colors hover:border-gold-hairline hover:text-gold"
-                      >
-                        {sub}/
-                      </button>
-                    ))}
+                    {(['models', 'image-models', 'images', 'tts', 'exports'] as const).map(
+                      (sub) => (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => void handleOpenDataDir(sub)}
+                          dir="ltr"
+                          className="bidi-ltr-isolate rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-ui-10 text-ink-secondary transition-colors hover:border-gold-hairline hover:text-gold"
+                        >
+                          {sub}/
+                        </button>
+                      ),
+                    )}
                   </div>
                 </div>
 
@@ -3476,9 +3584,7 @@ export function SettingsModal() {
                       id: 'free',
                       label: isEn ? 'Free Disk Space' : 'فضای آزاد دیسک',
                       bytes: displayStats.freeDiskBytes,
-                      accent: lowFreeDiskSpace
-                        ? 'text-ruby-bright'
-                        : 'text-turquoise-bright',
+                      accent: lowFreeDiskSpace ? 'text-ruby-bright' : 'text-turquoise-bright',
                     },
                   ].map((item) => (
                     <div
@@ -3486,12 +3592,8 @@ export function SettingsModal() {
                       data-storage-metric={item.id}
                       className="fyby-inset-well rounded-xl p-3 text-center"
                     >
-                      <div className="truncate text-ui-10-5 text-ink-muted">
-                        {item.label}
-                      </div>
-                      <div
-                        className={`fyby-tabular-nums mt-1 text-xs font-bold ${item.accent}`}
-                      >
+                      <div className="truncate text-ui-10-5 text-ink-muted">{item.label}</div>
+                      <div className={`fyby-tabular-nums mt-1 text-xs font-bold ${item.accent}`}>
                         {formatBytes(item.bytes, locale, numerals)}
                       </div>
                     </div>

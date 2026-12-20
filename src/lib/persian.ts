@@ -17,10 +17,7 @@ export function toLatinDigits(input: string | number): string {
     .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660));
 }
 
-export function formatDigits(
-  input: string | number,
-  numerals: 'persian' | 'latin',
-): string {
+export function formatDigits(input: string | number, numerals: 'persian' | 'latin'): string {
   return numerals === 'persian' ? toPersianDigits(input) : toLatinDigits(input);
 }
 
@@ -52,10 +49,7 @@ export function formatSpeed(
 ): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '';
   const mb = bytesPerSec / (1024 * 1024);
-  const txt =
-    locale === 'fa'
-      ? `${mb.toFixed(1)} مگابایت/ثانیه`
-      : `${mb.toFixed(1)} MB/s`;
+  const txt = locale === 'fa' ? `${mb.toFixed(1)} مگابایت/ثانیه` : `${mb.toFixed(1)} MB/s`;
   return formatDigits(txt, numerals);
 }
 
@@ -88,7 +82,8 @@ export function normalizePersianInput(text: string): string {
 
 // Test letters first so Persian numerals, Arabic punctuation and combining marks
 // cannot determine the reading direction of the words that follow them.
-const rtlLetter = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Hanifi_Rohingya}]/u;
+const rtlLetter =
+  /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Hanifi_Rohingya}]/u;
 
 export function detectTextDirection(text: string, fallback: 'rtl' | 'ltr' | null = 'rtl') {
   const firstLetter = text.match(/\p{Letter}/u)?.[0];

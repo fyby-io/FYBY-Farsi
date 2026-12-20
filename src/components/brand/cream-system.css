@@ -1,9 +1,12 @@
 /* Undyed Gabbeh. The shader and both raster fallbacks share the black carpet's
    measured nap, knot density, repeat and light direction. */
 html.light {
-  --cream-pile: url('../../assets/carpet/gabbeh-ivory-natural.webp');
-  --carpet-natural-wool: #e7ddc8 var(--cream-pile) repeat 0 0 / var(--natural-repeat-x) var(--natural-repeat-y);
-  --carpet-grazing-wool: #e3d7bf url('../../assets/carpet/gabbeh-ivory-grazing.webp') repeat 0 0 / var(--grazing-repeat-x) var(--grazing-repeat-y);
+  --cream-pile: url("../../assets/carpet/gabbeh-ivory-natural.webp");
+  --carpet-natural-wool:
+    #e7ddc8 var(--cream-pile) repeat 0 0 / var(--natural-repeat-x) var(--natural-repeat-y);
+  --carpet-grazing-wool:
+    #e3d7bf url("../../assets/carpet/gabbeh-ivory-grazing.webp") repeat 0 0 /
+    var(--grazing-repeat-x) var(--grazing-repeat-y);
   --carpet-black-dye: none;
   --field-wool: var(--cream-pile);
 }
@@ -13,7 +16,7 @@ html.light {
 html.light,
 html.light .fyby-app-shell,
 html.light .transcript-scroll,
-html.light .fyby-sidebar-shell[data-tray-finish=carpet] {
+html.light .fyby-sidebar-shell[data-tray-finish="carpet"] {
   color-scheme: light;
   --fb-canvas-deep: #d1bea2;
   --fb-canvas: #e8ddc7;
@@ -68,12 +71,12 @@ html.light .fyby-app-shell .studio-composer textarea::placeholder {
   color: var(--fb-ink-muted);
   opacity: 1;
 }
-html.light .fyby-app-shell .conversation-rail[data-tray-finish=carpet] {
+html.light .fyby-app-shell .conversation-rail[data-tray-finish="carpet"] {
   --rail-ink: var(--fb-ink-primary);
   --rail-accent: var(--fb-gold);
   --rail-muted: var(--fb-ink-secondary);
 }
-html.light .fyby-app-shell .fyby-sidebar-shell[data-tray-finish]:not([data-tray-finish=carpet]) {
+html.light .fyby-app-shell .fyby-sidebar-shell[data-tray-finish]:not([data-tray-finish="carpet"]) {
   color-scheme: light;
   box-shadow:
     0 14px 32px -10px rgba(48, 32, 18, 0.22),
@@ -89,7 +92,7 @@ html.light .fyby-app-shell .conversation-drawer {
   background: var(--fb-canvas);
   color: var(--fb-ink-primary);
 }
-html.light .fyby-app-shell .conversation-drawer:has(> [data-tray-finish=carpet]) {
+html.light .fyby-app-shell .conversation-drawer:has(> [data-tray-finish="carpet"]) {
   background: var(--carpet-natural-wool);
 }
 html.light .fyby-dialog::backdrop,
@@ -127,8 +130,8 @@ html.light:not(.plain) .fyby-app-shell .fyby-thinking-block.wool-host .fyby-thin
 html.light:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-input,
 html.light:not(.plain) .fyby-app-shell #fyby-templates-popover.wool-host .fyby-tpl-input,
 html.light:not(.plain) .fyby-app-shell #fyby-chat-settings-panel.wool-host textarea {
-  background: rgba(255, 250, 240, 0.50);
-  border-color: var(--picker-field-edge, rgba(112, 73, 14, 0.30));
+  background: rgba(255, 250, 240, 0.5);
+  border-color: var(--picker-field-edge, rgba(112, 73, 14, 0.3));
   color: var(--fb-ink-primary);
 }
 html.light:not(.plain) .fyby-app-shell #fyby-command-palette.wool-host .fyby-cmd-input:focus,
@@ -148,7 +151,10 @@ html.light:not(.plain) .fyby-app-shell .fyby-gold-pill {
   border-color: rgba(112, 73, 14, 0.32);
   box-shadow: none;
 }
-html.light .fyby-app-shell :is(.fyby-dialog, .fyby-floating-bar, .transcript-editor) :is(input, textarea, select) {
+html.light
+  .fyby-app-shell
+  :is(.fyby-dialog, .fyby-floating-bar, .transcript-editor)
+  :is(input, textarea, select) {
   color-scheme: light;
 }
 html.light .fyby-app-shell :is(.fyby-dialog, .fyby-floating-bar) select option {
@@ -160,30 +166,43 @@ html.light .fyby-app-shell .model-credit {
   color: var(--fb-gold);
 }
 html.light .fyby-app-shell :is(.fyby-teal-pill, .message-time small, .message-credit small),
-html.light .fyby-app-shell .studio-toast[data-tone=success] > svg,
-html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=success],
-html.light .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=success] {
+html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon="success"],
+html.light
+  .fyby-app-shell
+  #fyby-notification-panel.wool-host
+  .fyby-notif-icon[data-notif-icon="success"] {
   color: var(--fb-turquoise);
 }
-html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=warning],
-html.light .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=warning] {
+html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon="warning"],
+html.light
+  .fyby-app-shell
+  #fyby-notification-panel.wool-host
+  .fyby-notif-icon[data-notif-icon="warning"] {
   color: var(--fb-gold);
 }
-html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=info],
-html.light .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=info] {
+html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon="info"],
+html.light
+  .fyby-app-shell
+  #fyby-notification-panel.wool-host
+  .fyby-notif-icon[data-notif-icon="info"] {
   color: var(--fb-ink-secondary);
 }
 html.light .fyby-app-shell .fyby-dialog .text-ruby-bright,
-html.light .fyby-app-shell .studio-toast[data-tone=error] > svg,
-html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon=error],
-html.light .fyby-app-shell #fyby-notification-panel.wool-host .fyby-notif-icon[data-notif-icon=error],
+html.light .fyby-app-shell .fyby-toast-card.wool-host .fyby-toast-icon[data-toast-icon="error"],
+html.light
+  .fyby-app-shell
+  #fyby-notification-panel.wool-host
+  .fyby-notif-icon[data-notif-icon="error"],
 html.light .fyby-app-shell .fyby-danger-card > div:not(.wool-surface) svg {
   color: var(--fb-ruby);
 }
-html.light .fyby-app-shell :is(.fyby-dialog, .writing-tools, .message-actions, .fyby-floating-bar) button:disabled,
+html.light
+  .fyby-app-shell
+  :is(.fyby-dialog, .writing-tools, .message-actions, .fyby-floating-bar)
+  button:disabled,
 html.light .fyby-app-shell #fyby-notification-panel.wool-host button:disabled {
   color: var(--fb-ink-muted);
-  opacity: .7;
+  opacity: 0.7;
 }
 html.light .fyby-app-shell .fyby-danger-card.wool-host,
 html.light .fyby-app-shell .writing-tools button,
@@ -191,7 +210,7 @@ html.light .fyby-app-shell .transcript-scroll .fyby-prose blockquote,
 html.light .fyby-app-shell .fyby-code-card-header {
   color: var(--fb-ink-secondary);
 }
-html.light .fyby-app-shell .writing-tools .composer-voice[aria-pressed=true] {
+html.light .fyby-app-shell .writing-tools .composer-voice[aria-pressed="true"] {
   color: var(--thread-coral);
 }
 html.light .fyby-app-shell .transcript-editor button {
@@ -208,30 +227,61 @@ html.light .fyby-app-shell .fyby-code-card pre,
 html.light .fyby-app-shell .fyby-code-card pre.shiki span {
   color: var(--shiki-light, var(--fb-ink-primary)) !important;
 }
-html.light .fyby-app-shell .preview-transcript { color: var(--fb-ink-primary); }
+html.light .fyby-app-shell .preview-transcript {
+  color: var(--fb-ink-primary);
+}
 html.light .fyby-app-shell .preview-transcript b,
-html.light .fyby-app-shell .preview-tray > span[lang] { color: var(--fb-gold); }
-html.light .material-studio-scene { background-color: var(--fb-canvas); }
+html.light .fyby-app-shell .preview-tray > span[lang] {
+  color: var(--fb-gold);
+}
+html.light .material-studio-scene {
+  background-color: var(--fb-canvas);
+}
 
 /* A dark walnut ink caps the lightest thread highlights. Untextured section
    headings use the same ink, including notification and artifact headers. */
 @media (forced-colors: none) {
-  html.light .fyby-app-shell :is(h1, h2, h3, h4, h5, h6, [role=heading], .brand-heading,
-    .fyby-dialog :is(summary, legend), .topbar-title strong, .message-credit strong,
-    .rail-brand > :is(span, bdi), .starter-copy strong) {
+  html.light
+    .fyby-app-shell
+    :is(
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      [role="heading"],
+      .brand-heading,
+      .fyby-dialog :is(summary, legend),
+      .topbar-title strong,
+      .message-credit strong,
+      .rail-brand > :is(span, bdi),
+      .starter-copy strong
+    ) {
     color: var(--brand-heading-ink);
   }
   @supports (background-clip: text) and (-webkit-text-fill-color: transparent) {
-    html.light .fyby-app-shell :is(.brand-heading, .fyby-dialog :is(h2, h3, h4, summary, legend),
-      .fyby-prose :is(h1, h2, h3, h4, h5, h6), .topbar-title strong,
-      .rail-brand > :is(span, bdi), .rail-history-group h2, .welcome-tools h2, .starter-copy strong) {
+    html.light
+      .fyby-app-shell
+      :is(
+        .brand-heading,
+        .fyby-dialog :is(h2, h3, h4, summary, legend),
+        .fyby-prose :is(h1, h2, h3, h4, h5, h6),
+        .topbar-title strong,
+        .rail-brand > :is(span, bdi),
+        .rail-history-group h2,
+        .welcome-tools h2,
+        .starter-copy strong
+      ) {
       background-color: var(--brand-heading-ink);
       /* Put the dye in the image stack. Some WebViews clip away the solid
          blend backdrop when painting background-clip:text. */
-      background-image: linear-gradient(
-        color-mix(in srgb, var(--brand-heading-ink) 88%, transparent),
-        color-mix(in srgb, var(--brand-heading-ink) 88%, transparent)
-      ), var(--brand-gold-thread);
+      background-image:
+        linear-gradient(
+          color-mix(in srgb, var(--brand-heading-ink) 88%, transparent),
+          color-mix(in srgb, var(--brand-heading-ink) 88%, transparent)
+        ),
+        var(--brand-gold-thread);
       background-blend-mode: normal;
     }
   }
@@ -244,6 +294,8 @@ html.light .material-studio-scene { background-color: var(--fb-canvas); }
     }
   }
   @supports not selector(::-webkit-scrollbar) {
-    html.light .fyby-app-shell { scrollbar-color: #8c6045 #dbccb3; }
+    html.light .fyby-app-shell {
+      scrollbar-color: #8c6045 #dbccb3;
+    }
   }
 }

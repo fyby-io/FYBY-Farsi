@@ -104,9 +104,7 @@ export function formatTimestamp(
   if (options.calendar === 'jalali') {
     const j = dateToJalali(d);
     const monthName =
-      options.locale === 'fa'
-        ? JALALI_MONTHS_FA[j.month - 1]
-        : JALALI_MONTHS_EN[j.month - 1];
+      options.locale === 'fa' ? JALALI_MONTHS_FA[j.month - 1] : JALALI_MONTHS_EN[j.month - 1];
     raw =
       options.locale === 'fa'
         ? `${j.day} ${monthName} ${j.year}${timePart}`
@@ -121,10 +119,7 @@ export function formatTimestamp(
   return formatDigits(raw, options.numerals);
 }
 
-export function formatTimeOnly(
-  isoString: string,
-  numerals: 'persian' | 'latin',
-): string {
+export function formatTimeOnly(isoString: string, numerals: 'persian' | 'latin'): string {
   const d = new Date(isoString);
   if (Number.isNaN(d.getTime())) return '';
   const hh = String(d.getHours()).padStart(2, '0');

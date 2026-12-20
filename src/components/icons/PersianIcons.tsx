@@ -1,16 +1,15 @@
 import type { ImgHTMLAttributes } from 'react';
-import { PlainGlyph } from './PlainGlyph';
-import velvetKey from '../../../design/icon-packs/08-plush-kashan/send-key-rtl.webp';
-
 import {
   type ArtworkIconName,
-  type IconPackId,
-  type UiIconName,
   getArtworkUrl,
   getBrandOptics,
   getUiIconUrl,
+  type IconPackId,
+  type UiIconName,
 } from '@/lib/iconPacks';
 import { useSettingsStore } from '@/stores/settingsStore';
+import velvetKey from '../../../design/icon-packs/08-plush-kashan/send-key-rtl.webp';
+import { PlainGlyph } from './PlainGlyph';
 
 export type { ArtworkIconName, IconPackId, UiIconName };
 
@@ -22,8 +21,17 @@ function symbolSources(name: UiIconName, packId: IconPackId, size: number, fluid
   const compact = !fluid && width <= 56;
   const set = compact ? images : [...images, { width: 640, url: full }];
   // A large cached illustration must not override the optically sized mark on a compact control.
-  const sources = compact && images.map((image, index) => <source key={image.width} srcSet={image.url}
-    media={index < images.length - 1 ? `(max-resolution: ${image.width / width}dppx)` : undefined} />);
+  const sources =
+    compact &&
+    images.map((image, index) => (
+      <source
+        key={image.width}
+        srcSet={image.url}
+        media={
+          index < images.length - 1 ? `(max-resolution: ${image.width / width}dppx)` : undefined
+        }
+      />
+    ));
   return {
     compact,
     sources,
@@ -81,8 +89,16 @@ export function PackUiIcon({
   const activePack = useSettingsStore((s) => s.iconPack);
   const plain = useSettingsStore((s) => s.theme === 'plain');
   if (plain && !packId) {
-    return <PlainGlyph name={name} size={size} className={className} style={style}
-      label={alt || props['aria-label']} hidden={ariaHidden} />;
+    return (
+      <PlainGlyph
+        name={name}
+        size={size}
+        className={className}
+        style={style}
+        label={alt || props['aria-label']}
+        hidden={ariaHidden}
+      />
+    );
   }
   const resolvedPack = packId ?? activePack;
   const src = getUiIconUrl(resolvedPack, name);
@@ -106,7 +122,14 @@ export function PackUiIcon({
       {...props}
     />
   );
-  return symbol?.compact ? <picture className="contents">{symbol.sources}{image}</picture> : image;
+  return symbol?.compact ? (
+    <picture className="contents">
+      {symbol.sources}
+      {image}
+    </picture>
+  ) : (
+    image
+  );
 }
 
 /**
@@ -130,33 +153,43 @@ export function PackArtwork({
   const activePack = useSettingsStore((s) => s.iconPack);
   const plain = useSettingsStore((s) => s.theme === 'plain');
   if (plain && !packId) {
-    return <PlainGlyph name={name} size={size} className={className} style={style}
-      label={alt || props['aria-label']} hidden={ariaHidden} />;
+    return (
+      <PlainGlyph
+        name={name}
+        size={size}
+        className={className}
+        style={style}
+        label={alt || props['aria-label']}
+        hidden={ariaHidden}
+      />
+    );
   }
   const resolvedPack = packId ?? activePack;
   const src = getArtworkUrl(resolvedPack, name);
   const symbol = symbolSources(name, resolvedPack, size, style?.width === '100%');
   const Mount = symbol?.compact ? 'picture' : 'span';
   return (
-    <Mount className={`art-mount ${ROUNDED_CLASSES[rounded]} ${className}`.trim()}
+    <Mount
+      className={`art-mount ${ROUNDED_CLASSES[rounded]} ${className}`.trim()}
       data-framed={framed || aura || undefined}
       data-aura={aura || undefined}
-      style={{ width: size, height: size, ...style }}>
+      style={{ width: size, height: size, ...style }}
+    >
       {symbol?.sources}
-      <img src={src} {...symbol?.image}
+      <img
+        src={src}
+        {...symbol?.image}
         data-brand-role={name === 'app-mark' ? 'symbol' : undefined}
-        width={size} height={size} alt={alt}
+        width={size}
+        height={size}
+        alt={alt}
         aria-hidden={ariaHidden ?? (!alt && !props['aria-label'] ? true : undefined)}
-        draggable={false} decoding="async" {...props} />
+        draggable={false}
+        decoding="async"
+        {...props}
+      />
     </Mount>
   );
-}
-
-/**
- * The three-piece FYBY mark in the selected material.
- */
-export function ToranjIcon({ size = 24, ...props }: PackIconProps) {
-  return <PackUiIcon name="app-mark" size={size} {...props} />;
 }
 
 /**
@@ -207,12 +240,19 @@ interface StudioIconProps {
   framed?: boolean;
 }
 
-function StudioIcon({ name, size = 20, className = '', framed }: StudioIconProps & {
+function StudioIcon({
+  name,
+  size = 20,
+  className = '',
+  framed,
+}: StudioIconProps & {
   name: 'image-studio' | 'knowledge';
 }) {
-  return framed
-    ? <PackArtwork name={name} size={size} className={className} framed rounded="2xl" />
-    : <PackUiIcon name={name} size={size} className={className} />;
+  return framed ? (
+    <PackArtwork name={name} size={size} className={className} framed rounded="2xl" />
+  ) : (
+    <PackUiIcon name={name} size={size} className={className} />
+  );
 }
 
 export function ImageStudioIcon(props: StudioIconProps) {
@@ -227,13 +267,7 @@ export function KnowledgeBookIcon(props: StudioIconProps) {
  * Subtle Lachak (لچک) Persian corner hairline filigree — used sparingly on
  * welcome screen, modal headers, and brand card corners only.
  */
-export function LachakCorner({
-  className,
-  size = 44,
-}: {
-  className?: string;
-  size?: number;
-}) {
+export function LachakCorner({ className, size = 44 }: { className?: string; size?: number }) {
   const plain = useSettingsStore((s) => s.theme === 'plain');
   if (plain) return null;
   return (
@@ -249,12 +283,7 @@ export function LachakCorner({
     >
       <path d="M2 46V12C2 6.5 6.5 2 12 2H46" opacity="0.55" />
       <path d="M7 38V14C7 10.1 10.1 7 14 7H38" opacity="0.32" />
-      <path
-        d="M12 12L17 14.5L14.5 17L12 12Z"
-        fill="currentColor"
-        stroke="none"
-        opacity="0.5"
-      />
+      <path d="M12 12L17 14.5L14.5 17L12 12Z" fill="currentColor" stroke="none" opacity="0.5" />
       <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" opacity="0.7" />
     </svg>
   );
@@ -286,13 +315,7 @@ export function StarIcon({
   filled = false,
   ...props
 }: PackIconProps & { filled?: boolean }) {
-  return (
-    <PackUiIcon
-      name={filled ? 'favorite' : 'favorite-outline'}
-      size={size}
-      {...props}
-    />
-  );
+  return <PackUiIcon name={filled ? 'favorite' : 'favorite-outline'} size={size} {...props} />;
 }
 
 export function CopyIcon({ size = 16, ...props }: PackIconProps) {

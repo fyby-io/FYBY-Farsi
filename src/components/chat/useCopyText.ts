@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { notify } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 export function useCopyText() {
@@ -14,9 +15,15 @@ export function useCopyText() {
       setCopied(true);
       timer.current = window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      const { locale, pushToast } = useSettingsStore.getState();
-      pushToast(locale === 'fa' ? 'کپی انجام نشد. متن را انتخاب و کپی کنید.'
-        : 'Clipboard unavailable. Select the text and copy it.', 'error');
+      const { locale } = useSettingsStore.getState();
+      notify({
+        message:
+          locale === 'fa'
+            ? 'کپی انجام نشد. متن را انتخاب و کپی کنید.'
+            : 'Clipboard unavailable. Select the text and copy it.',
+        tone: 'error',
+        category: 'system',
+      });
     }
   };
   return { copy, copied };

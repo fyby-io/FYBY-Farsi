@@ -1,11 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import {
-  ChevronIcon,
-  CloseIcon,
-  RefreshIcon,
-} from '@/components/icons/PersianIcons';
+import { ChevronIcon, CloseIcon, RefreshIcon } from '@/components/icons/PersianIcons';
 import { WoolSurface } from '@/components/materials/WoolSurface';
 import { getDict } from '@/lib/i18n';
 import type { Message } from '@/lib/types';
@@ -25,10 +21,7 @@ interface MessageTimelineProps {
   messages: Message[];
 }
 
-export function MessageTimeline({
-  conversationId,
-  messages,
-}: MessageTimelineProps) {
+export function MessageTimeline({ conversationId, messages }: MessageTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const extentRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -51,12 +44,8 @@ export function MessageTimeline({
   const clearConversationError = useChatStore((s) => s.clearConversationError);
 
   // Narrow selectors: ONLY re-renders when streaming starts/stops or active message ID changes — NEVER per token!
-  const isStreaming = useStreamStore(
-    selectIsConversationStreaming(conversationId),
-  );
-  const activeStreamMessageId = useStreamStore(
-    selectActiveStreamMessageId(conversationId),
-  );
+  const isStreaming = useStreamStore(selectIsConversationStreaming(conversationId));
+  const activeStreamMessageId = useStreamStore(selectActiveStreamMessageId(conversationId));
 
   const autoScrollRef = useRef(autoScroll);
   autoScrollRef.current = autoScroll;
@@ -75,11 +64,8 @@ export function MessageTimeline({
   });
 
   // Prevent scroll jumps when unmeasured items above the viewport or async Shiki blocks resize
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (
-    item,
-    _delta,
-    instance,
-  ) => item.start < (instance.scrollOffset ?? 0);
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    item.start < (instance.scrollOffset ?? 0);
 
   const markProgrammaticScroll = useCallback((durationMs = 160) => {
     isProgrammaticScrollRef.current = true;
@@ -100,13 +86,8 @@ export function MessageTimeline({
   const followBottom = useCallback(() => {
     const viewport = scrollRef.current;
     if (!viewport) return;
-    const distanceFromBottom =
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    if (
-      autoScrollRef.current &&
-      stickToBottomRef.current &&
-      distanceFromBottom > 2
-    ) {
+    const distanceFromBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    if (autoScrollRef.current && stickToBottomRef.current && distanceFromBottom > 2) {
       markProgrammaticScroll(120);
       virtualizer.scrollToEnd();
     }
@@ -121,10 +102,7 @@ export function MessageTimeline({
     // Never detach stickiness from programmatic frames or measurement adjustments
     if (distanceFromBottom <= 2) {
       stickToBottomRef.current = true;
-    } else if (
-      !isProgrammaticScrollRef.current &&
-      (hasUserIntent || el.matches(':active'))
-    ) {
+    } else if (!isProgrammaticScrollRef.current && (hasUserIntent || el.matches(':active'))) {
       stickToBottomRef.current = false;
     }
 
@@ -141,13 +119,12 @@ export function MessageTimeline({
     // Keep programmatic guard active across smooth-scroll frames so onScroll never resets stickToBottomRef
     markProgrammaticScroll(550);
     virtualizer.scrollToEnd({
-      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-        ? 'auto'
-        : 'smooth',
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
     });
   }, [markProgrammaticScroll, virtualizer]);
 
   // Follow late layout, async Markdown/Shiki, font and viewport changes while pinned to bottom
+  // biome-ignore lint/correctness/useExhaustiveDependencies: conversationId intentionally re-pins scroll on conversation switch
   useLayoutEffect(() => {
     const viewport = scrollRef.current;
     const extent = extentRef.current;
@@ -167,13 +144,7 @@ export function MessageTimeline({
     observer.observe(extent);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [
-    conversationId,
-    followBottom,
-    highlightedMessageId,
-    markProgrammaticScroll,
-    virtualizer,
-  ]);
+  }, [conversationId, followBottom, highlightedMessageId, markProgrammaticScroll, virtualizer]);
 
   // Jump directly to & center-align highlighted search hit message
   useEffect(() => {
@@ -191,6 +162,7 @@ export function MessageTimeline({
   }, [highlightedMessageId, markProgrammaticScroll, messages, virtualizer]);
 
   // Zero-re-render ResizeObserver observing dynamically mounted streaming row
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activeStreamMessageId intentionally re-binds observer when streaming target changes
   useEffect(() => {
     if (!isStreaming) {
       streamingObserverRef.current?.disconnect();
@@ -244,12 +216,12 @@ export function MessageTimeline({
   // Show standalone inline error card when the failed turn has no preserved assistant bubble
   const showStandaloneErrorBanner = Boolean(
     convError &&
-      (!convError.failedMessageId ||
-        !messages.some((m) => m.id === convError.failedMessageId)),
+      (!convError.failedMessageId || !messages.some((m) => m.id === convError.failedMessageId)),
   );
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: scrollable transcript container tracks user scroll intent */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -273,8 +245,7 @@ export function MessageTimeline({
         onKeyDown={(e) => {
           if (
             e.currentTarget.scrollTop > 0 &&
-            (['ArrowUp', 'PageUp', 'Home'].includes(e.key) ||
-              (e.key === ' ' && e.shiftKey))
+            (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey))
           ) {
             stickToBottomRef.current = false;
             markUserScrollIntent();
@@ -285,8 +256,7 @@ export function MessageTimeline({
           const el = scrollRef.current;
           if (!el) return;
           const rect = el.getBoundingClientRect();
-          const nearEdge =
-            e.clientX >= rect.right - 20 || e.clientX <= rect.left + 20;
+          const nearEdge = e.clientX >= rect.right - 20 || e.clientX <= rect.left + 20;
           if (nearEdge) markUserScrollIntent();
         }}
         className="transcript-scroll fyby-no-scroll-anchor"
@@ -308,11 +278,7 @@ export function MessageTimeline({
                 key={vRow.key}
                 data-index={vRow.index}
                 data-streaming-row={isStreamingRow ? 'true' : undefined}
-                ref={
-                  isStreamingRow
-                    ? bindStreamingRowRef
-                    : virtualizer.measureElement
-                }
+                ref={isStreamingRow ? bindStreamingRowRef : virtualizer.measureElement}
                 style={{
                   position: 'absolute',
                   insetBlockStart: 0,

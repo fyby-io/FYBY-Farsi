@@ -34,7 +34,7 @@ pub async fn download_voice_pack_with_options<F>(
     hf_token: Option<String>,
     hf_mirror: Option<String>,
     cancel: CancellationToken,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<TtsVoiceSpec, AppError>
 where
     F: FnMut(DownloadProgressEvent) + Send,
@@ -80,7 +80,7 @@ where
             hf_mirror,
         },
         cancel,
-        |ev| on_progress(ev),
+        on_progress,
     )
     .await?;
 

@@ -126,6 +126,12 @@ export function ConfirmDialog() {
           closeConfirm();
         }
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !busy) {
+          e.preventDefault();
+          closeConfirm();
+        }
+      }}
       className="fyby-modal-backdrop fixed inset-0 z-[60] m-0 flex h-dvh w-dvw max-h-none max-w-none items-center justify-center border-0 p-4 text-ink-primary backdrop:bg-transparent"
     >
       <div
@@ -163,10 +169,7 @@ export function ConfirmDialog() {
 
         {/* Body */}
         <div className="relative z-10 px-5 py-4">
-          <p
-            id="fyby-confirm-dialog-desc"
-            className="text-xs leading-6 text-ink-secondary"
-          >
+          <p id="fyby-confirm-dialog-desc" className="text-xs leading-6 text-ink-secondary">
             {dialog.description}
           </p>
         </div>
@@ -194,18 +197,9 @@ export function ConfirmDialog() {
             } inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold`}
           >
             {busy && (
-              <span
-                aria-hidden="true"
-                className="fb-stream-dot h-2 w-2 rounded-full bg-current"
-              />
+              <span aria-hidden="true" className="fb-stream-dot h-2 w-2 rounded-full bg-current" />
             )}
-            <span>
-              {busy
-                ? isEn
-                  ? 'Working…'
-                  : 'در حال انجام…'
-                : dialog.confirmLabel}
-            </span>
+            <span>{busy ? (isEn ? 'Working…' : 'در حال انجام…') : dialog.confirmLabel}</span>
           </button>
         </div>
       </div>

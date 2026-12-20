@@ -1,6 +1,6 @@
-import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
+import MarkdownIt from 'markdown-it';
 import { createCssVariablesTheme, createHighlighterCore, type HighlighterCore } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import { detectTextDirection } from './persian';
@@ -10,8 +10,7 @@ export type MarkdownSegment =
   | { type: 'code'; language: string; code: string; closed: boolean };
 
 export type ThinkingSegment =
-  | { type: 'thinking'; content: string; closed: boolean }
-  | { type: 'answer'; content: string };
+  { type: 'thinking'; content: string; closed: boolean } | { type: 'answer'; content: string };
 
 export interface RenderProseOptions {
   /** Set false for actively streaming tail paragraphs so partial frames never evict cached completed blocks. */
@@ -158,6 +157,12 @@ function isClosingFence(line: string, fenceChar: '`' | '~', fenceLen: number): b
 // Reasoning / Thinking Tag Extraction (<think> / <thought>, fence- & code-safe)
 // ---------------------------------------------------------------------------
 
+const OPEN_THINKING_TAG_RE = /<(think|thought)(?:\s[^>]*)?>/iy;
+const CLOSE_THINKING_TAG_RE: Record<'think' | 'thought', RegExp> = {
+  think: /<\/think\s*>/iy,
+  thought: /<\/thought\s*>/iy,
+};
+
 /**
  * Extracts `<think>...</think>` and `<thought>...</thought>` reasoning blocks
  * from raw or actively streaming LLM output while ignoring literal tags inside
@@ -246,18 +251,14 @@ export function extractThinkingSegments(raw: string): ThinkingSegment[] {
     }
 
     // Reset unclosed inline code span across blank line boundary
-    if (
-      inlineBacktickLen > 0 &&
-      raw[i] === '\n' &&
-      i + 1 < len &&
-      raw[i + 1] === '\n'
-    ) {
+    if (inlineBacktickLen > 0 && raw[i] === '\n' && i + 1 < len && raw[i + 1] === '\n') {
       inlineBacktickLen = 0;
     }
 
     // Check for opening <think> / <thought> tag when outside code
     if (mode === 'answer' && !inCodeFence && inlineBacktickLen === 0 && raw[i] === '<') {
-      const openMatch = /^<(think|thought)(?:\s[^>]*)?>/i.exec(raw.slice(i));
+      OPEN_THINKING_TAG_RE.lastIndex = i;
+      const openMatch = OPEN_THINKING_TAG_RE.exec(raw);
       if (openMatch) {
         pushBuf(true);
         mode = 'thinking';
@@ -269,8 +270,10 @@ export function extractThinkingSegments(raw: string): ThinkingSegment[] {
     }
 
     // Check for matching closing </think> / </thought> tag while in thinking mode
-    if (mode === 'thinking' && activeTag && raw[i] === '<') {
-      const closeMatch = new RegExp(`^</${activeTag}\\s*>`, 'i').exec(raw.slice(i));
+    if (mode === 'thinking' && activeTag && raw[i] === '<' && raw[i + 1] === '/') {
+      const closeRe = CLOSE_THINKING_TAG_RE[activeTag];
+      closeRe.lastIndex = i;
+      const closeMatch = closeRe.exec(raw);
       if (closeMatch) {
         pushBuf(true);
         mode = 'answer';
@@ -302,9 +305,7 @@ export function extractThinkingSegments(raw: string): ThinkingSegment[] {
     pushBuf(true);
   }
 
-  return segments.filter((seg) =>
-    seg.type === 'thinking' ? true : seg.content.trim().length > 0,
-  );
+  return segments.filter((seg) => (seg.type === 'thinking' ? true : seg.content.trim().length > 0));
 }
 
 /**
@@ -446,8 +447,7 @@ const md = new MarkdownIt({
 /** Read the first prose letters, skipping thinking blocks, isolated code, URLs and formulae. */
 export function messageReadingDirection(source: string, fallback: 'rtl' | 'ltr'): 'rtl' | 'ltr' {
   const visible =
-    stripThinkingTags(source) ||
-    source.replace(/<\/?(?:think|thought)\b[^>]*>/gi, '').trim();
+    stripThinkingTags(source) || source.replace(/<\/?(?:think|thought)\b[^>]*>/gi, '').trim();
   // Most streamed replies begin with ordinary words. Read that stable prefix
   // without parsing the growing reply once more on every token.
   const openingWord = /^ {0,3}(\p{L}[\p{L}\p{M}]*)(?:\s|$)/u.exec(visible);
@@ -466,7 +466,10 @@ function firstProseDirection(tokens: ReturnType<typeof md.parse>, start = 0, par
       if (token.type === 'link_open') inAutoLink = token.info === 'auto';
       if (token.type === 'link_close') inAutoLink = false;
       if (token.type !== 'text' || inAutoLink) continue;
-      const text = token.content.replace(/@@FYBY_MATH_\d+@@|\$\$[\s\S]*?\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$/g, '');
+      const text = token.content.replace(
+        /@@FYBY_MATH_\d+@@|\$\$[\s\S]*?\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$/g,
+        '',
+      );
       const direction = detectTextDirection(text, null);
       if (direction) return direction;
     }
@@ -475,13 +478,7 @@ function firstProseDirection(tokens: ReturnType<typeof md.parse>, start = 0, par
 }
 
 // Enforce dir="auto" on prose & table cells so mixed Persian & English align naturally
-for (const ruleName of [
-  'paragraph_open',
-  'heading_open',
-  'list_item_open',
-  'th_open',
-  'td_open',
-]) {
+for (const ruleName of ['paragraph_open', 'heading_open', 'list_item_open', 'th_open', 'td_open']) {
   const defaultRender =
     md.renderer.rules[ruleName] ||
     ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
@@ -562,15 +559,10 @@ function isLikelyCurrencyOrShellExpr(expr: string): boolean {
  * paragraphs & equations never re-run markdown-it + KaTeX + DOMPurify on later frames.
  * Pass `{ cacheable: false }` on actively streaming tail blocks to prevent LRU thrashing.
  */
-export function renderProseHtml(
-  markdownProse: string,
-  options?: RenderProseOptions,
-): string {
+export function renderProseHtml(markdownProse: string, options?: RenderProseOptions): string {
   const cacheable = options?.cacheable ?? true;
   const singleDollarMath = options?.singleDollarMath ?? true;
-  const cacheKey = singleDollarMath
-    ? markdownProse
-    : `\0noSingleDollar\0${markdownProse}`;
+  const cacheKey = singleDollarMath ? markdownProse : `\0noSingleDollar\0${markdownProse}`;
 
   if (cacheable) {
     const cached = proseHtmlCache.get(cacheKey);
@@ -594,9 +586,7 @@ export function renderProseHtml(
         strict: false,
       });
       const idx = mathPlaceholders.length;
-      mathPlaceholders.push(
-        `<span dir="ltr" class="bidi-ltr-isolate">${rendered}</span>`,
-      );
+      mathPlaceholders.push(`<span dir="ltr" class="bidi-ltr-isolate">${rendered}</span>`);
       return `@@FYBY_MATH_${idx}@@`;
     } catch {
       return expr;
@@ -605,29 +595,23 @@ export function renderProseHtml(
 
   // Protect multi-backtick AND single-backtick inline code spans before math matching
   const codeSpans: string[] = [];
-  let protectedText = markdownProse.replace(
-    /(`+)(?!`)(.+?)(?<!`)\1(?!`)/gs,
-    (match) => {
-      const idx = codeSpans.length;
-      codeSpans.push(match);
-      return `@@FYBY_CODE_${idx}@@`;
-    },
-  );
+  let protectedText = markdownProse.replace(/(`+)(?!`)(.+?)(?<!`)\1(?!`)/gs, (match) => {
+    const idx = codeSpans.length;
+    codeSpans.push(match);
+    return `@@FYBY_CODE_${idx}@@`;
+  });
 
   // Display math: $$ ... $$ and \[ ... \]
-  protectedText = protectedText.replace(
-    /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g,
-    (_, expr: string) => renderMath(expr, true),
+  protectedText = protectedText.replace(/(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g, (_, expr: string) =>
+    renderMath(expr, true),
   );
-  protectedText = protectedText.replace(
-    /\\\[([\s\S]+?)\\\]/g,
-    (_, expr: string) => renderMath(expr, true),
+  protectedText = protectedText.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr: string) =>
+    renderMath(expr, true),
   );
 
   // Inline math: \(...\) — allows nested parentheses like \(f(x) = \sin(x)\)
-  protectedText = protectedText.replace(
-    /\\\((.+?)\\\)/g,
-    (_, expr: string) => renderMath(expr, false),
+  protectedText = protectedText.replace(/\\\((.+?)\\\)/g, (_, expr: string) =>
+    renderMath(expr, false),
   );
 
   // Inline math: $...$ with strict currency & shell-variable guards
@@ -825,10 +809,7 @@ export async function highlightCodeWithShiki(
     }
     return html;
   } catch {
-    const escaped = code
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    const escaped = code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     return `<pre><code>${escaped}</code></pre>`;
   }
 }

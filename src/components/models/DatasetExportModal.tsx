@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { SwitchField } from '@/components/brand/SwitchField';
 import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
@@ -9,16 +9,14 @@ import {
   CloseIcon,
   DatasetExportIcon,
   FolderIcon,
-  LachakCorner,
   PackArtwork,
   StarIcon,
 } from '@/components/icons/PersianIcons';
 import { formatDigits } from '@/lib/persian';
-import { isImeComposing } from '@/lib/shortcuts';
 import { api, extractErrorPayload, isTauriRuntime, pickJsonlSavePath } from '@/lib/tauri';
 import type { ExportDatasetResult } from '@/lib/types';
-import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useChatStore } from '@/stores/chatStore';
+import { notify } from '@/stores/notificationStore';
 import { getDefaultSystemPrompt, useSettingsStore } from '@/stores/settingsStore';
 
 export function DatasetExportModal() {
@@ -26,14 +24,11 @@ export function DatasetExportModal() {
   const activeModal = useSettingsStore((s) => s.activeModal);
   const present = useDialogPresence(activeModal, 'export');
   const setActiveModal = useSettingsStore((s) => s.setActiveModal);
-  const pushToast = useSettingsStore((s) => s.pushToast);
   const locale = useSettingsStore((s) => s.locale);
   const numerals = useSettingsStore((s) => s.numerals);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
   const conversations = useChatStore((s) => s.conversations);
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
   const editedPath = useRef(false);
 
   const [format, setFormat] = useState<'share_gpt' | 'chat_ml'>('share_gpt');
@@ -43,24 +38,6 @@ export function DatasetExportModal() {
   const [result, setResult] = useState<ExportDatasetResult | null>(null);
 
   const isOpen = activeModal === 'export';
-
-  useLayoutEffect(() => {
-    dialogRef.current = anchorRef.current?.closest('dialog') ?? null;
-  }, [present]);
-
-  useModalFocusTrap(dialogRef, isOpen, { restoreFocus: false });
-
-  // Guard Escape during IME composition so dismissing an IME popup never closes the dialog
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isImeComposing(e)) {
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen]);
 
   const starredConversations = conversations.filter((c) => c.starredCount > 0).length;
   const totalStarredTurns = conversations.reduce((acc, c) => acc + c.starredCount, 0);
@@ -90,12 +67,6 @@ export function DatasetExportModal() {
 
   if (!present) return null;
 
-  const handleDismiss = () => {
-    const state = useSettingsStore.getState();
-    if (state.confirmDialog || state.commandPaletteOpen) return;
-    setActiveModal(null);
-  };
-
   const handleBrowse = async () => {
     if (!desktopActionAvailable()) return;
     const picked = await pickJsonlSavePath(outputPath || `fyby_sft_${format}.jsonl`);
@@ -107,13 +78,14 @@ export function DatasetExportModal() {
 
   const handleExport = async () => {
     if (!isTauriRuntime()) {
-      pushToast(
-        copy(
+      notify({
+        message: copy(
           'خروجی گرفتن به فایل JSONL در برنامه دسکتاپ فعال است.',
           'File export is available in the desktop app.',
         ),
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
     setExporting(true);
@@ -125,45 +97,40 @@ export function DatasetExportModal() {
         defaultSystemPrompt: defaultSystemPrompt.trim() || getDefaultSystemPrompt(locale),
       });
       setResult(res);
-      pushToast(
-        copy(
+      notify({
+        message: copy(
           `${formatDigits(res.conversationsExported, numerals)} گفت‌وگو ذخیره شد.`,
           `Saved ${formatDigits(res.conversationsExported, numerals)} conversations to JSONL.`,
         ),
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } catch (err) {
       const error = extractErrorPayload(err);
-      pushToast(copy(error.messageFa, error.message), 'error');
+      notify({
+        message: copy(error.messageFa, error.message),
+        tone: 'error',
+        category: 'system',
+      });
     } finally {
       setExporting(false);
     }
   };
 
-  const exportableConversations = starredOnly
-    ? starredConversations
-    : conversations.length;
+  const exportableConversations = starredOnly ? starredConversations : conversations.length;
 
   return (
     <StudioDialog
       titleId="fyby-export-modal-title"
       width="narrow"
-      onDismiss={handleDismiss}
+      trapFocus
+      guardOverlayDismiss
+      guardImeEscape
+      cornerOrnamentSize={30}
+      onDismiss={() => setActiveModal(null)}
     >
-      <LachakCorner
-        className="pointer-events-none absolute start-2.5 top-2.5 text-gold/35 rtl:-scale-x-100"
-        size={30}
-      />
-      <LachakCorner
-        className="pointer-events-none absolute end-2.5 top-2.5 text-gold/35 ltr:-scale-x-100"
-        size={30}
-      />
-
       {/* Modal Header */}
-      <div
-        ref={anchorRef}
-        className="fyby-dialog-heading relative flex items-start justify-between gap-4 px-6 py-4.5"
-      >
+      <div className="fyby-dialog-heading relative flex items-start justify-between gap-4 px-6 py-4.5">
         <div className="flex min-w-0 items-center gap-3.5">
           <PackArtwork name="export" size={48} framed rounded="2xl" />
           <div className="min-w-0">
@@ -236,9 +203,7 @@ export function DatasetExportModal() {
         {/* Format Selector */}
         <div className="space-y-2.5">
           <div className="flex items-center gap-2.5">
-            <h3 className="font-bold text-gold">
-              {copy('قالب خروجی JSONL', 'JSONL format')}
-            </h3>
+            <h3 className="font-bold text-gold">{copy('قالب خروجی JSONL', 'JSONL format')}</h3>
             <div className="fyby-gold-rule-start" />
           </div>
 
@@ -261,10 +226,7 @@ export function DatasetExportModal() {
                 )}
               </div>
               <p className="mt-1 text-ui-11 leading-5 text-ink-secondary">
-                {copy(
-                  'استاندارد پیش‌فرض Unsloth و Axolotl',
-                  'Used by Unsloth and Axolotl',
-                )}
+                {copy('استاندارد پیش‌فرض Unsloth و Axolotl', 'Used by Unsloth and Axolotl')}
               </p>
               <div
                 dir="ltr"
@@ -367,8 +329,8 @@ export function DatasetExportModal() {
               <div className="fyby-tabular-nums font-semibold">
                 {copy('خروجی ذخیره شد.', 'Dataset saved.')}{' '}
                 {formatDigits(result.conversationsExported, numerals)}{' '}
-                {copy('گفت‌وگو و', 'conversations ·')}{' '}
-                {formatDigits(result.turnsExported, numerals)} {copy('پیام.', 'messages')}
+                {copy('گفت‌وگو و', 'conversations ·')} {formatDigits(result.turnsExported, numerals)}{' '}
+                {copy('پیام.', 'messages')}
               </div>
               {result.outputPath && (
                 <div

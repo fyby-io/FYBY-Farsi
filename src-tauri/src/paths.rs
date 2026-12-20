@@ -213,7 +213,8 @@ impl AppPaths {
                 // Also resolve workspace `src-tauri/resources/bin/whisper` during `cargo run` / `tauri dev`
                 if let Some(target_dir) = exe_dir.parent() {
                     if let Some(src_tauri_dir) = target_dir.parent() {
-                        search_dirs.push(src_tauri_dir.join("resources").join("bin").join("whisper"));
+                        search_dirs
+                            .push(src_tauri_dir.join("resources").join("bin").join("whisper"));
                     }
                 }
                 search_dirs.push(exe_dir.join("bin"));
@@ -408,9 +409,7 @@ pub fn atomic_write_sync(path: &Path, contents: &[u8]) -> Result<(), AppError> {
     }
     let tmp_name = format!(
         "{}.tmp.{}",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file"),
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
         uuid::Uuid::new_v4()
     );
     let tmp_path = path.with_file_name(tmp_name);

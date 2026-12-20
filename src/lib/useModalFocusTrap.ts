@@ -28,9 +28,7 @@ function isElementVisibleForFocus(el: HTMLElement): boolean {
 }
 
 export function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  const candidates = Array.from(
-    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-  );
+  const candidates = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
   return candidates.filter((el) => {
     if (el.tabIndex < 0) return false;
     return isElementVisibleForFocus(el);

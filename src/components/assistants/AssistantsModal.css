@@ -11,10 +11,12 @@
   border: 1px solid var(--fb-border-subtle);
   background: color-mix(in srgb, var(--fb-inset-well) 72%, transparent);
   padding: 0.85rem 0.95rem;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
-.fyby-assistant-card[data-selected='true'] {
+.fyby-assistant-card[data-selected="true"] {
   border-color: var(--fb-gold);
   background: color-mix(in srgb, var(--fb-gold) 12%, var(--fb-surface));
 }
@@ -107,7 +109,7 @@ html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card {
   background: color-mix(in srgb, var(--fb-canvas-deep) 48%, transparent);
 }
 
-html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card[data-selected='true'] {
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card[data-selected="true"] {
   border-color: color-mix(in srgb, var(--fb-gold) 68%, transparent);
   background: color-mix(in srgb, var(--fb-gold) 16%, var(--fb-canvas-deep));
 }
@@ -142,7 +144,7 @@ html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card {
   background: rgba(250, 243, 230, 0.86);
 }
 
-html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card[data-selected='true'] {
+html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-card[data-selected="true"] {
   border-color: rgba(138, 93, 46, 0.65);
   background: rgba(242, 226, 196, 0.92);
 }
@@ -172,12 +174,12 @@ html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-assistant-icon-btn {
 }
 
 /* Plain Dark Theme */
-html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-assistant-card {
+html.plain[data-theme="plain"] .fyby-app-shell .fyby-dialog .fyby-assistant-card {
   border-color: rgba(255, 255, 255, 0.1);
   background: #1a1c24;
 }
 
-html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-assistant-input {
+html.plain[data-theme="plain"] .fyby-app-shell .fyby-dialog .fyby-assistant-input {
   border-color: rgba(255, 255, 255, 0.12);
   background: #13151c;
 }

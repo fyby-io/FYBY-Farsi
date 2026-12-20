@@ -103,12 +103,24 @@ async fn search_searxng(
     let mut out = Vec::new();
     if let Some(arr) = val.get("results").and_then(Value::as_array) {
         for item in arr.iter().take(limit) {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let url = item.get("url").and_then(Value::as_str).unwrap_or("").trim();
-            let snippet = item.get("content").and_then(Value::as_str).unwrap_or("").trim();
+            let snippet = item
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             if !url.is_empty() {
                 out.push(WebSearchResultItem {
-                    title: if title.is_empty() { url.to_string() } else { title.to_string() },
+                    title: if title.is_empty() {
+                        url.to_string()
+                    } else {
+                        title.to_string()
+                    },
                     domain: extract_domain(url),
                     url: url.to_string(),
                     snippet: snippet.to_string(),
@@ -128,7 +140,9 @@ async fn search_brave(
     let key = api_key
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::InvalidInput("کلید API جستجوی Brave در تنظیمات وارد نشده است.".into()))?;
+        .ok_or_else(|| {
+            AppError::InvalidInput("کلید API جستجوی Brave در تنظیمات وارد نشده است.".into())
+        })?;
 
     let resp = tokio::time::timeout(
         Duration::from_secs(15),
@@ -161,12 +175,24 @@ async fn search_brave(
         .and_then(Value::as_array)
     {
         for item in arr.iter().take(limit) {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let url = item.get("url").and_then(Value::as_str).unwrap_or("").trim();
-            let snippet = item.get("description").and_then(Value::as_str).unwrap_or("").trim();
+            let snippet = item
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             if !url.is_empty() {
                 out.push(WebSearchResultItem {
-                    title: if title.is_empty() { url.to_string() } else { title.to_string() },
+                    title: if title.is_empty() {
+                        url.to_string()
+                    } else {
+                        title.to_string()
+                    },
                     domain: extract_domain(url),
                     url: url.to_string(),
                     snippet: snippet.to_string(),
@@ -186,7 +212,9 @@ async fn search_tavily(
     let key = api_key
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::InvalidInput("کلید API جستجوی Tavily در تنظیمات وارد نشده است.".into()))?;
+        .ok_or_else(|| {
+            AppError::InvalidInput("کلید API جستجوی Tavily در تنظیمات وارد نشده است.".into())
+        })?;
 
     let resp = tokio::time::timeout(
         Duration::from_secs(15),
@@ -218,12 +246,24 @@ async fn search_tavily(
     let mut out = Vec::new();
     if let Some(arr) = val.get("results").and_then(Value::as_array) {
         for item in arr.iter().take(limit) {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let url = item.get("url").and_then(Value::as_str).unwrap_or("").trim();
-            let snippet = item.get("content").and_then(Value::as_str).unwrap_or("").trim();
+            let snippet = item
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             if !url.is_empty() {
                 out.push(WebSearchResultItem {
-                    title: if title.is_empty() { url.to_string() } else { title.to_string() },
+                    title: if title.is_empty() {
+                        url.to_string()
+                    } else {
+                        title.to_string()
+                    },
                     domain: extract_domain(url),
                     url: url.to_string(),
                     snippet: snippet.to_string(),
@@ -359,7 +399,7 @@ async fn fetch_wikipedia_search(
         http.get(&endpoint)
             .header(
                 "User-Agent",
-                "FYBY/0.1 (Persian Local AI Desktop; https://github.com/shahab/Fyby-Farsi)",
+                "FYBY/0.1 (Persian Local AI Desktop; https://github.com/fyby-io/FYBY-Farsi)",
             )
             .query(&[
                 ("action", "query"),
@@ -492,14 +532,15 @@ pub fn parse_wikipedia_search_json(
         return out;
     };
     for item in arr.iter().take(limit) {
-        let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim();
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if title.is_empty() {
             continue;
         }
-        let raw_snippet = item
-            .get("snippet")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let raw_snippet = item.get("snippet").and_then(Value::as_str).unwrap_or("");
         let snippet = strip_tags_simple(raw_snippet);
         let page_id = item.get("pageid").and_then(Value::as_u64);
         let url = match page_id {
@@ -538,7 +579,9 @@ pub fn parse_duckduckgo_html(html: &str, limit: usize) -> Vec<WebSearchResultIte
             .find('>')
             .and_then(|gt| {
                 let inner = &after_a[gt + 1..];
-                inner.find("</a>").map(|end| strip_tags_simple(&inner[..end]))
+                inner
+                    .find("</a>")
+                    .map(|end| strip_tags_simple(&inner[..end]))
             })
             .unwrap_or_default();
 
@@ -555,7 +598,11 @@ pub fn parse_duckduckgo_html(html: &str, limit: usize) -> Vec<WebSearchResultIte
 
         if href.starts_with("http://") || href.starts_with("https://") {
             results.push(WebSearchResultItem {
-                title: if title.is_empty() { href.clone() } else { title },
+                title: if title.is_empty() {
+                    href.clone()
+                } else {
+                    title
+                },
                 domain: extract_domain(&href),
                 url: href,
                 snippet,
@@ -575,13 +622,14 @@ fn extract_attr(slice: &str, attr: &str) -> Option<String> {
 }
 
 fn unwrap_ddg_redirect(raw: &str) -> String {
-    if let Ok(parsed) = url::Url::parse(if raw.starts_with("//") {
-        format!("https:{raw}")
-    } else {
-        raw.to_string()
-    }
-    .as_str())
-    {
+    if let Ok(parsed) = url::Url::parse(
+        if raw.starts_with("//") {
+            format!("https:{raw}")
+        } else {
+            raw.to_string()
+        }
+        .as_str(),
+    ) {
         for (k, v) in parsed.query_pairs() {
             if k == "uddg" && (v.starts_with("http://") || v.starts_with("https://")) {
                 return v.into_owned();
@@ -616,11 +664,16 @@ fn strip_tags_simple(raw: &str) -> String {
 fn extract_domain(raw_url: &str) -> String {
     url::Url::parse(raw_url)
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_start_matches("www.").to_string())
+        })
         .unwrap_or_else(|| "web".to_string())
 }
 
-pub fn build_web_search_grounding(items: &[WebSearchResultItem]) -> (String, Vec<KnowledgeCitation>) {
+pub fn build_web_search_grounding(
+    items: &[WebSearchResultItem],
+) -> (String, Vec<KnowledgeCitation>) {
     if items.is_empty() {
         return (String::new(), Vec::new());
     }

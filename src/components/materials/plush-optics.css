@@ -3,13 +3,13 @@
 [data-control-finish] {
   --plush-enlargement: 1.2432;
 }
-[data-control-finish=plush] {
+[data-control-finish="plush"] {
   --glyph-scale: calc(1.13 * var(--plush-enlargement));
 }
-[data-control-finish=flat] {
-  --glyph-scale: calc(.90 * var(--plush-enlargement));
+[data-control-finish="flat"] {
+  --glyph-scale: calc(0.9 * var(--plush-enlargement));
 }
-[data-control-finish=mounted] {
+[data-control-finish="mounted"] {
   --glyph-scale: var(--plush-enlargement);
 }
 

@@ -6,10 +6,7 @@ import { AssistantsModal } from '@/components/assistants/AssistantsModal';
 import { MessageBubble } from '@/components/chat/MessageBubble';
 import { SettingsModal } from '@/components/settings/SettingsModal';
 import type { Message } from '@/lib/types';
-import {
-  PREVIEW_BUILTIN_ASSISTANTS,
-  useAssistantStore,
-} from '@/stores/assistantStore';
+import { PREVIEW_BUILTIN_ASSISTANTS, useAssistantStore } from '@/stores/assistantStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 function mockDialogProto() {
@@ -103,9 +100,7 @@ describe('Phase 6: Custom Assistants, Local OpenAI API Server & Privacy Web Sear
       await useAssistantStore.getState().deleteAssistant('builtin-persian-editor');
     });
     expect(
-      useAssistantStore
-        .getState()
-        .assistants.some((a) => a.id === 'builtin-persian-editor'),
+      useAssistantStore.getState().assistants.some((a) => a.id === 'builtin-persian-editor'),
     ).toBe(true);
 
     if (saved) {
@@ -136,9 +131,7 @@ describe('Phase 6: Custom Assistants, Local OpenAI API Server & Privacy Web Sear
       toggleBtn.click();
     });
     expect(useAssistantStore.getState().localApiStatus.running).toBe(true);
-    expect(useAssistantStore.getState().localApiStatus.baseUrl).toBe(
-      'http://127.0.0.1:1234/v1',
-    );
+    expect(useAssistantStore.getState().localApiStatus.baseUrl).toBe('http://127.0.0.1:1234/v1');
     expect(useAssistantStore.getState().localApiStatus.apiKey).toBeTruthy();
 
     await act(async () => {

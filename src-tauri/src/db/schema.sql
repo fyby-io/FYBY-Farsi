@@ -70,14 +70,31 @@ CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(starred) WHERE starr
 CREATE INDEX IF NOT EXISTS idx_messages_conv_starred ON messages(conversation_id, starred);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
 
--- Full-Text Search (FTS5) table indexed with Persian-normalized, diacritic-stripped,
--- ZWNJ-tolerant text (both space-split and joined forms indexed).
+-- Full-Text Search (FTS5) external-content table bound to `messages`, indexed with
+-- Persian-normalized, diacritic-stripped, ZWNJ-tolerant text via `rowid`.
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    message_id UNINDEXED,
-    conversation_id UNINDEXED,
-    content_norm,
+    normalized_content,
+    content='messages',
+    content_rowid='rowid',
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, normalized_content)
+    VALUES (new.rowid, new.normalized_content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, normalized_content)
+    VALUES ('delete', old.rowid, old.normalized_content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF normalized_content ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, normalized_content)
+    VALUES ('delete', old.rowid, old.normalized_content);
+    INSERT INTO messages_fts(rowid, normalized_content)
+    VALUES (new.rowid, new.normalized_content);
+END;
 
 -- Local RAG embeddings table ready for `sqlite-vec` (`vec0` virtual table upgrade)
 -- while supporting pure-Rust cosine search immediately with zero external DLLs.
@@ -141,6 +158,7 @@ CREATE TABLE IF NOT EXISTS knowledge_collections (
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     source_folder TEXT,
+    ephemeral_conversation_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -171,6 +189,9 @@ CREATE TABLE IF NOT EXISTS knowledge_sections (
     heading TEXT NOT NULL DEFAULT '',
     content TEXT NOT NULL,
     char_count INTEGER NOT NULL DEFAULT 0,
+    file_name_norm TEXT NOT NULL DEFAULT '',
+    heading_norm TEXT NOT NULL DEFAULT '',
+    content_norm TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (document_id) REFERENCES knowledge_documents(id) ON DELETE CASCADE,
     FOREIGN KEY (collection_id) REFERENCES knowledge_collections(id) ON DELETE CASCADE
 );
@@ -178,16 +199,32 @@ CREATE TABLE IF NOT EXISTS knowledge_sections (
 CREATE INDEX IF NOT EXISTS idx_knowledge_sections_doc ON knowledge_sections(document_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_knowledge_sections_col ON knowledge_sections(collection_id);
 
--- Zero-Embedding Agentic Knowledge Search: Persian-normalized FTS5 BM25 index
+-- Zero-Embedding Agentic Knowledge Search: external-content Persian-normalized FTS5 BM25 index
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_sections_fts USING fts5(
-    section_id UNINDEXED,
-    document_id UNINDEXED,
-    collection_id UNINDEXED,
     file_name_norm,
     heading_norm,
     content_norm,
+    content='knowledge_sections',
+    content_rowid='rowid',
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+CREATE TRIGGER IF NOT EXISTS knowledge_sections_ai AFTER INSERT ON knowledge_sections BEGIN
+    INSERT INTO knowledge_sections_fts(rowid, file_name_norm, heading_norm, content_norm)
+    VALUES (new.rowid, new.file_name_norm, new.heading_norm, new.content_norm);
+END;
+
+CREATE TRIGGER IF NOT EXISTS knowledge_sections_ad AFTER DELETE ON knowledge_sections BEGIN
+    INSERT INTO knowledge_sections_fts(knowledge_sections_fts, rowid, file_name_norm, heading_norm, content_norm)
+    VALUES ('delete', old.rowid, old.file_name_norm, old.heading_norm, old.content_norm);
+END;
+
+CREATE TRIGGER IF NOT EXISTS knowledge_sections_au AFTER UPDATE OF file_name_norm, heading_norm, content_norm ON knowledge_sections BEGIN
+    INSERT INTO knowledge_sections_fts(knowledge_sections_fts, rowid, file_name_norm, heading_norm, content_norm)
+    VALUES ('delete', old.rowid, old.file_name_norm, old.heading_norm, old.content_norm);
+    INSERT INTO knowledge_sections_fts(rowid, file_name_norm, heading_norm, content_norm)
+    VALUES (new.rowid, new.file_name_norm, new.heading_norm, new.content_norm);
+END;
 
 -- Model Context Protocol (MCP) configured tool servers (stdio + Streamable HTTP)
 CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -220,6 +257,19 @@ CREATE TABLE IF NOT EXISTS assistants (
     knowledge_collection_id TEXT,
     allowed_mcp_servers_json TEXT NOT NULL DEFAULT '[]',
     is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- Named multi-provider remote API profiles with isolated credentials
+CREATE TABLE IF NOT EXISTS remote_providers (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    preset_id TEXT,
+    base_url TEXT NOT NULL,
+    api_key TEXT,
+    default_model TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL DEFAULT 'open_ai_compatible' CHECK (format IN ('open_ai_compatible', 'anthropic_messages')),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

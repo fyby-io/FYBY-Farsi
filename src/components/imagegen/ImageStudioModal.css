@@ -74,7 +74,7 @@ html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-imgstudio-chip:hover:not(:di
   color: var(--fb-ink-primary);
 }
 
-html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-imgstudio-chip[data-active='true'] {
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-imgstudio-chip[data-active="true"] {
   border-color: var(--fb-gold);
   background: color-mix(in srgb, var(--fb-gold) 18%, transparent);
   color: var(--fb-ink-primary);
@@ -103,7 +103,7 @@ html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-imgstudio-ratio-btn:hover:no
   color: var(--fb-ink-primary);
 }
 
-html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-imgstudio-ratio-btn[data-active='true'] {
+html:not(.plain) .fyby-app-shell .fyby-dialog .fyby-imgstudio-ratio-btn[data-active="true"] {
   border-color: var(--fb-gold);
   background: color-mix(in srgb, var(--fb-gold) 18%, transparent);
   color: var(--fb-ink-primary);
@@ -182,7 +182,9 @@ html:not(.plain) .fyby-app-shell .fyby-dialog :is(#fyby-imagegen-setup-cta, #fyb
   border-radius: var(--fb-radius-popover);
   border: 1px solid var(--fb-border-subtle);
   background: var(--fb-inset-well);
-  transition: border-color 140ms ease, transform 140ms ease;
+  transition:
+    border-color 140ms ease,
+    transform 140ms ease;
 }
 
 .fyby-imgstudio-gallery-card:hover {
@@ -228,7 +230,10 @@ html:not(.plain) .fyby-app-shell .fyby-dialog :is(#fyby-imagegen-setup-cta, #fyb
 }
 
 /* Remove carpet underline pseudo-element on ratio/style chips so the full pill border stays clean */
-html:not(.plain) .fyby-app-shell .fyby-dialog :is(.fyby-imgstudio-chip, .fyby-imgstudio-ratio-btn)[aria-pressed='true']::after {
+html:not(.plain)
+  .fyby-app-shell
+  .fyby-dialog
+  :is(.fyby-imgstudio-chip, .fyby-imgstudio-ratio-btn)[aria-pressed="true"]::after {
   content: none;
 }
 
@@ -239,8 +244,8 @@ html.light .fyby-app-shell .fyby-dialog .fyby-imgstudio-ratio-btn {
   background: color-mix(in srgb, var(--fb-ink-primary) 5%, transparent);
 }
 
-html.light .fyby-app-shell .fyby-dialog .fyby-imgstudio-chip[data-active='true'],
-html.light .fyby-app-shell .fyby-dialog .fyby-imgstudio-ratio-btn[data-active='true'] {
+html.light .fyby-app-shell .fyby-dialog .fyby-imgstudio-chip[data-active="true"],
+html.light .fyby-app-shell .fyby-dialog .fyby-imgstudio-ratio-btn[data-active="true"] {
   border-color: var(--fb-gold);
   background: color-mix(in srgb, var(--fb-gold) 22%, transparent);
   color: var(--fb-ink-primary);
@@ -252,7 +257,7 @@ html.light .fyby-app-shell .fyby-dialog .fyby-imgstudio-stage {
 }
 
 /* Plain Dark crisp overrides matching plain-dialogs.css */
-html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog {
+html.plain[data-theme="plain"] .fyby-app-shell .fyby-dialog {
   & .fyby-imgstudio-footer {
     border-block-start: 1px solid var(--plain-line);
     background: var(--plain-surface);
@@ -271,16 +276,16 @@ html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog {
     color: var(--plain-ink-secondary);
   }
 
-  & .fyby-imgstudio-chip[data-active='true'],
-  & .fyby-imgstudio-ratio-btn[data-active='true'] {
+  & .fyby-imgstudio-chip[data-active="true"],
+  & .fyby-imgstudio-ratio-btn[data-active="true"] {
     border-color: var(--plain-gold-line);
     background: #17171c;
     color: #ffffff;
     box-shadow: inset 0 0 0 1px rgba(224, 164, 99, 0.2);
   }
 
-  & .fyby-imgstudio-chip:hover:not(:disabled):not([data-active='true']),
-  & .fyby-imgstudio-ratio-btn:hover:not(:disabled):not([data-active='true']) {
+  & .fyby-imgstudio-chip:hover:not(:disabled):not([data-active="true"]),
+  & .fyby-imgstudio-ratio-btn:hover:not(:disabled):not([data-active="true"]) {
     border-color: var(--plain-line-strong);
     color: #ffffff;
     background: #141418;

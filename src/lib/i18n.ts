@@ -91,7 +91,15 @@ export interface Dictionary {
   dropFilesHere: string;
   removeAttachment: string;
   fileTooLarge: string;
+  documentTooLarge: string;
   unsupportedFileType: string;
+  extractingDocument: string;
+  documentModeFullText: string;
+  documentModeRetrieval: string;
+  pdfScannedError: string;
+  pdfEncryptedError: string;
+  documentExtractFailed: string;
+  sectionsUnit: string;
   contextUsage: string;
   contextWarning: string;
   charactersUnit: string;
@@ -271,15 +279,18 @@ const FA: Dictionary = {
     },
     {
       title: 'کدنویسی دوزبانه',
-      prompt: 'یک تابع بهینه در Rust برای خواندن فایل‌های JSONL و پالایش متن فارسی با حفظ نیم‌فاصله بنویس.',
+      prompt:
+        'یک تابع بهینه در Rust برای خواندن فایل‌های JSONL و پالایش متن فارسی با حفظ نیم‌فاصله بنویس.',
     },
     {
       title: 'تحلیل و خلاصه‌سازی',
-      prompt: 'مزایای اجرای مدل‌های زبانی محلی با فرمت GGUF و آداپتور LoRA نسبت به سرویس‌های ابری چیست؟',
+      prompt:
+        'مزایای اجرای مدل‌های زبانی محلی با فرمت GGUF و آداپتور LoRA نسبت به سرویس‌های ابری چیست؟',
     },
     {
       title: 'ریاضی و فرمول‌نویسی',
-      prompt: 'مکانیزم توجه (Scaled Dot-Product Attention) را به زبان ساده فارسی همراه با فرمول ریاضی توضیح بده.',
+      prompt:
+        'مکانیزم توجه (Scaled Dot-Product Attention) را به زبان ساده فارسی همراه با فرمول ریاضی توضیح بده.',
     },
   ],
   vramOomTitle: 'کمبود حافظه گرافیکی (VRAM OOM)',
@@ -332,11 +343,21 @@ const FA: Dictionary = {
   insertTemplate: 'درج الگو',
   noTemplatesMatch: 'الگویی با این عبارت یافت نشد.',
   customTemplateBadge: 'سفارشی',
-  attachFile: 'پیوست تصویر، فایل متنی یا کد',
-  dropFilesHere: 'تصویر، فایل متنی یا کد را اینجا رها کنید',
+  attachFile: 'پیوست تصویر، PDF، DOCX، فایل متنی یا کد',
+  dropFilesHere: 'تصویر، PDF، DOCX، فایل متنی یا کد را اینجا رها کنید',
   removeAttachment: 'حذف پیوست',
   fileTooLarge: 'حجم فایل بیشتر از حد مجاز است (حداکثر ۵۱۲ کیلوبایت).',
-  unsupportedFileType: 'فقط تصاویر (PNG/JPEG/WebP/GIF) و فایل‌های متنی، کد، Markdown، JSON و CSV پشتیبانی می‌شوند.',
+  documentTooLarge: 'حجم فایل PDF یا DOCX بیش از حد مجاز ۱۵ مگابایت است.',
+  unsupportedFileType:
+    'فقط تصاویر (PNG/JPEG/WebP/GIF)، اسناد (PDF/DOCX) و فایل‌های متنی، کد، Markdown، JSON و CSV پشتیبانی می‌شوند.',
+  extractingDocument: 'در حال استخراج متن سند…',
+  documentModeFullText: 'متن کامل',
+  documentModeRetrieval: 'بازیابی هوشمند FTS5',
+  pdfScannedError:
+    'متن قابل خواندنی در این PDF یافت نشد. اگر این فایل اسکن تصویری است، تصاویر صفحات آن را برای مدل بینایی پیوست کنید.',
+  pdfEncryptedError: 'این فایل PDF رمزگذاری‌شده است و امکان استخراج متن آن وجود ندارد.',
+  documentExtractFailed: 'استخراج متن سند ناموفق بود. ممکن است فایل خراب یا نامعتبر باشد.',
+  sectionsUnit: 'بخش',
   contextUsage: 'مصرف پنجره بافت',
   contextWarning: 'نزدیک به سقف حافظه بافت مدل!',
   charactersUnit: 'نویسه',
@@ -416,7 +437,8 @@ const FA: Dictionary = {
   importSettings: 'ورود JSON تنظیمات',
   resetAllSettings: 'بازنشانی تمام تنظیمات',
   resetSettingsConfirmTitle: 'بازنشانی تمام تنظیمات به پیش‌فرض',
-  resetSettingsConfirmDesc: 'تمام تنظیمات ظاهری، تولید پاسخ و اعلان‌ها به حالت پیش‌فرض برمی‌گردند (گفت‌وگوها و مدل‌ها حفظ می‌شوند).',
+  resetSettingsConfirmDesc:
+    'تمام تنظیمات ظاهری، تولید پاسخ و اعلان‌ها به حالت پیش‌فرض برمی‌گردند (گفت‌وگوها و مدل‌ها حفظ می‌شوند).',
   databaseSize: 'پایگاه داده گفت‌وگوها',
   modelsSize: 'مدل‌های محلی',
   voicesSize: 'بسته‌های صدای فارسی',
@@ -455,7 +477,8 @@ const FA: Dictionary = {
   binaryMissing: 'فایل اجرایی موتور یافت نشد',
   binaryReady: 'موتور محلی آماده است',
   verifiedBackend: 'شتاب‌دهنده تأییدشده',
-  driverOutdatedWarning: 'نسخه درایور NVIDIA قدیمی‌تر از 550.54 است؛ برای CUDA 12.4 درایور را بروزرسانی کنید.',
+  driverOutdatedWarning:
+    'نسخه درایور NVIDIA قدیمی‌تر از 550.54 است؛ برای CUDA 12.4 درایور را بروزرسانی کنید.',
   noMmapLabel: 'غیرفعال کردن mmap (مناسب برای درایوهای خارجی یا کند)',
   hfTokenLabel: 'توکن دسترسی Hugging Face (اختیاری برای مدل‌های محدود)',
   hfMirrorLabel: 'آینه دانلود Hugging Face (اختیاری)',
@@ -470,8 +493,10 @@ const FA: Dictionary = {
   alsoDeleteModelFile: 'فایل GGUF مدل نیز از روی دیسک حذف شود',
   ttsSynthesizingNext: 'در حال ساخت صدای جمله بعدی…',
   pasteInline: 'درج مستقیم در کادر پیام',
-  imagePasteNotSupported: 'چسباندن تصویر در حال حاضر پشتیبانی نمی‌شود؛ لطفاً فایل متنی یا کد پیوست کنید.',
-  activeWorkCloseWarning: 'پاسخ یا دانلود فعال در حال انجام است. مطمئن هستید می‌خواهید برنامه را ببندید؟',
+  imagePasteNotSupported:
+    'چسباندن تصویر در حال حاضر پشتیبانی نمی‌شود؛ لطفاً فایل متنی یا کد پیوست کنید.',
+  activeWorkCloseWarning:
+    'پاسخ یا دانلود فعال در حال انجام است. مطمئن هستید می‌خواهید برنامه را ببندید؟',
 };
 
 const EN: Dictionary = {
@@ -516,7 +541,8 @@ const EN: Dictionary = {
     },
     {
       title: 'Bilingual code',
-      prompt: 'Write an idiomatic Rust function that normalizes Persian text while preserving ZWNJ (U+200C).',
+      prompt:
+        'Write an idiomatic Rust function that normalizes Persian text while preserving ZWNJ (U+200C).',
     },
     {
       title: 'Models & adapters',
@@ -554,7 +580,8 @@ const EN: Dictionary = {
   searching: 'Searching…',
   searchMatches: 'matches',
   deleteChatConfirmTitle: 'Delete Conversation',
-  deleteChatConfirmDesc: 'Are you sure you want to permanently delete this conversation and all its messages?',
+  deleteChatConfirmDesc:
+    'Are you sure you want to permanently delete this conversation and all its messages?',
   undo: 'Undo',
   chatDeletedUndo: 'Conversation deleted.',
 
@@ -577,11 +604,22 @@ const EN: Dictionary = {
   insertTemplate: 'Insert template',
   noTemplatesMatch: 'No templates match your search.',
   customTemplateBadge: 'Custom',
-  attachFile: 'Attach image, text, or code file',
-  dropFilesHere: 'Drop images, text, or code files here',
+  attachFile: 'Attach image, PDF, DOCX, text, or code file',
+  dropFilesHere: 'Drop images, PDF, DOCX, text, or code files here',
   removeAttachment: 'Remove attachment',
   fileTooLarge: 'File exceeds the 512 KB limit for local context attachments.',
-  unsupportedFileType: 'Only images (PNG/JPEG/WebP/GIF) and text, code, Markdown, JSON, and CSV files are supported.',
+  documentTooLarge: 'PDF or DOCX file exceeds the 15 MB limit.',
+  unsupportedFileType:
+    'Only images (PNG/JPEG/WebP/GIF), documents (PDF/DOCX), and text, code, Markdown, JSON, and CSV files are supported.',
+  extractingDocument: 'Extracting document text…',
+  documentModeFullText: 'Full text',
+  documentModeRetrieval: 'FTS5 Retrieval',
+  pdfScannedError:
+    'No readable text layer found in this PDF. If it is a scanned image-only PDF, attach page images for vision models instead.',
+  pdfEncryptedError: 'This PDF is encrypted or password-protected and cannot be read.',
+  documentExtractFailed:
+    'Failed to extract document text. The file may be corrupted or unsupported.',
+  sectionsUnit: 'sections',
   contextUsage: 'Context window usage',
   contextWarning: 'Approaching model context limit!',
   charactersUnit: 'chars',
@@ -661,7 +699,8 @@ const EN: Dictionary = {
   importSettings: 'Import Settings JSON',
   resetAllSettings: 'Reset All Settings',
   resetSettingsConfirmTitle: 'Reset all settings to defaults',
-  resetSettingsConfirmDesc: 'Appearance, generation, and notification preferences will be reset (your chats and models stay safe).',
+  resetSettingsConfirmDesc:
+    'Appearance, generation, and notification preferences will be reset (your chats and models stay safe).',
   databaseSize: 'Conversations DB',
   modelsSize: 'Local Models',
   voicesSize: 'Persian Voices',
@@ -716,7 +755,8 @@ const EN: Dictionary = {
   ttsSynthesizingNext: 'Synthesizing next sentence…',
   pasteInline: 'Paste inline',
   imagePasteNotSupported: 'Image paste is not supported yet; please attach a text or code file.',
-  activeWorkCloseWarning: 'Active generation or download in progress. Are you sure you want to close?',
+  activeWorkCloseWarning:
+    'Active generation or download in progress. Are you sure you want to close?',
 };
 
 export function getDict(locale: Locale): Dictionary {

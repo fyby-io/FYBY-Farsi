@@ -2,10 +2,12 @@ import type { Locale } from './i18n';
 import type { UiIconName } from './iconPacks';
 
 export const THEME_MODES = ['dark', 'light', 'plain'] as const;
-export type ThemeMode = typeof THEME_MODES[number];
+export type ThemeMode = (typeof THEME_MODES)[number];
 
 export const THEME_ICONS = {
-  dark: 'moon', light: 'sun', plain: 'contrast',
+  dark: 'moon',
+  light: 'sun',
+  plain: 'contrast',
 } as const satisfies Record<ThemeMode, UiIconName>;
 
 export const THEME_NAMES: Record<ThemeMode, Record<Locale, string>> = {

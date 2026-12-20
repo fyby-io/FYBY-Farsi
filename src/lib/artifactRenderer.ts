@@ -37,11 +37,7 @@ export function detectArtifactKind(language: string, code: string): ArtifactKind
   return null;
 }
 
-export function inferArtifactTitle(
-  kind: ArtifactKind,
-  code: string,
-  locale: 'fa' | 'en',
-): string {
+export function inferArtifactTitle(kind: ArtifactKind, code: string, locale: 'fa' | 'en'): string {
   if (kind === 'html') {
     const titleMatch = code.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
     if (titleMatch?.[1]?.trim()) return titleMatch[1].trim();
@@ -182,7 +178,9 @@ export function renderMermaidToSvg(code: string, isLight: boolean): string {
     const height = Math.max(220, 120 + messages.length * rowGap + 50);
 
     const colX = new Map<string, number>();
-    participants.forEach((p, idx) => colX.set(p, padX + 60 + idx * colGap));
+    participants.forEach((p, idx) => {
+      colX.set(p, padX + 60 + idx * colGap);
+    });
 
     const partsSvg = participants
       .map((p) => {
@@ -236,9 +234,7 @@ export function renderMermaidToSvg(code: string, isLight: boolean): string {
 
   for (const line of lines.slice(1)) {
     if (/^(?:subgraph|end|style|classDef|class|linkStyle)\b/i.test(line)) continue;
-    const edgeMatch = line.match(
-      /^(.+?)\s*(-->|-.->|==>|--)\s*(?:\|([^|]+)\|\s*)?(.+)$/,
-    );
+    const edgeMatch = line.match(/^(.+?)\s*(-->|-.->|==>|--)\s*(?:\|([^|]+)\|\s*)?(.+)$/);
     if (edgeMatch) {
       const from = parseNodeToken(edgeMatch[1]);
       const to = parseNodeToken(edgeMatch[4]);
@@ -392,7 +388,7 @@ export function renderMermaidToSvg(code: string, isLight: boolean): string {
 }
 
 const ARTIFACT_OFFLINE_CSP_META =
-  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; font-src data:;">';
+  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:;\">";
 
 /**
  * Generates a strictly self-contained zero-network HTML document for `<iframe sandbox="allow-scripts">`.

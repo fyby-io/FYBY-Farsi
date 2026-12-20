@@ -7,14 +7,21 @@ import { useSettingsStore } from '@/stores/settingsStore';
 it('keeps the closing rail inert and ignores the finish of a reversed exit', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const reduced = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
-  vi.stubGlobal('matchMedia', (query: string) => query.includes('reduced-motion')
-    ? reduced : { ...reduced, matches: false });
+  vi.stubGlobal('matchMedia', (query: string) =>
+    query.includes('reduced-motion') ? reduced : { ...reduced, matches: false },
+  );
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
   const finishes: (() => void)[] = [];
-  Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: () => ({
-    playState: 'running', cancel: vi.fn(),
-    finished: new Promise<void>(resolve => { finishes.push(resolve); }),
-  }) });
+  Object.defineProperty(HTMLElement.prototype, 'animate', {
+    configurable: true,
+    value: () => ({
+      playState: 'running',
+      cancel: vi.fn(),
+      finished: new Promise<void>((resolve) => {
+        finishes.push(resolve);
+      }),
+    }),
+  });
   const rootElement = document.createElement('div');
   const root = createRoot(rootElement);
   const initial = useSettingsStore.getState().sidebarOpen;
@@ -31,11 +38,16 @@ it('keeps the closing rail inert and ignores the finish of a reversed exit', asy
     expect(rail?.hasAttribute('inert')).toBe(true);
     await toggle();
     expect(rail?.hasAttribute('inert')).toBe(false);
-    await act(async () => { finishes[0](); finishes[1](); });
+    await act(async () => {
+      finishes[0]();
+      finishes[1]();
+    });
     expect(rootElement.querySelector('#fyby-sidebar')).toBe(rail);
 
     await toggle();
-    await act(async () => { finishes[2](); });
+    await act(async () => {
+      finishes[2]();
+    });
     expect(rootElement.querySelector('#fyby-sidebar')).toBeNull();
     reduced.matches = true;
     await toggle();

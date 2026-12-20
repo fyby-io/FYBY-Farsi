@@ -1,9 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-
-import { PackSearchInput, PackSelect, PackSummary } from '@/components/dialogs/PackFormControls';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { SwitchField } from '@/components/brand/SwitchField';
-import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
 import { DialogTabs } from '@/components/dialogs/DialogTabs';
+import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
+import { PackSearchInput, PackSelect, PackSummary } from '@/components/dialogs/PackFormControls';
 import { StudioDialog, useDialogPresence } from '@/components/dialogs/StudioDialog';
 import { useDialogCopy } from '@/components/dialogs/useDialogCopy';
 import {
@@ -13,7 +12,6 @@ import {
   DownloadIcon,
   FolderIcon,
   ImageStudioIcon,
-  LachakCorner,
   RefreshIcon,
   SearchIcon,
   StopIcon,
@@ -22,10 +20,9 @@ import {
 import { getDict } from '@/lib/i18n';
 import { formatTimestamp } from '@/lib/jalali';
 import { formatDigits, normalizePersianInput } from '@/lib/persian';
-import { isImeComposing } from '@/lib/shortcuts';
 import { api, extractErrorPayload, isTauriRuntime, pickImageModelFile } from '@/lib/tauri';
 import type { GeneratedImageRecord } from '@/lib/types';
-import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
+import { useChatStore } from '@/stores/chatStore';
 import {
   ASPECT_RATIO_PRESETS,
   IMAGE_PROMPT_EXAMPLES,
@@ -33,7 +30,7 @@ import {
   type ImageStudioTab,
   useImageGenStore,
 } from '@/stores/imageGenStore';
-import { useChatStore } from '@/stores/chatStore';
+import { notify } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import './ImageStudioModal.css';
@@ -66,17 +63,53 @@ function GalleryThumb({
 }: {
   record: GeneratedImageRecord;
   dataUrl: string | undefined;
-  onEnsure: (id: string) => void;
+  onEnsure: (id: string) => unknown;
   onOpen: (id: string) => void;
 }) {
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const requestedRecordIdRef = useRef<string | null>(null);
+  const [isVisible, setIsVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+
   useEffect(() => {
-    if (!dataUrl) {
-      onEnsure(record.id);
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
     }
-  }, [dataUrl, onEnsure, record.id]);
+
+    const node = buttonRef.current;
+    if (!node) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const latest = entries[entries.length - 1];
+        if (latest) {
+          setIsVisible(latest.isIntersecting);
+        }
+      },
+      { rootMargin: '200px' },
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible) {
+      requestedRecordIdRef.current = null;
+      return;
+    }
+    if (requestedRecordIdRef.current === record.id) {
+      return;
+    }
+    requestedRecordIdRef.current = record.id;
+    if (!dataUrl) {
+      void onEnsure(record.id);
+    }
+  }, [dataUrl, isVisible, onEnsure, record.id]);
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={() => onOpen(record.id)}
       className="fyby-imgstudio-gallery-thumb group text-start focus-visible:outline-none"
@@ -105,7 +138,6 @@ export function ImageStudioModal() {
   const setActiveModal = useSettingsStore((s) => s.setActiveModal);
   const confirmBeforeDelete = useSettingsStore((s) => s.confirmBeforeDelete);
   const requestConfirm = useSettingsStore((s) => s.requestConfirm);
-  const pushToast = useSettingsStore((s) => s.pushToast);
   const locale = useSettingsStore((s) => s.locale);
   const calendar = useSettingsStore((s) => s.calendar);
   const numerals = useSettingsStore((s) => s.numerals);
@@ -178,18 +210,10 @@ export function ImageStudioModal() {
   const [galleryQuery, setGalleryQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
   const isOpen = activeModal === 'imagegen';
   const isEn = locale === 'en';
   const dict = getDict(locale);
   const displayNumerals = isEn ? 'latin' : numerals;
-
-  useLayoutEffect(() => {
-    dialogRef.current = anchorRef.current?.closest('dialog') ?? null;
-  }, [present]);
-
-  useModalFocusTrap(dialogRef, isOpen, { restoreFocus: false });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -197,29 +221,20 @@ export function ImageStudioModal() {
   }, [hydrate, isOpen]);
 
   // Ensure selected stage image has its PNG data URL loaded
+  const selectedCachedDataUrl = selectedImageId ? imageDataUrls[selectedImageId] : undefined;
   useEffect(() => {
-    if (isOpen && selectedImageId && !imageDataUrls[selectedImageId]) {
+    if (isOpen && selectedImageId && !selectedCachedDataUrl) {
       void ensureImageDataUrl(selectedImageId);
     }
-  }, [ensureImageDataUrl, imageDataUrls, isOpen, selectedImageId]);
+  }, [ensureImageDataUrl, isOpen, selectedCachedDataUrl, selectedImageId]);
 
+  // Ensure lightbox image is reloaded if its thumbnail was evicted from the LRU cache
+  const lightboxCachedDataUrl = lightboxImageId ? imageDataUrls[lightboxImageId] : undefined;
   useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isImeComposing(e)) {
-        e.stopPropagation();
-        return;
-      }
-      if (e.key === 'Escape' && lightboxImageId) {
-        e.preventDefault();
-        e.stopPropagation();
-        setLightboxImageId(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, lightboxImageId, setLightboxImageId]);
-
+    if (isOpen && lightboxImageId && !lightboxCachedDataUrl) {
+      void ensureImageDataUrl(lightboxImageId);
+    }
+  }, [ensureImageDataUrl, isOpen, lightboxCachedDataUrl, lightboxImageId]);
   const filteredGallery = useMemo(() => {
     const q = normalizePersianInput(galleryQuery.trim()).toLocaleLowerCase();
     if (!q) return gallery;
@@ -239,23 +254,12 @@ export function ImageStudioModal() {
   const hasReadyModel =
     installedModels.length > 0 ||
     (selectedModelId === 'custom' && customDiffusionPath.trim().length > 0);
-  const stageRecord =
-    gallery.find((g) => g.id === selectedImageId) ?? gallery[0] ?? null;
+  const stageRecord = gallery.find((g) => g.id === selectedImageId) ?? gallery[0] ?? null;
   const stageDataUrl = stageRecord ? imageDataUrls[stageRecord.id] : undefined;
   const lightboxRecord = lightboxImageId
-    ? gallery.find((g) => g.id === lightboxImageId) ?? null
+    ? (gallery.find((g) => g.id === lightboxImageId) ?? null)
     : null;
   const lightboxDataUrl = lightboxRecord ? imageDataUrls[lightboxRecord.id] : undefined;
-
-  const handleDismiss = () => {
-    if (lightboxImageId) {
-      setLightboxImageId(null);
-      return;
-    }
-    const state = useSettingsStore.getState();
-    if (state.confirmDialog || state.commandPaletteOpen) return;
-    setActiveModal(null);
-  };
 
   const handleCopyPrompt = async (record: GeneratedImageRecord) => {
     const text = record.enhancedPrompt
@@ -266,7 +270,11 @@ export function ImageStudioModal() {
       setCopiedId(record.id);
       window.setTimeout(() => setCopiedId((prev) => (prev === record.id ? null : prev)), 1800);
     } catch {
-      pushToast(isEn ? 'Unable to copy prompt.' : 'کپی پرامپت ناموفق بود.', 'error');
+      notify({
+        message: isEn ? 'Unable to copy prompt.' : 'کپی پرامپت ناموفق بود.',
+        tone: 'error',
+        category: 'system',
+      });
     }
   };
 
@@ -308,29 +316,34 @@ export function ImageStudioModal() {
 
   const handleOpenFolder = (subdir: 'images' | 'image-models') => {
     if (!isTauriRuntime()) {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Opening local folders is available in the desktop app.'
           : 'باز کردن پوشه‌های محلی در نسخه دسکتاپ فعال است.',
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
     void api.openDataDir(subdir).catch((err) => {
-      pushToast(extractErrorPayload(err).messageFa, 'error');
+      notify({
+        message: extractErrorPayload(err).messageFa,
+        tone: 'error',
+        category: 'system',
+      });
     });
   };
 
   const handleDiscussInChat = async (record: GeneratedImageRecord) => {
-    const dataUrl =
-      imageDataUrls[record.id] ?? (await ensureImageDataUrl(record.id));
+    const dataUrl = imageDataUrls[record.id] ?? (await ensureImageDataUrl(record.id));
     if (!dataUrl) {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Could not read the image data to attach to chat.'
           : 'خواندن فایل تصویر برای ارسال به گفت‌وگو ناموفق بود.',
-        'error',
-      );
+        tone: 'error',
+        category: 'system',
+      });
       return;
     }
     useChatStore.getState().enqueuePendingImage({
@@ -343,12 +356,13 @@ export function ImageStudioModal() {
     });
     setLightboxImageId(null);
     setActiveModal(null);
-    pushToast(
-      isEn
+    notify({
+      message: isEn
         ? 'Attached image to chat composer — ask your vision model about it.'
         : 'تصویر به کادر گفت‌وگو پیوست شد — می‌توانید درباره آن بپرسید.',
-      'success',
-    );
+      tone: 'success',
+      category: 'system',
+    });
     window.setTimeout(() => {
       document.getElementById('fyby-composer-input')?.focus();
     }, 60);
@@ -392,22 +406,26 @@ export function ImageStudioModal() {
     <StudioDialog
       titleId="fyby-imagegen-modal-title"
       width="wide"
-      onDismiss={handleDismiss}
+      trapFocus
+      guardOverlayDismiss
+      guardImeEscape
+      cornerOrnamentSize={30}
+      onBeforeDismiss={() => {
+        if (!lightboxImageId) return false;
+        setLightboxImageId(null);
+        return true;
+      }}
+      onEscapeCapture={(e) => {
+        if (lightboxImageId) {
+          e.preventDefault();
+          e.stopPropagation();
+          setLightboxImageId(null);
+        }
+      }}
+      onDismiss={() => setActiveModal(null)}
     >
-      <LachakCorner
-        className="pointer-events-none absolute start-2.5 top-2.5 text-gold/35 rtl:-scale-x-100"
-        size={30}
-      />
-      <LachakCorner
-        className="pointer-events-none absolute end-2.5 top-2.5 text-gold/35 ltr:-scale-x-100"
-        size={30}
-      />
-
       {/* Dialog Header */}
-      <div
-        ref={anchorRef}
-        className="fyby-dialog-heading relative flex items-start justify-between gap-4 px-6 py-4"
-      >
+      <div className="fyby-dialog-heading relative flex items-start justify-between gap-4 px-6 py-4">
         <div className="flex min-w-0 items-center gap-3.5">
           <ImageStudioIcon size={46} framed />
           <div className="min-w-0">
@@ -506,11 +524,10 @@ export function ImageStudioModal() {
                 {/* Prompt Box */}
                 <section className="fyby-card space-y-2.5 rounded-2xl p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                      htmlFor="fyby-img-prompt"
-                      className="text-xs font-bold text-ink-primary"
-                    >
-                      {isEn ? 'Visual Prompt (Persian or English)' : 'توصیف تصویر (فارسی یا انگلیسی)'}
+                    <label htmlFor="fyby-img-prompt" className="text-xs font-bold text-ink-primary">
+                      {isEn
+                        ? 'Visual Prompt (Persian or English)'
+                        : 'توصیف تصویر (فارسی یا انگلیسی)'}
                     </label>
                     <button
                       type="button"
@@ -683,11 +700,7 @@ export function ImageStudioModal() {
                       className="fyby-inset-well w-full rounded-xl px-3 py-2 text-xs text-ink-primary outline-none"
                     >
                       {models.map((m) => (
-                        <option
-                          key={m.id}
-                          value={m.id}
-                          className="bg-surface text-ink-primary"
-                        >
+                        <option key={m.id} value={m.id} className="bg-surface text-ink-primary">
                           {isEn ? m.name : m.displayNameFa}{' '}
                           {m.installed
                             ? isEn
@@ -872,16 +885,10 @@ export function ImageStudioModal() {
                         <ImageStudioIcon size={44} framed />
                         <div className="space-y-1">
                           <div className="text-xs font-bold text-ink-primary">
-                            {isEn
-                              ? generationProgress.messageEn
-                              : generationProgress.messageFa}
+                            {isEn ? generationProgress.messageEn : generationProgress.messageFa}
                           </div>
                           <div className="fyby-tabular-nums text-ui-11 text-gold">
-                            {formatDigits(
-                              Math.round(generationProgress.percent),
-                              displayNumerals,
-                            )}
-                            %
+                            {formatDigits(Math.round(generationProgress.percent), displayNumerals)}%
                             {generationProgress.stage === 'sampling' &&
                               generationProgress.totalSteps > 0 && (
                                 <>
@@ -903,11 +910,16 @@ export function ImageStudioModal() {
                         </div>
                       </div>
                     ) : stageRecord && stageDataUrl ? (
-                      <img
-                        src={stageDataUrl}
-                        alt={stageRecord.prompt}
+                      <button
+                        type="button"
                         onClick={() => setLightboxImageId(stageRecord.id)}
-                      />
+                        aria-label={
+                          isEn ? 'Open full image preview' : 'باز کردن پیش‌نمایش کامل تصویر'
+                        }
+                        className="block w-full cursor-zoom-in border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                      >
+                        <img src={stageDataUrl} alt={stageRecord.prompt} />
+                      </button>
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-2.5 px-6 py-10 text-center">
                         <ImageStudioIcon size={50} framed />
@@ -1132,8 +1144,8 @@ export function ImageStudioModal() {
                     <GalleryThumb
                       record={item}
                       dataUrl={imageDataUrls[item.id]}
-                      onEnsure={(id) => void ensureImageDataUrl(id)}
-                      onOpen={(id) => setLightboxImageId(id)}
+                      onEnsure={ensureImageDataUrl}
+                      onOpen={setLightboxImageId}
                     />
                     <div className="flex flex-1 flex-col justify-between gap-2 p-2.5 text-ui-11">
                       <div>
@@ -1223,9 +1235,7 @@ export function ImageStudioModal() {
                     </span>
                   </div>
                   <p className="text-ui-11-5 leading-relaxed text-ink-secondary">
-                    {isEn
-                      ? status?.optimization.summaryEn
-                      : status?.optimization.summaryFa}
+                    {isEn ? status?.optimization.summaryEn : status?.optimization.summaryFa}
                   </p>
                   {status?.binaryPath && (
                     <div
@@ -1629,6 +1639,12 @@ export function ImageStudioModal() {
           aria-label={isEn ? 'Full image preview' : 'پیش‌نمایش کامل تصویر'}
           onClick={(e) => {
             if (e.target === e.currentTarget) setLightboxImageId(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setLightboxImageId(null);
+            }
           }}
         >
           <img src={lightboxDataUrl} alt={lightboxRecord.prompt} />

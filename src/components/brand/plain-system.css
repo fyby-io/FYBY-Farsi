@@ -1,4 +1,4 @@
-@import './carpet-palette.css';
+@import "./carpet-palette.css";
 
 /* ==========================================================================
    PLAIN DARK — true OLED obsidian, pigmented sparingly by the FYBY rug.
@@ -21,13 +21,13 @@ html.plain {
   --plain-hover: #19191e;
 
   /* Razor hairlines */
-  --plain-line: rgba(255, 255, 255, .11);
-  --plain-line-strong: rgba(255, 255, 255, .22);
-  --plain-line-faint: rgba(255, 255, 255, .07);
-  --plain-line-chrome: rgba(255, 255, 255, .10);
-  --plain-line-well: rgba(255, 255, 255, .12);
-  --plain-specular: inset 0 1px 0 rgba(255, 255, 255, .035);
-  --plain-specular-strong: inset 0 1px 0 rgba(255, 255, 255, .055);
+  --plain-line: rgba(255, 255, 255, 0.11);
+  --plain-line-strong: rgba(255, 255, 255, 0.22);
+  --plain-line-faint: rgba(255, 255, 255, 0.07);
+  --plain-line-chrome: rgba(255, 255, 255, 0.1);
+  --plain-line-well: rgba(255, 255, 255, 0.12);
+  --plain-specular: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --plain-specular-strong: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 
   /* Ink (AAA on black) */
   --plain-ink: #ffffff;
@@ -43,23 +43,23 @@ html.plain {
   --plain-crimson-deep: #69101c;
   --plain-crimson-ink: #f0a3ae;
   --plain-crimson-bright: #e0566a;
-  --plain-crimson-soft: rgba(142, 25, 40, .14);
-  --plain-crimson-line: rgba(224, 86, 106, .32);
+  --plain-crimson-soft: rgba(142, 25, 40, 0.14);
+  --plain-crimson-line: rgba(224, 86, 106, 0.32);
   --plain-gold: #e0a463;
   --plain-gold-bright: #f2c690;
-  --plain-gold-soft: rgba(224, 164, 99, .09);
-  --plain-gold-line: rgba(224, 164, 99, .45);
-  --plain-gold-ring: rgba(224, 164, 99, .55);
+  --plain-gold-soft: rgba(224, 164, 99, 0.09);
+  --plain-gold-line: rgba(224, 164, 99, 0.45);
+  --plain-gold-ring: rgba(224, 164, 99, 0.55);
   --plain-teal: #1c6a75;
   --plain-teal-bright: #45b0bf;
   --plain-teal-ink: #8ad3dd;
-  --plain-teal-soft: rgba(28, 106, 117, .16);
-  --plain-teal-line: rgba(69, 176, 191, .38);
+  --plain-teal-soft: rgba(28, 106, 117, 0.16);
+  --plain-teal-line: rgba(69, 176, 191, 0.38);
 
   /* Shadows: crisp elevation, never coloured glow */
-  --plain-shadow-card: 0 1px 2px rgba(0, 0, 0, .8);
-  --plain-shadow-float: 0 16px 40px rgba(0, 0, 0, .88), 0 2px 6px rgba(0, 0, 0, .6);
-  --plain-shadow-crimson: inset 0 1px 0 rgba(255, 255, 255, .12), 0 1px 2px rgba(0, 0, 0, .8);
+  --plain-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.8);
+  --plain-shadow-float: 0 16px 40px rgba(0, 0, 0, 0.88), 0 2px 6px rgba(0, 0, 0, 0.6);
+  --plain-shadow-crimson: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.8);
 
   /* shadcn semantic tokens */
   --background: var(--plain-canvas);
@@ -105,7 +105,7 @@ html.plain {
   background: var(--background);
 }
 
-html.plain[data-theme=plain] .fyby-app-shell {
+html.plain[data-theme="plain"] .fyby-app-shell {
   --carpet-gutter: 0px;
   --welcome-frame-unit: 0px;
   --welcome-cap-inset: 0px;
@@ -131,19 +131,19 @@ html.plain[data-theme=plain] .fyby-app-shell {
   --fb-gold-bright: var(--plain-gold-bright);
   --fb-gold-bevel: #b07a40;
   --fb-gold-active: var(--plain-gold-ring);
-  --fb-gold-hairline: rgba(224, 164, 99, .24);
+  --fb-gold-hairline: rgba(224, 164, 99, 0.24);
   --fb-gold-glow: var(--plain-gold-soft);
   --fb-ruby: var(--plain-crimson);
   --fb-ruby-deep: var(--plain-crimson-deep);
   --fb-ruby-hover: var(--plain-crimson-hover);
   --fb-ruby-bright: var(--plain-crimson-bright);
   --fb-ruby-soft: var(--plain-crimson-soft);
-  --fb-ruby-glow: rgba(224, 86, 106, .2);
+  --fb-ruby-glow: rgba(224, 86, 106, 0.2);
   --fb-turquoise: var(--plain-teal);
   --fb-turquoise-bright: var(--plain-teal-bright);
   --fb-turquoise-soft: var(--plain-teal-soft);
   --fb-turquoise-deep: #124a52;
-  --fb-turquoise-glow: rgba(69, 176, 191, .2);
+  --fb-turquoise-glow: rgba(69, 176, 191, 0.2);
   --fb-sidebar-bg: var(--plain-chrome);
   --fb-chrome-bg: var(--plain-chrome);
   --fb-modal-bg: var(--plain-float);
@@ -151,18 +151,18 @@ html.plain[data-theme=plain] .fyby-app-shell {
   --fb-card-hover-bg: var(--plain-raised);
   --fb-user-bubble-bg: #0d0d10;
   --fb-assistant-bubble-bg: transparent;
-  --fb-backdrop-bg: rgba(0, 0, 0, .78);
+  --fb-backdrop-bg: rgba(0, 0, 0, 0.78);
   --fb-code-bg: var(--plain-well);
   --fb-code-header: #0b0b0e;
   --fb-code-border: var(--plain-line-well);
   --fb-specular-top: var(--plain-specular);
   --fb-specular-strong: var(--plain-specular-strong);
   --fb-shadow-inset: none;
-  --fb-shadow-sm: 0 1px 2px rgba(0, 0, 0, .8);
+  --fb-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.8);
   --fb-shadow-card: var(--plain-shadow-card);
   --fb-shadow-floating: var(--plain-shadow-float);
   --fb-shadow-velvet: var(--plain-shadow-crimson);
-  --fb-shadow-velvet-hover: inset 0 1px 0 rgba(255, 255, 255, .14), 0 1px 2px rgba(0, 0, 0, .8);
+  --fb-shadow-velvet-hover: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.8);
   --fb-shadow-teal: none;
   --key-bg: transparent;
   --key-press: var(--accent);
@@ -177,12 +177,13 @@ html.plain[data-theme=plain] .fyby-app-shell {
   --cloth-bright: var(--foreground);
   --brand-heading-ink: var(--heading);
   gap: 0;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
   background: var(--background);
   color: var(--foreground);
   -webkit-font-smoothing: antialiased;
 
-  &>main {
+  & > main {
     margin-inline: 0;
     background: var(--background);
   }
@@ -201,7 +202,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   /* The obsidian-and-copper F is a real raster mark: never tint, mask or glow it */
-  & :is(.plain-symbol-img, img.plain-symbol, img[data-brand-role=symbol]) {
+  & :is(.plain-symbol-img, img.plain-symbol, img[data-brand-role="symbol"]) {
     background: none;
     background-color: transparent;
     mask: none;
@@ -214,35 +215,62 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & ::selection {
-    background: rgba(224, 164, 99, .32);
+    background: rgba(224, 164, 99, 0.32);
     color: #fff;
   }
 
   /* Headings are crisp ivory-white, never loud orange */
-  & :is(.brand-heading, .fyby-dialog :is(h2, h3, h4, summary, legend), .fyby-prose :is(h1, h2, h3, h4, h5, h6),
-    .rail-brand > *, .rail-history-group h2, .topbar-title strong, .welcome-tools h2, .starter-copy strong) {
+  &
+    :is(
+      .brand-heading,
+      .fyby-dialog :is(h2, h3, h4, summary, legend),
+      .fyby-prose :is(h1, h2, h3, h4, h5, h6),
+      .rail-brand > *,
+      .rail-history-group h2,
+      .topbar-title strong,
+      .welcome-tools h2,
+      .starter-copy strong
+    ) {
     background: none;
     color: var(--heading);
     -webkit-text-fill-color: currentColor;
     text-shadow: none;
   }
 
-  & :is(.studio-composer, .fyby-dialog, .writing-tools, .fyby-prose h2,
-      .studio-toast, .fyby-toast-card, .fyby-toast-card.wool-host,
-      #fyby-notification-panel, #fyby-notification-panel.wool-host,
-      #fyby-command-palette, #fyby-command-palette.wool-host,
-      #fyby-templates-popover, #fyby-templates-popover.wool-host,
-      #fyby-chat-settings-panel, #fyby-chat-settings-panel.wool-host,
-      #fyby-remote-model-picker, #fyby-remote-model-picker.wool-host,
-      #fyby-theme-menu, #fyby-theme-menu.wool-host,
-      .fyby-thinking-block, .fyby-thinking-block.wool-host,
-      .fyby-artifact-canvas, .fyby-artifact-canvas.wool-host,
-      .fyby-mcp-approval-card, .fyby-mcp-approval-card.wool-host,
-      [data-stt-recording-bar], [data-stt-recording-bar].wool-host,
-      .fyby-floating-bar, .fyby-danger-card)::before,
+  &
+    :is(
+      .studio-composer,
+      .fyby-dialog,
+      .writing-tools,
+      .fyby-prose h2,
+      .fyby-toast-card,
+      .fyby-toast-card.wool-host,
+      #fyby-notification-panel,
+      #fyby-notification-panel.wool-host,
+      #fyby-command-palette,
+      #fyby-command-palette.wool-host,
+      #fyby-templates-popover,
+      #fyby-templates-popover.wool-host,
+      #fyby-chat-settings-panel,
+      #fyby-chat-settings-panel.wool-host,
+      #fyby-remote-model-picker,
+      #fyby-remote-model-picker.wool-host,
+      #fyby-theme-menu,
+      #fyby-theme-menu.wool-host,
+      .fyby-thinking-block,
+      .fyby-thinking-block.wool-host,
+      .fyby-artifact-canvas,
+      .fyby-artifact-canvas.wool-host,
+      .fyby-mcp-approval-card,
+      .fyby-mcp-approval-card.wool-host,
+      [data-stt-recording-bar],
+      [data-stt-recording-bar].wool-host,
+      .fyby-floating-bar,
+      .fyby-danger-card
+    )::before,
   & .fyby-prose h2::after,
-  & .fyby-dialog :is([aria-selected=true], button[aria-pressed=true])::after,
-  & .fyby-dialog .fyby-card-interactive[data-active=true] :is(.font-bold, h3)::after,
+  & .fyby-dialog :is([aria-selected="true"], button[aria-pressed="true"])::after,
+  & .fyby-dialog .fyby-card-interactive[data-active="true"] :is(.font-bold, h3)::after,
   & #fyby-notification-panel .fyby-notif-tab::after {
     content: none;
   }
@@ -252,7 +280,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     min-height: 3.6rem;
     margin-inline: 0;
     background: var(--plain-chrome);
-    padding: .35rem clamp(.55rem, 2.6vw, 1.6rem);
+    padding: 0.35rem clamp(0.55rem, 2.6vw, 1.6rem);
     border-block-end: 1px solid var(--plain-line-chrome);
   }
 
@@ -264,12 +292,12 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .topbar-title {
-    padding-inline: .5rem;
+    padding-inline: 0.5rem;
   }
 
   & .topbar-title strong {
     font-weight: 620;
-    letter-spacing: -.005em;
+    letter-spacing: -0.005em;
   }
 
   & .topbar-title i {
@@ -291,15 +319,28 @@ html.plain[data-theme=plain] .fyby-app-shell {
     color: var(--plain-ink-secondary);
   }
 
-  & :is(.studio-topbar, .writing-tools, .message-actions, .rail-history-actions, .fyby-code-card-header,
-    .fyby-floating-bar, .studio-toast, .fyby-dialog-heading) button {
+  &
+    :is(
+      .studio-topbar,
+      .writing-tools,
+      .message-actions,
+      .rail-history-actions,
+      .fyby-code-card-header,
+      .fyby-floating-bar,
+      .fyby-dialog-heading
+    )
+    button {
     color: var(--plain-ink-secondary);
     background: transparent;
     border: 1px solid transparent;
     border-radius: var(--fb-radius-control);
     box-shadow: none;
     text-decoration: none;
-    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease,
+      transform 120ms ease;
   }
 
   & .studio-topbar #fyby-notification-bell {
@@ -309,7 +350,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     color: var(--plain-ink-secondary);
   }
 
-  & .studio-topbar #fyby-notification-bell[aria-expanded=true] {
+  & .studio-topbar #fyby-notification-bell[aria-expanded="true"] {
     background: var(--plain-raised);
     color: var(--plain-ink);
   }
@@ -319,8 +360,8 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .topbar-language {
-    font: 650 .74rem var(--font-sans);
-    letter-spacing: .04em;
+    font: 650 0.74rem var(--font-sans);
+    letter-spacing: 0.04em;
   }
 
   /* ---------- Sidebar ---------- */
@@ -343,7 +384,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     content: none;
   }
 
-  &>#fyby-sidebar {
+  & > #fyby-sidebar {
     width: clamp(14rem, 19vw, 17rem);
   }
 
@@ -352,36 +393,36 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .rail-flow {
-    padding-inline: .75rem;
+    padding-inline: 0.75rem;
     text-shadow: none;
   }
 
   & .rail-heading {
-    gap: .65rem;
-    padding-inline: .35rem;
+    gap: 0.65rem;
+    padding-inline: 0.35rem;
   }
 
   & .rail-heading .plain-symbol {
     color: var(--plain-gold);
   }
 
-  & .rail-brand>span {
-    font: 680 1.08rem/1.45 var(--font-sans);
+  & .rail-brand > span {
+    font: 680 1.08rem / 1.45 var(--font-sans);
     color: var(--plain-ink-heading);
   }
 
-  & .rail-brand>bdi {
+  & .rail-brand > bdi {
     color: var(--plain-ink-muted);
-    font: 600 .58rem/1.4 var(--font-mono);
-    letter-spacing: .22em;
+    font: 600 0.58rem / 1.4 var(--font-mono);
+    letter-spacing: 0.22em;
   }
 
   & .rail-history-group h2 {
-    margin-inline: .55rem;
+    margin-inline: 0.55rem;
     color: var(--plain-ink-muted);
-    font-size: .7rem;
+    font-size: 0.7rem;
     font-weight: 650;
-    letter-spacing: .02em;
+    letter-spacing: 0.02em;
   }
 
   & .rail-history-group h2 :is(svg, .plain-glyph) {
@@ -390,7 +431,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   & .conversation-rail :is(.rail-link, .rail-thread, .rail-result) {
     border-radius: var(--fb-radius-control);
-    padding-inline: .6rem;
+    padding-inline: 0.6rem;
     font-weight: 450;
   }
 
@@ -407,14 +448,19 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & .conversation-rail .rail-new {
     min-height: 2.5rem;
     justify-content: center;
-    gap: .5rem;
-    border: 1px solid rgba(255, 255, 255, .16);
+    gap: 0.5rem;
+    border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: var(--fb-radius-field);
     background: #111115;
     color: #ffffff;
     font-weight: 600;
-    box-shadow: var(--plain-specular), 0 1px 2px rgba(0, 0, 0, .8);
-    transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+    box-shadow:
+      var(--plain-specular),
+      0 1px 2px rgba(0, 0, 0, 0.8);
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease,
+      transform 120ms ease;
   }
 
   & .conversation-rail .rail-new .plain-glyph {
@@ -424,24 +470,26 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .conversation-rail .rail-new:active {
-    transform: scale(.985);
+    transform: scale(0.985);
   }
 
   & .rail-search {
-    margin-block: .6rem .8rem;
-    gap: .5rem;
-    padding-inline: .65rem;
+    margin-block: 0.6rem 0.8rem;
+    gap: 0.5rem;
+    padding-inline: 0.65rem;
     border: 1px solid var(--plain-line-well);
     border-radius: var(--fb-radius-field);
     background: var(--plain-well);
     box-shadow: none;
     color: var(--plain-ink-muted);
-    transition: border-color 140ms ease, box-shadow 140ms ease;
+    transition:
+      border-color 140ms ease,
+      box-shadow 140ms ease;
   }
 
   & .rail-search .plain-glyph {
-    width: .95rem;
-    height: .95rem;
+    width: 0.95rem;
+    height: 0.95rem;
   }
 
   & .rail-search input {
@@ -455,10 +503,12 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & :is(#fyby-filter-active-chats, #fyby-filter-archived-chats) {
-    padding: .18rem .6rem !important;
+    padding: 0.18rem 0.6rem !important;
     border-radius: var(--fb-radius-pill);
     text-decoration: none !important;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
   }
 
   & :is(#fyby-filter-active-chats, #fyby-filter-archived-chats)[data-active] {
@@ -469,7 +519,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   & .rail-tools {
     border-block-start: 1px solid var(--plain-line-faint);
-    padding-block-start: .6rem;
+    padding-block-start: 0.6rem;
   }
 
   & .rail-history-row {
@@ -482,10 +532,12 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & .rail-history-row:has([aria-current]) {
     border-radius: var(--fb-radius-control);
     background: var(--plain-raised);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   }
 
-  & .rail-history-row:has([aria-current])::before { content: none; }
+  & .rail-history-row:has([aria-current])::before {
+    content: none;
+  }
 
   & .rail-history-row:dir(rtl):has([aria-current]) {
     border-radius: var(--fb-radius-control);
@@ -514,14 +566,14 @@ html.plain[data-theme=plain] .fyby-app-shell {
     color: var(--plain-ink-muted);
   }
 
-  & .conversation-rail :is(.rail-thread, .rail-link, .rail-result)>span:not(.plain-symbol) {
+  & .conversation-rail :is(.rail-thread, .rail-link, .rail-result) > span:not(.plain-symbol) {
     background: none;
     text-decoration: none;
     padding-block-end: 0;
   }
 
   & .conversation-rail mark {
-    background: rgba(224, 164, 99, .24);
+    background: rgba(224, 164, 99, 0.24);
     color: var(--plain-gold-bright);
     border-radius: var(--fb-radius-trim);
   }
@@ -540,18 +592,18 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   & .welcome-page {
     justify-content: center;
-    gap: clamp(.85rem, 2.5vh, 1.75rem);
-    padding-block: .8rem;
+    gap: clamp(0.85rem, 2.5vh, 1.75rem);
+    padding-block: 0.8rem;
   }
 
   & .welcome-crest {
     flex: none;
     display: flex;
     align-items: center;
-    gap: .65rem;
+    gap: 0.65rem;
     margin: 0;
-    font: 680 clamp(1.4rem, 3vw, 2rem)/1.45 var(--font-sans);
-    letter-spacing: -.018em;
+    font: 680 clamp(1.4rem, 3vw, 2rem) / 1.45 var(--font-sans);
+    letter-spacing: -0.018em;
   }
 
   & .welcome-library {
@@ -563,7 +615,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   /* ---------- Composer ---------- */
   & .studio-composer-wrap {
-    padding-block: .5rem clamp(.65rem, 2.8vh, 1.4rem);
+    padding-block: 0.5rem clamp(0.65rem, 2.8vh, 1.4rem);
   }
 
   & [data-stt-recording-bar] {
@@ -587,37 +639,45 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & [data-attachments-bar] [data-vision-warning] {
-    background: rgba(224, 164, 99, .10);
-    border: 1px solid rgba(224, 164, 99, .38);
+    background: rgba(224, 164, 99, 0.1);
+    border: 1px solid rgba(224, 164, 99, 0.38);
     color: var(--plain-ink);
   }
 
   & .studio-composer {
-    gap: .55rem;
-    padding: .5rem .55rem .5rem .6rem;
+    gap: 0.55rem;
+    padding: 0.5rem 0.55rem 0.5rem 0.6rem;
     border: 1px solid var(--plain-line-well);
     border-radius: var(--radius-panel);
     background: var(--plain-surface);
-    box-shadow: var(--plain-specular), 0 1px 2px rgba(0, 0, 0, .8), 0 16px 40px -20px rgba(0, 0, 0, .9);
-    transition: border-color 160ms ease, box-shadow 180ms ease;
+    box-shadow:
+      var(--plain-specular),
+      0 1px 2px rgba(0, 0, 0, 0.8),
+      0 16px 40px -20px rgba(0, 0, 0, 0.9);
+    transition:
+      border-color 160ms ease,
+      box-shadow 180ms ease;
   }
 
   & .studio-composer:focus-within {
-    border-color: rgba(224, 164, 99, .5);
-    box-shadow: var(--plain-specular), 0 0 0 3px rgba(224, 164, 99, .12), 0 16px 40px -20px rgba(0, 0, 0, .9);
+    border-color: rgba(224, 164, 99, 0.5);
+    box-shadow:
+      var(--plain-specular),
+      0 0 0 3px rgba(224, 164, 99, 0.12),
+      0 16px 40px -20px rgba(0, 0, 0, 0.9);
   }
 
   & .rail-search:focus-within {
-    border-color: rgba(224, 164, 99, .5);
-    box-shadow: 0 0 0 3px rgba(224, 164, 99, .12);
+    border-color: rgba(224, 164, 99, 0.5);
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, 0.12);
   }
 
   & .studio-composer textarea,
   & .studio-composer:lang(fa) textarea:placeholder-shown {
-    font: 400 1rem/1.8rem var(--font-sans);
+    font: 400 1rem / 1.8rem var(--font-sans);
     color: var(--plain-ink);
     caret-color: var(--plain-gold);
-    padding-inline: .35rem;
+    padding-inline: 0.35rem;
   }
 
   & .studio-composer textarea::placeholder {
@@ -625,10 +685,14 @@ html.plain[data-theme=plain] .fyby-app-shell {
     opacity: 1;
   }
 
-  & .studio-composer :is(#fyby-templates-btn, #fyby-attach-btn, #fyby-knowledge-btn, #fyby-mic-btn) {
+  &
+    .studio-composer
+    :is(#fyby-templates-btn, #fyby-attach-btn, #fyby-knowledge-btn, #fyby-mic-btn) {
     color: var(--plain-ink-icon);
     opacity: 1;
-    transition: color 140ms ease, background-color 140ms ease;
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
   }
 
   & .studio-composer #fyby-mic-btn[data-recording="true"] {
@@ -650,8 +714,8 @@ html.plain[data-theme=plain] .fyby-app-shell {
     opacity: 1;
     color: var(--plain-ink-muted);
     font-family: var(--font-mono);
-    font-size: .66rem;
-    letter-spacing: .01em;
+    font-size: 0.66rem;
+    letter-spacing: 0.01em;
     background: var(--plain-well);
     box-shadow: inset 0 0 0 1px var(--plain-line);
   }
@@ -663,24 +727,28 @@ html.plain[data-theme=plain] .fyby-app-shell {
     height: 2.4rem;
     margin: 0;
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, .12);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: var(--fb-radius-field);
     background: var(--plain-crimson);
     color: var(--primary-foreground);
     box-shadow: var(--plain-shadow-crimson);
     filter: none;
-    transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease, color 140ms ease;
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease,
+      transform 120ms ease,
+      color 140ms ease;
   }
 
   & .studio-composer .composer-send:enabled:active {
-    transform: scale(.95);
+    transform: scale(0.95);
   }
 
   & .studio-composer #fyby-stop-btn {
     background: var(--plain-ink);
     color: var(--plain-canvas);
     border-color: transparent;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   }
 
   & .studio-composer .composer-send:disabled {
@@ -697,7 +765,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     --fb-ink-secondary: var(--plain-ink-secondary);
     --fb-ink-muted: var(--plain-ink-muted);
     --fb-gold: var(--plain-gold);
-    padding-inline: clamp(.8rem, 3vw, 3rem);
+    padding-inline: clamp(0.8rem, 3vw, 3rem);
     color: var(--plain-ink);
     background: var(--background);
   }
@@ -715,11 +783,11 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & .transcript-entry .fyby-user-bubble {
     margin-inline-start: auto;
     color: #ffffff;
-    padding: .75rem 1.05rem;
-    border: 1px solid rgba(255, 255, 255, .14);
+    padding: 0.75rem 1.05rem;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: var(--radius-panel);
     background: var(--fb-user-bubble-bg);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   }
 
   & .transcript-entry .fyby-user-bubble .message-credit strong {
@@ -735,7 +803,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & .model-credit {
     color: var(--plain-ink-muted);
     font-family: var(--font-mono);
-    font-size: .7rem;
+    font-size: 0.7rem;
   }
 
   & .message-branches {
@@ -746,7 +814,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     color: var(--plain-ink-secondary);
   }
 
-  & .message-actions button[aria-pressed=true] {
+  & .message-actions button[aria-pressed="true"] {
     color: var(--plain-gold);
     background: var(--plain-gold-soft);
   }
@@ -764,7 +832,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   & .fyby-thinking-summary {
     color: var(--plain-ink-secondary);
-    padding-block: .55rem;
+    padding-block: 0.55rem;
   }
 
   & .fyby-thinking-summary :is(.fyby-gold-pill, .fyby-teal-pill, [class*="rounded-full"]) {
@@ -796,16 +864,16 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .transcript-scroll .fyby-prose .fyby-code-card-header {
-    padding: .35rem .5rem .35rem .85rem;
+    padding: 0.35rem 0.5rem 0.35rem 0.85rem;
     background: var(--fb-code-header);
     border-block-end: 1px solid var(--plain-line);
     color: var(--plain-ink-muted);
     font-family: var(--font-mono);
-    letter-spacing: .06em;
+    letter-spacing: 0.06em;
   }
 
   & .transcript-scroll .fyby-prose .fyby-code-card pre {
-    padding: .85rem 1rem;
+    padding: 0.85rem 1rem;
   }
 
   & .fyby-code-card pre.shiki {
@@ -818,7 +886,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .transcript-scroll .fyby-prose code:not(pre code) {
-    padding: .1em .38em;
+    padding: 0.1em 0.38em;
     border-radius: var(--fb-radius-tag);
     background: var(--plain-raised);
     box-shadow: inset 0 0 0 1px var(--plain-line);
@@ -839,7 +907,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .transcript-scroll .fyby-prose :is(th, td, tbody tr + tr td) {
-    padding: .55rem .8rem;
+    padding: 0.55rem 0.8rem;
     border: 0;
     border-block-end: 1px solid var(--plain-line-faint);
     background: none;
@@ -848,7 +916,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & .transcript-scroll .fyby-prose th {
     background: #0e0e11;
     color: var(--plain-ink-secondary);
-    font-size: .82em;
+    font-size: 0.82em;
     font-weight: 650;
     border-block-end-color: var(--plain-line);
   }
@@ -862,15 +930,17 @@ html.plain[data-theme=plain] .fyby-app-shell {
     background: var(--plain-surface);
     border: 1px solid var(--plain-line);
     border-radius: var(--radius);
-    padding: .75rem 1rem;
+    padding: 0.75rem 1rem;
   }
-  & .transcript-scroll .fyby-prose blockquote:dir(rtl) { border-radius: var(--radius); }
+  & .transcript-scroll .fyby-prose blockquote:dir(rtl) {
+    border-radius: var(--radius);
+  }
   & .transcript-scroll .fyby-prose a {
     background: none;
     color: var(--plain-gold-bright);
     text-decoration: underline;
-    text-decoration-color: rgba(242, 198, 144, .45);
-    text-underline-offset: .22em;
+    text-decoration-color: rgba(242, 198, 144, 0.45);
+    text-underline-offset: 0.22em;
   }
 
   & .transcript-scroll .fyby-prose hr {
@@ -897,13 +967,13 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   /* ---------- Floating overlays: palette, notification center, popovers ---------- */
   & .fyby-modal-backdrop {
-    background: rgba(0, 0, 0, .74);
+    background: rgba(0, 0, 0, 0.74);
     backdrop-filter: blur(4px);
   }
 
   & .fyby-modal-shell {
     background: var(--plain-float);
-    border: 1px solid rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: var(--plain-shadow-float);
     color: var(--plain-ink);
   }
@@ -917,14 +987,14 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & #fyby-remote-model-picker.wool-host {
     padding: 0;
     background: var(--plain-float);
-    border: 1px solid rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: var(--plain-shadow-float);
     animation: none;
   }
 
   & #fyby-templates-popover .fyby-tpl-input,
   & #fyby-chat-settings-panel textarea {
-    padding: .5rem .75rem;
+    padding: 0.5rem 0.75rem;
     border-radius: var(--fb-radius-control);
     background: var(--plain-well);
     border: 1px solid var(--plain-line-well);
@@ -934,8 +1004,8 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
   & #fyby-templates-popover .fyby-tpl-input:focus,
   & #fyby-chat-settings-panel textarea:focus {
-    border-color: rgba(224, 164, 99, .5);
-    box-shadow: 0 0 0 3px rgba(224, 164, 99, .12);
+    border-color: rgba(224, 164, 99, 0.5);
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, 0.12);
   }
 
   & .fyby-modal-shell.wool-host::before {
@@ -969,9 +1039,15 @@ html.plain[data-theme=plain] .fyby-app-shell {
     box-shadow: none;
   }
   & .fyby-nav-item::before,
-  & .fyby-nav-item[data-active="true"]::before { content: none; }
-  & .fyby-nav-item :is(.plain-glyph, svg) { color: var(--plain-ink-icon); }
-  & .fyby-nav-item[data-active="true"] :is(.plain-glyph, svg) { color: var(--plain-ink); }
+  & .fyby-nav-item[data-active="true"]::before {
+    content: none;
+  }
+  & .fyby-nav-item :is(.plain-glyph, svg) {
+    color: var(--plain-ink-icon);
+  }
+  & .fyby-nav-item[data-active="true"] :is(.plain-glyph, svg) {
+    color: var(--plain-ink);
+  }
   & .fyby-modal-shell [class*="font-mono"][class*="border"] {
     border-color: var(--plain-line);
     background: var(--plain-raised);
@@ -999,13 +1075,13 @@ html.plain[data-theme=plain] .fyby-app-shell {
     background: #18181d;
     color: var(--plain-ink);
     border-color: var(--plain-line-strong);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   }
 
   & .fyby-gold-pill {
     background: var(--plain-gold-soft);
     color: var(--plain-gold-bright);
-    border: 1px solid rgba(224, 164, 99, .3);
+    border: 1px solid rgba(224, 164, 99, 0.3);
     box-shadow: none;
   }
 
@@ -1025,12 +1101,12 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & .fyby-velvet-btn {
     background: var(--plain-crimson);
     color: var(--primary-foreground);
-    border: 1px solid rgba(255, 255, 255, .12);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: var(--plain-shadow-crimson);
   }
 
   & .fyby-velvet-btn:active:not(:disabled) {
-    transform: scale(.985);
+    transform: scale(0.985);
     filter: none;
   }
 
@@ -1042,40 +1118,50 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .fyby-teal-btn:active:not(:disabled) {
-    transform: scale(.985);
+    transform: scale(0.985);
   }
 
   /* Toasts: one obsidian card for every tone; semantics live in the icon only */
   & .fyby-toast-card,
   & .fyby-toast-card.wool-host {
     background: #0b0b0e;
-    border: 1px solid rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: var(--radius);
     color: var(--plain-ink);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, .88), 0 2px 6px rgba(0, 0, 0, .6);
+    box-shadow:
+      0 16px 40px rgba(0, 0, 0, 0.88),
+      0 2px 6px rgba(0, 0, 0, 0.6);
   }
 
   & .fyby-toast-card:is([data-tone="success"], [data-tone="warning"], [data-tone="info"]) {
-    border-color: rgba(255, 255, 255, .14);
+    border-color: rgba(255, 255, 255, 0.14);
   }
 
   & .fyby-toast-card[data-tone="error"] {
     background: #0b0b0e;
-    border-color: rgba(224, 86, 106, .32);
+    border-color: rgba(224, 86, 106, 0.32);
     color: var(--plain-ink);
   }
   & .fyby-toast-card .fyby-toast-icon[data-toast-icon="success"],
-  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="success"] { color: var(--plain-teal-bright); }
+  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="success"] {
+    color: var(--plain-teal-bright);
+  }
   & .fyby-toast-card .fyby-toast-icon[data-toast-icon="warning"],
-  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="warning"] { color: var(--plain-gold); }
+  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="warning"] {
+    color: var(--plain-gold);
+  }
   & .fyby-toast-card .fyby-toast-icon[data-toast-icon="error"],
-  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="error"] { color: var(--plain-crimson-bright); }
+  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="error"] {
+    color: var(--plain-crimson-bright);
+  }
   & .fyby-toast-card .fyby-toast-icon[data-toast-icon="info"],
-  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="info"] { color: var(--plain-ink-secondary); }
+  & #fyby-notification-panel .fyby-notif-icon[data-notif-icon="info"] {
+    color: var(--plain-ink-secondary);
+  }
   & .fyby-toast-card .fyby-toast-action {
-    padding: .25rem .625rem;
+    padding: 0.25rem 0.625rem;
     background: var(--plain-raised);
-    border: 1px solid rgba(255, 255, 255, .16);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: var(--fb-radius-control);
     color: var(--plain-ink);
     font-weight: 500;
@@ -1107,12 +1193,11 @@ html.plain[data-theme=plain] .fyby-app-shell {
 }
 
 /* Studio dialogs, writing tools and toast-stack chrome */
-html.plain[data-theme=plain] .fyby-app-shell {
-
+html.plain[data-theme="plain"] .fyby-app-shell {
   & .fyby-dialog.wool-host,
   & .writing-tools:popover-open,
-  & :is(.fyby-floating-bar, .studio-toast, .fyby-danger-card).wool-host {
-    border: 1px solid rgba(255, 255, 255, .14);
+  & :is(.fyby-floating-bar, .fyby-danger-card).wool-host {
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: var(--fb-radius-panel);
     color: var(--popover-foreground);
     background: var(--plain-float);
@@ -1127,22 +1212,18 @@ html.plain[data-theme=plain] .fyby-app-shell {
     border-color: var(--plain-crimson-line);
   }
 
-  & .studio-toast[data-tone=error] {
-    border-color: var(--plain-crimson-line);
-  }
-
   & .fyby-dialog .fyby-gold-rule {
     display: none;
   }
 
   & .fyby-dialog::backdrop {
-    background: rgba(0, 0, 0, .74);
+    background: rgba(0, 0, 0, 0.74);
     backdrop-filter: blur(4px);
   }
 
   & .writing-tools:popover-open {
-    gap: .2rem;
-    padding: .35rem;
+    gap: 0.2rem;
+    padding: 0.35rem;
   }
 
   & .writing-tools:popover-open::before {
@@ -1153,13 +1234,18 @@ html.plain[data-theme=plain] .fyby-app-shell {
     color: var(--popover-foreground);
   }
 
-  & .studio-toast button {
-    color: var(--plain-ink-secondary);
-  }
-
-  & :is(.fyby-dialog, .studio-topbar, .message-actions, .writing-tools,
-    .studio-toast, .fyby-floating-bar, .fyby-danger-card, .fyby-code-card-header) button:disabled {
-    opacity: .45;
+  &
+    :is(
+      .fyby-dialog,
+      .studio-topbar,
+      .message-actions,
+      .writing-tools,
+      .fyby-floating-bar,
+      .fyby-danger-card,
+      .fyby-code-card-header
+    )
+    button:disabled {
+    opacity: 0.45;
     cursor: default;
   }
 
@@ -1168,12 +1254,12 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
 
   & .conversation-rail .rail-rename input {
-    border: 1px solid rgba(224, 164, 99, .5);
+    border: 1px solid rgba(224, 164, 99, 0.5);
     border-radius: var(--fb-radius-control);
     background: var(--plain-well);
-    padding: .3rem .55rem;
+    padding: 0.3rem 0.55rem;
     color: var(--plain-ink);
-    box-shadow: 0 0 0 3px rgba(224, 164, 99, .12);
+    box-shadow: 0 0 0 3px rgba(224, 164, 99, 0.12);
   }
 
   & .fyby-floating-bar select,
@@ -1181,7 +1267,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     border: 1px solid var(--input);
     border-radius: var(--radius-control);
     background: var(--plain-well);
-    padding: .4rem .65rem;
+    padding: 0.4rem 0.65rem;
     color: var(--plain-ink);
     box-shadow: none;
   }
@@ -1190,9 +1276,11 @@ html.plain[data-theme=plain] .fyby-app-shell {
   & #fyby-notification-panel,
   & #fyby-notification-panel.wool-host {
     background: var(--plain-surface);
-    border: 1px solid rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: var(--radius);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, .88), 0 2px 6px rgba(0, 0, 0, .6);
+    box-shadow:
+      0 16px 40px rgba(0, 0, 0, 0.88),
+      0 2px 6px rgba(0, 0, 0, 0.6);
   }
   & #fyby-notification-panel .fyby-notif-tab {
     background: transparent;
@@ -1203,15 +1291,15 @@ html.plain[data-theme=plain] .fyby-app-shell {
   }
   & #fyby-notification-panel .fyby-notif-tab[aria-selected="true"] {
     background: #18181d;
-    border-color: rgba(255, 255, 255, .18);
+    border-color: rgba(255, 255, 255, 0.18);
     color: var(--plain-ink);
     font-weight: 600;
     text-decoration: none;
   }
   & #fyby-notification-panel .fyby-notif-action {
-    padding: .25rem .625rem;
+    padding: 0.25rem 0.625rem;
     background: var(--plain-raised);
-    border: 1px solid rgba(255, 255, 255, .16);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: var(--fb-radius-control);
     color: var(--plain-ink);
     font-weight: 500;
@@ -1221,10 +1309,18 @@ html.plain[data-theme=plain] .fyby-app-shell {
 }
 
 @media (hover: hover) {
-  html.plain[data-theme=plain] .fyby-app-shell {
-
-    & :is(.studio-topbar, .message-actions, .writing-tools, .rail-history-actions,
-      .fyby-floating-bar, .fyby-danger-card, .studio-toast, .fyby-code-card-header) button:enabled:hover,
+  html.plain[data-theme="plain"] .fyby-app-shell {
+    &
+      :is(
+        .studio-topbar,
+        .message-actions,
+        .writing-tools,
+        .rail-history-actions,
+        .fyby-floating-bar,
+        .fyby-danger-card,
+        .fyby-code-card-header
+      )
+      button:enabled:hover,
     & .conversation-rail :is(.rail-link:not(.rail-new), .rail-result):hover,
     & .rail-history-row:not(:has([aria-current])):hover {
       color: var(--plain-ink);
@@ -1235,7 +1331,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     & .fyby-toast-card .fyby-toast-action:enabled:hover,
     & #fyby-notification-panel .fyby-notif-action:enabled:hover {
       background: var(--plain-hover);
-      border-color: rgba(255, 255, 255, .26);
+      border-color: rgba(255, 255, 255, 0.26);
       color: var(--plain-ink);
       text-decoration: none;
       box-shadow: none;
@@ -1246,14 +1342,14 @@ html.plain[data-theme=plain] .fyby-app-shell {
       text-decoration: none;
     }
     & #fyby-notification-panel .fyby-notif-tab:not([aria-selected="true"]):hover {
-      background: rgba(255, 255, 255, .06);
+      background: rgba(255, 255, 255, 0.06);
       border-color: transparent;
       color: var(--plain-ink);
       text-decoration: none;
     }
     & #fyby-notification-panel .fyby-notif-tab[aria-selected="true"]:hover {
       background: #18181d;
-      border-color: rgba(255, 255, 255, .22);
+      border-color: rgba(255, 255, 255, 0.22);
       color: var(--plain-ink);
       text-decoration: none;
     }
@@ -1264,9 +1360,11 @@ html.plain[data-theme=plain] .fyby-app-shell {
 
     & .conversation-rail .rail-new:hover {
       background: #1a1a20;
-      border-color: rgba(224, 164, 99, .45);
+      border-color: rgba(224, 164, 99, 0.45);
       color: #ffffff;
-      box-shadow: var(--plain-specular), 0 1px 2px rgba(0, 0, 0, .8);
+      box-shadow:
+        var(--plain-specular),
+        0 1px 2px rgba(0, 0, 0, 0.8);
     }
 
     & .conversation-rail .rail-new:hover .plain-glyph {
@@ -1291,8 +1389,8 @@ html.plain[data-theme=plain] .fyby-app-shell {
     }
 
     & .fyby-teal-btn:enabled:hover {
-      background: rgba(28, 106, 117, .28);
-      border-color: rgba(69, 176, 191, .6);
+      background: rgba(28, 106, 117, 0.28);
+      border-color: rgba(69, 176, 191, 0.6);
       color: #b4e6ed;
       filter: none;
     }
@@ -1315,8 +1413,8 @@ html.plain[data-theme=plain] .fyby-app-shell {
 }
 
 @media (forced-colors: none) {
-  html.plain[data-theme=plain] .fyby-app-shell {
-    scrollbar-color: rgba(255, 255, 255, .16) transparent;
+  html.plain[data-theme="plain"] .fyby-app-shell {
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     scrollbar-width: thin;
 
     & * {
@@ -1335,7 +1433,7 @@ html.plain[data-theme=plain] .fyby-app-shell {
     }
 
     & ::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, .14);
+      background: rgba(255, 255, 255, 0.14);
       background-image: none;
       border: 3px solid transparent;
       border-radius: var(--fb-radius-field);
@@ -1343,11 +1441,20 @@ html.plain[data-theme=plain] .fyby-app-shell {
     }
 
     & ::-webkit-scrollbar-thumb:hover {
-      background-color: rgba(255, 255, 255, .26);
+      background-color: rgba(255, 255, 255, 0.26);
     }
 
-    & :is(button, input, textarea, select, a[href], summary, [tabindex]:not([tabindex="-1"])):focus-visible,
-    & .fyby-dialog label:has(input:is(.sr-only, [type=radio]):focus-visible) {
+    &
+      :is(
+        button,
+        input,
+        textarea,
+        select,
+        a[href],
+        summary,
+        [tabindex]:not([tabindex="-1"])
+      ):focus-visible,
+    & .fyby-dialog label:has(input:is(.sr-only, [type="radio"]):focus-visible) {
       border-image: none !important;
       outline: var(--fb-focus-width) solid var(--ring) !important;
       outline-offset: var(--fb-focus-offset);
@@ -1357,7 +1464,13 @@ html.plain[data-theme=plain] .fyby-app-shell {
       outline: none;
     }
 
-    & :is(.rail-search input, .studio-composer textarea, #fyby-command-palette-input, #fyby-templates-search):focus-visible {
+    &
+      :is(
+        .rail-search input,
+        .studio-composer textarea,
+        #fyby-command-palette-input,
+        #fyby-templates-search
+      ):focus-visible {
       outline: none !important;
     }
 
@@ -1372,29 +1485,29 @@ html.plain[data-theme=plain] .fyby-app-shell {
 }
 
 @media (max-width: 600px) {
-  html.plain[data-theme=plain] .fyby-app-shell {
+  html.plain[data-theme="plain"] .fyby-app-shell {
     & .studio-topbar {
       min-height: 3.5rem;
-      gap: .25rem;
-      padding: .3rem .5rem;
+      gap: 0.25rem;
+      padding: 0.3rem 0.5rem;
     }
 
     & .topbar-title {
-      padding-inline: .18rem;
+      padding-inline: 0.18rem;
     }
 
     & .topbar-preferences {
       gap: 0;
-      padding: .08rem .1rem;
+      padding: 0.08rem 0.1rem;
     }
 
     & .topbar-preferences .topbar-tool {
       width: 2rem;
-      padding-inline: .35rem;
+      padding-inline: 0.35rem;
     }
 
     & .topbar-language {
-      padding-inline: .35rem;
+      padding-inline: 0.35rem;
     }
 
     & .transcript-entry .fyby-user-bubble {
@@ -1408,32 +1521,34 @@ html.plain[data-theme=plain] .fyby-app-shell {
 }
 
 @media (max-height: 560px) {
-  html.plain[data-theme=plain] .fyby-app-shell {
+  html.plain[data-theme="plain"] .fyby-app-shell {
     & .studio-topbar {
       min-height: 2.85rem;
-      padding-block: .15rem;
+      padding-block: 0.15rem;
     }
 
     & .rail-heading {
       min-height: 3.2rem;
-      margin-block-end: .45rem;
-      padding-block: .25rem;
+      margin-block-end: 0.45rem;
+      padding-block: 0.25rem;
     }
 
     & .studio-composer-wrap {
-      padding-block: .25rem;
+      padding-block: 0.25rem;
     }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.plain[data-theme=plain] .fyby-app-shell :is(.rail-new, .composer-send, .fyby-velvet-btn, .fyby-teal-btn) {
+  html.plain[data-theme="plain"]
+    .fyby-app-shell
+    :is(.rail-new, .composer-send, .fyby-velvet-btn, .fyby-teal-btn) {
     transition: none;
   }
 }
 
 @media (forced-colors: active) {
-  html.plain[data-theme=plain] .fyby-app-shell {
+  html.plain[data-theme="plain"] .fyby-app-shell {
     & .plain-symbol:not(img) {
       forced-color-adjust: none;
       background: CanvasText;

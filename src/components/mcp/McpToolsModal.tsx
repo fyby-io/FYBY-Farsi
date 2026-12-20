@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-
-import { PackCheckbox, PackSelect } from '@/components/dialogs/PackFormControls';
+import { useEffect, useId, useState } from 'react';
 import { DialogTabs } from '@/components/dialogs/DialogTabs';
+import { PackCheckbox, PackSelect } from '@/components/dialogs/PackFormControls';
 import { StudioDialog, useDialogPresence } from '@/components/dialogs/StudioDialog';
 import {
   CheckIcon,
@@ -40,6 +39,8 @@ export function McpToolsModal() {
   const dict = getDict(locale);
   const open = activeModal === 'mcp';
   const present = useDialogPresence(activeModal, 'mcp');
+  const transportSelectId = useId();
+  const autoApproveCheckboxId = useId();
 
   const servers = useMcpStore((s) => s.servers);
   const runtimes = useMcpStore((s) => s.runtimes);
@@ -108,11 +109,7 @@ export function McpToolsModal() {
   };
 
   return (
-    <StudioDialog
-      titleId="fyby-mcp-modal-title"
-      width="wide"
-      onDismiss={handleDismiss}
-    >
+    <StudioDialog titleId="fyby-mcp-modal-title" width="wide" onDismiss={handleDismiss}>
       {/* Header */}
       <div className="relative flex items-start justify-between gap-4 border-b border-gold-hairline/40 px-6 py-4">
         <LachakCorner className="pointer-events-none absolute end-1 top-1 opacity-30" />
@@ -167,9 +164,7 @@ export function McpToolsModal() {
           },
           {
             value: 'import',
-            label: isEn
-              ? 'Import mcpServers JSON'
-              : 'ورود JSON (سازگار با Claude / Codex)',
+            label: isEn ? 'Import mcpServers JSON' : 'ورود JSON (سازگار با Claude / Codex)',
           },
         ]}
       />
@@ -187,9 +182,7 @@ export function McpToolsModal() {
               <div className="fyby-mcp-card flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-ui-13 font-semibold text-ink-primary">
-                    {isEn
-                      ? 'Enable MCP tools in chat'
-                      : 'فعال‌سازی ابزارهای MCP در گفت‌وگو'}
+                    {isEn ? 'Enable MCP tools in chat' : 'فعال‌سازی ابزارهای MCP در گفت‌وگو'}
                   </div>
                   <div className="mt-0.5 text-ui-11-5 text-ink-secondary">
                     {isEn
@@ -251,9 +244,7 @@ export function McpToolsModal() {
                               <span className="truncate text-ui-13 font-semibold text-ink-primary">
                                 {srv.name}
                               </span>
-                              <span className="fyby-mcp-pill">
-                                {srv.transport.toUpperCase()}
-                              </span>
+                              <span className="fyby-mcp-pill">{srv.transport.toUpperCase()}</span>
                               {srv.autoApproveReadOnly && (
                                 <span className="fyby-mcp-pill is-teal">
                                   {isEn ? 'Auto-read' : 'تأیید خودکار خواندنی'}
@@ -269,9 +260,7 @@ export function McpToolsModal() {
                                 : `${srv.command ?? ''} ${srv.args.join(' ')}`.trim()}
                             </div>
                             {rt?.lastError && !connected && (
-                              <div className="mt-1 text-ui-11 text-ruby-bright">
-                                {rt.lastError}
-                              </div>
+                              <div className="mt-1 text-ui-11 text-ruby-bright">{rt.lastError}</div>
                             )}
                           </div>
 
@@ -355,15 +344,14 @@ export function McpToolsModal() {
                     />
                   </label>
 
-                  <label className="space-y-1">
+                  <label htmlFor={transportSelectId} className="space-y-1">
                     <span className="text-ui-11 font-medium text-ink-secondary">
                       {isEn ? 'Transport Protocol' : 'پروتکل اتصال'}
                     </span>
                     <PackSelect
+                      id={transportSelectId}
                       value={transport}
-                      onChange={(e) =>
-                        setTransport(e.target.value === 'http' ? 'http' : 'stdio')
-                      }
+                      onChange={(e) => setTransport(e.target.value === 'http' ? 'http' : 'stdio')}
                       className="fyby-mcp-input w-full"
                     >
                       <option value="stdio">stdio (Local Process)</option>
@@ -418,8 +406,12 @@ export function McpToolsModal() {
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <label className="flex cursor-pointer items-center gap-2 text-ui-11-5 text-ink-secondary">
+                  <label
+                    htmlFor={autoApproveCheckboxId}
+                    className="flex cursor-pointer items-center gap-2 text-ui-11-5 text-ink-secondary"
+                  >
                     <PackCheckbox
+                      id={autoApproveCheckboxId}
                       checked={autoApproveReadOnly}
                       onChange={(e) => setAutoApproveReadOnly(e.target.checked)}
                     />
@@ -433,8 +425,7 @@ export function McpToolsModal() {
                   <button
                     type="button"
                     disabled={
-                      !name.trim() ||
-                      (transport === 'stdio' ? !command.trim() : !url.trim())
+                      !name.trim() || (transport === 'stdio' ? !command.trim() : !url.trim())
                     }
                     onClick={() => void handleAddServer()}
                     className="fyby-mcp-btn is-primary"
@@ -519,9 +510,7 @@ export function McpApprovalBanner({ conversationId }: { conversationId: string |
           <div className="relative flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-ui-12-5 font-semibold text-ink-primary">
               <McpPlugIcon size={15} className="text-gold-bright" />
-              <span>
-                {isEn ? 'Approve MCP Tool Execution?' : 'تأیید اجرای ابزار MCP'}
-              </span>
+              <span>{isEn ? 'Approve MCP Tool Execution?' : 'تأیید اجرای ابزار MCP'}</span>
               <span className="fyby-mcp-pill is-teal" dir="ltr">
                 {req.serverName} · {req.toolName}
               </span>

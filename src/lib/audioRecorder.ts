@@ -5,6 +5,7 @@
  */
 
 export const TARGET_SAMPLE_RATE = 16_000;
+const PCM_RECORDER_PROCESSOR_NAME = 'pcm-recorder-processor';
 
 /** Downsamples a Float32 PCM buffer from `srcRate` to `dstRate` using linear interpolation. */
 export function downsampleFloat32(
@@ -102,51 +103,94 @@ export async function startMicWavRecorder(): Promise<ActiveMicRecorder> {
 
   const AudioCtx =
     window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) {
-    stream.getTracks().forEach((t) => t.stop());
+    stream.getTracks().forEach((t) => {
+      t.stop();
+    });
     throw new Error('WebAudio AudioContext is unavailable.');
   }
 
   const ctx = new AudioCtx();
-  if (ctx.state === 'suspended') {
-    await ctx.resume();
+  const WorkletNodeCtor =
+    typeof window !== 'undefined' && typeof window.AudioWorkletNode === 'function'
+      ? window.AudioWorkletNode
+      : undefined;
+  if (!ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== 'function' || !WorkletNodeCtor) {
+    stream.getTracks().forEach((t) => {
+      t.stop();
+    });
+    void ctx.close().catch(() => {});
+    throw new Error('WebAudio AudioWorklet is not supported in this environment.');
   }
-  const source = ctx.createMediaStreamSource(stream);
-  const processor = ctx.createScriptProcessor(4096, 1, 1);
-  // Route through a muted GainNode so WebAudio pumps audio frames without echoing mic to speakers
-  const muteGain = ctx.createGain();
-  muteGain.gain.value = 0;
+
+  let source: MediaStreamAudioSourceNode | null = null;
+  let workletNode: AudioWorkletNode | null = null;
+  let muteGain: GainNode | null = null;
   const chunks: Float32Array[] = [];
   let totalFrames = 0;
   let stopped = false;
 
-  processor.onaudioprocess = (ev) => {
-    if (stopped) return;
-    const ch = ev.inputBuffer.getChannelData(0);
-    const copy = new Float32Array(ch.length);
-    copy.set(ch);
-    chunks.push(copy);
-    totalFrames += copy.length;
-  };
-
-  source.connect(processor);
-  processor.connect(muteGain);
-  muteGain.connect(ctx.destination);
-
   const cleanup = () => {
+    if (stopped) return;
     stopped = true;
     try {
-      muteGain.disconnect();
-      processor.disconnect();
-      source.disconnect();
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.port.postMessage?.('stop');
+        workletNode.port.close?.();
+      }
     } catch {
-      // ignore disconnect errors
+      // ignore port cleanup errors
     }
-    stream.getTracks().forEach((t) => t.stop());
+    for (const node of [muteGain, workletNode, source]) {
+      try {
+        node?.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    }
+    stream.getTracks().forEach((t) => {
+      t.stop();
+    });
     void ctx.close().catch(() => {});
   };
+
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const workletUrl = new URL('./audioRecorderWorklet.js', import.meta.url).href;
+    await ctx.audioWorklet.addModule(workletUrl);
+
+    source = ctx.createMediaStreamSource(stream);
+    workletNode = new WorkletNodeCtor(ctx, PCM_RECORDER_PROCESSOR_NAME, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers',
+      outputChannelCount: [1],
+    });
+    // Route through a muted GainNode so WebAudio pumps audio frames without echoing mic to speakers
+    muteGain = ctx.createGain();
+    muteGain.gain.value = 0;
+
+    workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+      if (stopped) return;
+      const data = ev.data;
+      if (!(data instanceof Float32Array) || data.length === 0) return;
+      chunks.push(data);
+      totalFrames += data.length;
+    };
+
+    source.connect(workletNode);
+    workletNode.connect(muteGain);
+    muteGain.connect(ctx.destination);
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
 
   return {
     cancel: () => {

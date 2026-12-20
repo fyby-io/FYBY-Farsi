@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-
-import { PackSelect } from '@/components/dialogs/PackFormControls';
+import { useEffect, useId, useState } from 'react';
 import { DialogTabs } from '@/components/dialogs/DialogTabs';
+import { PackSelect } from '@/components/dialogs/PackFormControls';
 import { StudioDialog, useDialogPresence } from '@/components/dialogs/StudioDialog';
 import {
   CheckIcon,
@@ -44,6 +43,7 @@ export function AssistantsModal() {
   );
 
   const [tab, setTab] = useState<'browse' | 'create'>('browse');
+  const knowledgeSelectId = useId();
   const [nameFa, setNameFa] = useState('');
   const [nameEn, setNameEn] = useState('');
   const [descFa, setDescFa] = useState('');
@@ -100,11 +100,7 @@ export function AssistantsModal() {
   };
 
   return (
-    <StudioDialog
-      titleId="fyby-assistants-modal-title"
-      width="wide"
-      onDismiss={handleDismiss}
-    >
+    <StudioDialog titleId="fyby-assistants-modal-title" width="wide" onDismiss={handleDismiss}>
       {/* Header */}
       <div className="relative flex items-start justify-between gap-4 border-b border-gold-hairline/40 px-6 py-4">
         <LachakCorner className="pointer-events-none absolute end-1 top-1 opacity-30" />
@@ -243,9 +239,7 @@ export function AssistantsModal() {
                             onClick={() => void deleteAssistant(persona.id)}
                             className="fyby-assistant-icon-btn"
                             title={isEn ? 'Delete custom assistant' : 'حذف دستیار سفارشی'}
-                            aria-label={
-                              isEn ? 'Delete custom assistant' : 'حذف دستیار سفارشی'
-                            }
+                            aria-label={isEn ? 'Delete custom assistant' : 'حذف دستیار سفارشی'}
                           >
                             <TrashIcon size={13} />
                           </button>
@@ -300,9 +294,7 @@ export function AssistantsModal() {
                   type="text"
                   value={nameFa}
                   onChange={(e) => setNameFa(e.target.value)}
-                  placeholder={
-                    isEn ? 'e.g. مشاور حقوقی' : 'مثلاً مشاور حقوقی و قراردادها'
-                  }
+                  placeholder={isEn ? 'e.g. مشاور حقوقی' : 'مثلاً مشاور حقوقی و قراردادها'}
                   className="fyby-assistant-input w-full"
                 />
               </label>
@@ -374,13 +366,14 @@ export function AssistantsModal() {
                 />
               </label>
 
-              <label className="space-y-1">
+              <label htmlFor={knowledgeSelectId} className="space-y-1">
                 <span className="text-ui-11 font-medium text-ink-secondary">
                   {isEn
                     ? 'Auto-Attach Local Knowledge Collection'
                     : 'اتصال خودکار مجموعه اسناد محلی'}
                 </span>
                 <PackSelect
+                  id={knowledgeSelectId}
                   value={knowledgeCollectionId}
                   onChange={(e) => setKnowledgeCollectionId(e.target.value)}
                   className="fyby-assistant-input w-full"

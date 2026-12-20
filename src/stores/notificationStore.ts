@@ -6,12 +6,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 
 export type NotificationTone = 'info' | 'success' | 'warning' | 'error';
 
-export type NotificationCategory =
-  | 'system'
-  | 'chat'
-  | 'model'
-  | 'download'
-  | 'tts';
+export type NotificationCategory = 'system' | 'chat' | 'model' | 'download' | 'tts';
 
 export interface NotificationAction {
   label: string;
@@ -67,10 +62,7 @@ export interface NotifyOptions {
 }
 
 export type KnownErrorCode =
-  | ErrorPayload['code']
-  | 'CONTEXT_LENGTH_EXCEEDED'
-  | 'INSUFFICIENT_DISK_SPACE'
-  | 'STREAM_TIMEOUT';
+  ErrorPayload['code'] | 'CONTEXT_LENGTH_EXCEEDED' | 'INSUFFICIENT_DISK_SPACE' | 'STREAM_TIMEOUT';
 
 export type ErrorPayloadLike = Omit<ErrorPayload, 'code'> & {
   code: KnownErrorCode | (string & {});
@@ -95,11 +87,7 @@ export interface NotifyErrorPayloadOptions {
   onNewChat?: () => void;
 }
 
-export type DesktopNotificationPermission =
-  | 'granted'
-  | 'denied'
-  | 'default'
-  | 'unsupported';
+export type DesktopNotificationPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export const MAX_VISIBLE_TOASTS = 4;
 export const MAX_HISTORY_ITEMS = 60;
@@ -335,8 +323,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => {
             ...existing,
             title: opts.title ?? existing.title,
             message: opts.message,
-            suggestion:
-              opts.suggestion !== undefined ? suggestion : existing.suggestion,
+            suggestion: opts.suggestion !== undefined ? suggestion : existing.suggestion,
             tone,
             category,
             createdAt,
@@ -353,9 +340,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => {
           clearToastTimer(existing.id);
 
           set((state) => {
-            const nextToasts = state.toasts.map((t) =>
-              t.id === existing.id ? refreshed : t,
-            );
+            const nextToasts = state.toasts.map((t) => (t.id === existing.id ? refreshed : t));
 
             let nextHistory = state.history;
             if (recordHistory) {
@@ -561,9 +546,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => {
       set((state) => {
         if (state.unreadCount === 0) return state;
         return {
-          history: state.history.map((item) =>
-            item.read ? item : { ...item, read: true },
-          ),
+          history: state.history.map((item) => (item.read ? item : { ...item, read: true })),
           unreadCount: 0,
         };
       });
@@ -588,8 +571,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => {
     triggerAction: (id) => {
       const state = get();
       const target =
-        state.toasts.find((t) => t.id === id) ??
-        state.history.find((h) => h.id === id);
+        state.toasts.find((t) => t.id === id) ?? state.history.find((h) => h.id === id);
 
       if (!target) return;
 
@@ -606,21 +588,6 @@ export const useNotificationStore = create<NotificationStore>((set, get) => {
  */
 export function notify(opts: NotifyOptions): string {
   return useNotificationStore.getState().notify(opts);
-}
-
-/**
- * Backwards-compatible bridge for `settingsStore.pushToast(text, tone)`.
- * Routes legacy toast calls cleanly into the rich notification engine.
- */
-export function pushLegacyToast(
-  text: string,
-  tone: NotificationTone = 'info',
-): string {
-  return useNotificationStore.getState().notify({
-    message: text,
-    tone,
-    category: 'system',
-  });
 }
 
 function readLocaleSafe(): 'fa' | 'en' {
@@ -773,9 +740,7 @@ export function notifyErrorPayload(
       ? payload.messageFa?.trim() || payload.message?.trim() || code
       : payload.message?.trim() || payload.messageFa?.trim() || code;
   const suggestion = normalizeSuggestion(
-    locale === 'fa'
-      ? payload.suggestionFa
-      : (payload.suggestionEn ?? payload.suggestionFa),
+    locale === 'fa' ? payload.suggestionFa : (payload.suggestionEn ?? payload.suggestionFa),
   );
 
   const action =
@@ -783,8 +748,7 @@ export function notifyErrorPayload(
       ? undefined
       : (opts?.action ?? resolveErrorRecoveryAction(code, locale, opts));
 
-  const tone: NotificationTone =
-    opts?.tone ?? (code === 'CANCELLED' ? 'info' : 'error');
+  const tone: NotificationTone = opts?.tone ?? (code === 'CANCELLED' ? 'info' : 'error');
   const category = opts?.category ?? inferErrorCategory(code);
 
   const defaultDuration =

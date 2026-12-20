@@ -28,10 +28,7 @@ const FILTER_TABS: readonly FilterTab[] = [
   { id: 'chats', labelFa: 'گفت‌وگوها', labelEn: 'Chats' },
 ];
 
-function matchesFilter(
-  item: AppNotification,
-  filter: NotificationFilter,
-): boolean {
+function matchesFilter(item: AppNotification, filter: NotificationFilter): boolean {
   switch (filter) {
     case 'errors':
       return item.tone === 'error';
@@ -44,10 +41,7 @@ function matchesFilter(
   }
 }
 
-function getCategoryLabel(
-  category: NotificationCategory,
-  locale: 'fa' | 'en',
-): string {
+function getCategoryLabel(category: NotificationCategory, locale: 'fa' | 'en'): string {
   const labels: Record<NotificationCategory, { fa: string; en: string }> = {
     system: { fa: 'سیستم', en: 'System' },
     chat: { fa: 'گفت‌وگو', en: 'Chat' },
@@ -77,16 +71,14 @@ function formatRelativeTime(
 
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    const raw =
-      options.locale === 'fa' ? `${diffMin} دقیقه پیش` : `${diffMin}m ago`;
+    const raw = options.locale === 'fa' ? `${diffMin} دقیقه پیش` : `${diffMin}m ago`;
     return formatDigits(raw, options.numerals);
   }
 
   const diffHours = Math.floor(diffMin / 60);
   if (diffHours < 24) {
     const clock = formatTimeOnly(isoString, options.numerals);
-    const rel =
-      options.locale === 'fa' ? `${diffHours} ساعت پیش` : `${diffHours}h ago`;
+    const rel = options.locale === 'fa' ? `${diffHours} ساعت پیش` : `${diffHours}h ago`;
     return `${formatDigits(rel, options.numerals)} · ${clock}`;
   }
 
@@ -152,9 +144,7 @@ export function NotificationCenter() {
     };
 
     const outsideEvent =
-      typeof window !== 'undefined' && 'PointerEvent' in window
-        ? 'pointerdown'
-        : 'mousedown';
+      typeof window !== 'undefined' && 'PointerEvent' in window ? 'pointerdown' : 'mousedown';
 
     window.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener(outsideEvent, handleOutsideClick);
@@ -188,10 +178,7 @@ export function NotificationCenter() {
     [history, activeFilter],
   );
 
-  const formattedBadge = formatDigits(
-    unreadCount > 99 ? '99+' : unreadCount,
-    numerals,
-  );
+  const formattedBadge = formatDigits(unreadCount > 99 ? '99+' : unreadCount, numerals);
 
   const triggerLabel =
     unreadCount > 0
@@ -249,9 +236,7 @@ export function NotificationCenter() {
                 </h2>
                 {unreadCount > 0 && (
                   <span className="fyby-tabular-nums shrink-0 text-ui-11 font-medium text-ink-muted">
-                    {locale === 'fa'
-                      ? `${formattedBadge} خوانده‌نشده`
-                      : `${formattedBadge} unread`}
+                    {locale === 'fa' ? `${formattedBadge} خوانده‌نشده` : `${formattedBadge} unread`}
                   </span>
                 )}
               </div>
@@ -355,7 +340,7 @@ export function NotificationCenter() {
                   )}
                 </div>
               ) : (
-                <ul role="list" className="divide-y divide-border-subtle">
+                <ul className="divide-y divide-border-subtle">
                   {filteredItems.map((item) => {
                     const relativeTime = formatRelativeTime(item.createdAt, {
                       calendar,
@@ -371,6 +356,7 @@ export function NotificationCenter() {
                     });
 
                     return (
+                      // biome-ignore lint/a11y/useKeyWithClickEvents: row click marks read as pointer convenience; keyboard users have explicit actions and Mark All Read
                       <li
                         key={item.id}
                         data-notification-id={item.id}
@@ -416,20 +402,27 @@ export function NotificationCenter() {
                             </div>
 
                             {!item.read && (
-                              <span
-                                title={locale === 'fa' ? 'خوانده‌نشده' : 'Unread'}
-                                aria-label={locale === 'fa' ? 'خوانده‌نشده' : 'Unread'}
-                                className={`mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full ${
-                                  item.tone === 'error' ? 'bg-ruby-bright' : 'bg-gold'
-                                }`}
-                              />
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  title={locale === 'fa' ? 'خوانده‌نشده' : 'Unread'}
+                                  className={`mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    item.tone === 'error' ? 'bg-ruby-bright' : 'bg-gold'
+                                  }`}
+                                />
+                                <span className="sr-only">
+                                  {locale === 'fa' ? 'خوانده‌نشده' : 'Unread'}
+                                </span>
+                              </>
                             )}
                           </div>
 
                           <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                             <p className="flex min-w-0 items-center gap-1.5 text-ui-11 text-ink-muted">
                               <span>{getCategoryLabel(item.category, locale)}</span>
-                              <span aria-hidden="true" className="opacity-60">·</span>
+                              <span aria-hidden="true" className="opacity-60">
+                                ·
+                              </span>
                               <time
                                 dateTime={item.createdAt}
                                 title={exactTimestamp}

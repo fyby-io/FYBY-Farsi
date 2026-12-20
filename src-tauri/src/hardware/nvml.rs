@@ -21,8 +21,7 @@ type FnDeviceGetHandleByIndex = unsafe extern "C" fn(c_uint, *mut NvmlDevice) ->
 type FnDeviceGetName = unsafe extern "C" fn(NvmlDevice, *mut c_char, c_uint) -> c_int;
 type FnDeviceGetMemoryInfo = unsafe extern "C" fn(NvmlDevice, *mut NvmlMemory) -> c_int;
 type FnSystemGetDriverVersion = unsafe extern "C" fn(*mut c_char, c_uint) -> c_int;
-type FnDeviceGetComputeCap =
-    unsafe extern "C" fn(NvmlDevice, *mut c_int, *mut c_int) -> c_int;
+type FnDeviceGetComputeCap = unsafe extern "C" fn(NvmlDevice, *mut c_int, *mut c_int) -> c_int;
 
 /// Dynamically loads `nvml.dll` (Windows) or `libnvidia-ml.so.1` (Linux) at runtime
 /// with zero CUDA Toolkit dependency. Returns an empty Vec if no NVIDIA driver is installed.
@@ -51,7 +50,10 @@ pub fn probe_nvml_gpus() -> Vec<GpuAdapterInfo> {
 unsafe fn probe_with_library(lib: &Library) -> Vec<GpuAdapterInfo> {
     let mut gpus = Vec::new();
 
-    let Ok(init) = lib.get::<FnInit>(b"nvmlInit_v2\0").or_else(|_| lib.get::<FnInit>(b"nvmlInit\0")) else {
+    let Ok(init) = lib
+        .get::<FnInit>(b"nvmlInit_v2\0")
+        .or_else(|_| lib.get::<FnInit>(b"nvmlInit\0"))
+    else {
         return gpus;
     };
     let shutdown = lib.get::<FnShutdown>(b"nvmlShutdown\0").ok();
@@ -126,10 +128,7 @@ unsafe fn probe_with_library(lib: &Library) -> Vec<GpuAdapterInfo> {
                             used: 0,
                         };
                         if f(dev, &mut mem) == NVML_SUCCESS {
-                            (
-                                mem.total / (1024 * 1024),
-                                Some(mem.free / (1024 * 1024)),
-                            )
+                            (mem.total / (1024 * 1024), Some(mem.free / (1024 * 1024)))
                         } else {
                             (0, None)
                         }

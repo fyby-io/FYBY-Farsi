@@ -18,6 +18,8 @@ const undyed = {
 
 export function CarpetPile({ finish }: { finish: 'woven' | 'silk' }) {
   const light = useSettingsStore((state) => state.theme === 'light');
-  const fragment = light ? undyed[finish] : (finish === 'woven' ? natural : wool);
-  return <MaterialCanvas className="carpet-background__pile" fragment={fragment} textures={textures} />;
+  const fragment = light ? undyed[finish] : finish === 'woven' ? natural : wool;
+  return (
+    <MaterialCanvas className="carpet-background__pile" fragment={fragment} textures={textures} />
+  );
 }

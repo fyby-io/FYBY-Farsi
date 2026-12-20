@@ -108,11 +108,12 @@ pub fn apply_hf_mirror(url: &str, hf_mirror: Option<&str>) -> String {
     let Some(raw_mirror) = hf_mirror.map(str::trim).filter(|s| !s.is_empty()) else {
         return url.to_string();
     };
-    let normalized_mirror = if raw_mirror.starts_with("http://") || raw_mirror.starts_with("https://") {
-        raw_mirror.trim_end_matches('/').to_string()
-    } else {
-        format!("https://{}", raw_mirror.trim_end_matches('/'))
-    };
+    let normalized_mirror =
+        if raw_mirror.starts_with("http://") || raw_mirror.starts_with("https://") {
+            raw_mirror.trim_end_matches('/').to_string()
+        } else {
+            format!("https://{}", raw_mirror.trim_end_matches('/'))
+        };
 
     if let Some(rest) = url.strip_prefix("https://huggingface.co/") {
         return format!("{normalized_mirror}/{rest}");
@@ -123,28 +124,48 @@ pub fn apply_hf_mirror(url: &str, hf_mirror: Option<&str>) -> String {
     url.to_string()
 }
 
-/// Returns true if `url` targets HuggingFace or the user's configured HF mirror so
-/// `Authorization: Bearer <hf_token>` is never leaked to unrelated third-party hosts.
+fn is_loopback_host(parsed: &url::Url) -> bool {
+    match parsed.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// Returns true if `url` targets HuggingFace or the user's configured HF mirror over
+/// HTTPS (or loopback HTTP for local proxies/tests) so `Authorization: Bearer <hf_token>`
+/// is never leaked to third-party hosts or sent in plaintext over non-loopback HTTP.
 pub fn should_send_hf_token(url: &str, hf_mirror: Option<&str>) -> bool {
-    if let Ok(parsed) = url::Url::parse(url) {
-        if let Some(host) = parsed.host_str() {
-            let lower = host.to_ascii_lowercase();
-            if lower == "huggingface.co" || lower.ends_with(".huggingface.co") {
-                return true;
-            }
-            if let Some(raw_mirror) = hf_mirror.map(str::trim).filter(|s| !s.is_empty()) {
-                let with_scheme =
-                    if raw_mirror.starts_with("http://") || raw_mirror.starts_with("https://") {
-                        raw_mirror.to_string()
-                    } else {
-                        format!("https://{raw_mirror}")
-                    };
-                if let Ok(mirror_url) = url::Url::parse(&with_scheme) {
-                    if let Some(mirror_host) = mirror_url.host_str() {
-                        if lower == mirror_host.to_ascii_lowercase() {
-                            return true;
-                        }
-                    }
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let transport_safe = match parsed.scheme() {
+        "https" => true,
+        "http" => is_loopback_host(&parsed),
+        _ => false,
+    };
+    if !transport_safe {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    if lower == "huggingface.co" || lower.ends_with(".huggingface.co") {
+        return true;
+    }
+    if let Some(raw_mirror) = hf_mirror.map(str::trim).filter(|s| !s.is_empty()) {
+        let with_scheme = if raw_mirror.starts_with("http://") || raw_mirror.starts_with("https://")
+        {
+            raw_mirror.to_string()
+        } else {
+            format!("https://{raw_mirror}")
+        };
+        if let Ok(mirror_url) = url::Url::parse(&with_scheme) {
+            if let Some(mirror_host) = mirror_url.host_str() {
+                if lower == mirror_host.to_ascii_lowercase() {
+                    return true;
                 }
             }
         }
@@ -352,7 +373,7 @@ where
         }
         if existing_len > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
-            if let Some(ref etag) = prev_meta.as_ref().and_then(|m| m.etag.as_ref()) {
+            if let Some(etag) = prev_meta.as_ref().and_then(|m| m.etag.as_ref()) {
                 req = req.header(reqwest::header::IF_RANGE, etag.as_str());
             }
         }
@@ -468,11 +489,8 @@ where
                 let total = rem
                     .map(|r| r.saturating_add(existing_len))
                     .or_else(|| prev_meta.as_ref().and_then(|m| m.total_bytes));
-                let rem_bytes = rem.unwrap_or_else(|| {
-                    total
-                        .map(|t| t.saturating_sub(existing_len))
-                        .unwrap_or(0)
-                });
+                let rem_bytes = rem
+                    .unwrap_or_else(|| total.map(|t| t.saturating_sub(existing_len)).unwrap_or(0));
                 ensure_disk_space(dest_path, rem_bytes)?;
                 let f = tokio::fs::OpenOptions::new()
                     .create(true)
@@ -569,7 +587,8 @@ where
                 }
                 Ok(None) => break,
                 Err(_) => {
-                    stream_err = Some("مهلت دریافت بسته شبکه (60 ثانیه) به پایان رسید.".to_string());
+                    stream_err =
+                        Some("مهلت دریافت بسته شبکه (60 ثانیه) به پایان رسید.".to_string());
                     break;
                 }
             }
@@ -692,7 +711,11 @@ pub fn scan_partial_downloads(paths: &AppPaths) -> Vec<PartialDownloadInfo> {
     collect_part_files_recursive(&paths.cuda_dir(), "cuda", &mut results);
     collect_part_files_recursive(&paths.sd_dir(), "image", &mut results);
     collect_part_files_recursive(&paths.whisper_dir(), "stt", &mut results);
-    results.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.filename.cmp(&b.filename)));
+    results.sort_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| a.filename.cmp(&b.filename))
+    });
     results
 }
 
@@ -730,9 +753,7 @@ pub fn cleanup_partial_downloads_on_disk(
     paths: &AppPaths,
     filename_filter: Option<&str>,
 ) -> Result<CleanupPartialDownloadsResult, AppError> {
-    let filter = filename_filter
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let filter = filename_filter.map(str::trim).filter(|s| !s.is_empty());
 
     let partials = scan_partial_downloads(paths);
     let mut files_removed = 0usize;
@@ -740,7 +761,10 @@ pub fn cleanup_partial_downloads_on_disk(
 
     for item in partials {
         if let Some(target_name) = filter {
-            let base_without_part = item.filename.strip_suffix(".part").unwrap_or(&item.filename);
+            let base_without_part = item
+                .filename
+                .strip_suffix(".part")
+                .unwrap_or(&item.filename);
             if item.filename != target_name && base_without_part != target_name {
                 continue;
             }
@@ -799,7 +823,8 @@ mod tests {
 
     #[test]
     fn rewrites_huggingface_urls_to_mirror_and_scopes_hf_token() {
-        let hf_url = "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/model.gguf";
+        let hf_url =
+            "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/model.gguf";
         assert_eq!(
             apply_hf_mirror(hf_url, Some("hf-mirror.com")),
             "https://hf-mirror.com/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/model.gguf"
@@ -811,12 +836,30 @@ mod tests {
 
         // Non-HF URLs must NOT be rewritten or sent HF bearer tokens
         let gh_url = "https://github.com/ggml-org/llama.cpp/releases/download/b4890/cudart.zip";
-        assert_eq!(apply_hf_mirror(gh_url, Some("https://hf-mirror.com")), gh_url);
+        assert_eq!(
+            apply_hf_mirror(gh_url, Some("https://hf-mirror.com")),
+            gh_url
+        );
         assert!(!should_send_hf_token(gh_url, Some("https://hf-mirror.com")));
         assert!(should_send_hf_token(hf_url, None));
         assert!(should_send_hf_token(
             "https://hf-mirror.com/foo/bar",
             Some("https://hf-mirror.com")
+        ));
+        // Non-loopback plaintext HTTP mirrors must NEVER receive Authorization bearer tokens
+        assert!(!should_send_hf_token(
+            "http://hf-mirror.com/foo/bar",
+            Some("http://hf-mirror.com")
+        ));
+        assert!(!should_send_hf_token("http://huggingface.co/foo/bar", None));
+        // Loopback HTTP mirrors (local proxies / tests) remain allowed
+        assert!(should_send_hf_token(
+            "http://127.0.0.1:8080/foo/bar",
+            Some("http://127.0.0.1:8080")
+        ));
+        assert!(should_send_hf_token(
+            "http://localhost:8080/foo/bar",
+            Some("http://localhost:8080")
         ));
     }
 
@@ -856,7 +899,8 @@ mod tests {
         assert_eq!(list[1].kind, "tts");
         assert_eq!(list[1].bytes, 1024);
 
-        let cleaned_one = cleanup_partial_downloads_on_disk(&paths, Some("qwen.gguf.part")).unwrap();
+        let cleaned_one =
+            cleanup_partial_downloads_on_disk(&paths, Some("qwen.gguf.part")).unwrap();
         assert_eq!(cleaned_one.files_removed, 1);
         assert!(cleaned_one.bytes_freed >= 4096);
         assert!(!p1.exists());
@@ -964,7 +1008,10 @@ mod tests {
         .await;
 
         assert!(matches!(res, Err(AppError::DownloadFailed(_))));
-        assert!(!dest.exists(), "Truncated .part must NEVER be renamed to final .gguf");
+        assert!(
+            !dest.exists(),
+            "Truncated .part must NEVER be renamed to final .gguf"
+        );
     }
 
     #[tokio::test]
@@ -975,7 +1022,8 @@ mod tests {
             let (mut sock, _) = listener.accept().await.unwrap();
             let mut buf = [0u8; 2048];
             let _ = sock.read(&mut buf).await;
-            let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let resp =
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             let _ = sock.write_all(resp.as_bytes()).await;
             let _ = sock.shutdown().await;
         });

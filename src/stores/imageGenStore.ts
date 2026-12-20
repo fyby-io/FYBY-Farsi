@@ -8,7 +8,7 @@ import type {
   ImageGenRuntimeStatus,
 } from '@/lib/types';
 import { useModelStore } from '@/stores/modelStore';
-import { notifyErrorPayload, useNotificationStore } from '@/stores/notificationStore';
+import { notify, notifyErrorPayload, useNotificationStore } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 export type ImageStudioTab = 'create' | 'gallery' | 'models';
@@ -94,8 +94,22 @@ export const ASPECT_RATIO_PRESETS: readonly AspectRatioPreset[] = [
   { id: '3:4', ratioLabel: '3:4', labelFa: 'عمودی', labelEn: 'Portrait', width: 768, height: 1024 },
   { id: '4:3', ratioLabel: '4:3', labelFa: 'افقی', labelEn: 'Landscape', width: 1024, height: 768 },
   { id: '16:9', ratioLabel: '16:9', labelFa: 'سینمایی', labelEn: 'Wide', width: 1024, height: 576 },
-  { id: '9:16', ratioLabel: '9:16', labelFa: 'استوری', labelEn: 'Vertical', width: 576, height: 1024 },
-  { id: 'draft', ratioLabel: '512²', labelFa: 'سریع', labelEn: 'Fast Draft', width: 512, height: 512 },
+  {
+    id: '9:16',
+    ratioLabel: '9:16',
+    labelFa: 'استوری',
+    labelEn: 'Vertical',
+    width: 576,
+    height: 1024,
+  },
+  {
+    id: 'draft',
+    ratioLabel: '512²',
+    labelFa: 'سریع',
+    labelEn: 'Fast Draft',
+    width: 512,
+    height: 512,
+  },
 ] as const;
 
 export const IMAGE_PROMPT_EXAMPLES: readonly {
@@ -299,6 +313,115 @@ const PREVIEW_IMAGE_GEN_STATUS: ImageGenRuntimeStatus = {
   ],
 };
 
+export const MAX_CONCURRENT_IMAGE_LOADS = 4;
+export const MAX_CACHED_IMAGE_DATA_URLS = 36;
+
+interface QueuedImageLoad {
+  imageId: string;
+  version: number;
+  start: () => void;
+  cancel: () => void;
+}
+
+const inFlightImageLoads = new Map<string, Promise<string | null>>();
+const pendingImageLoadQueue: QueuedImageLoad[] = [];
+const imageLoadVersions = new Map<string, number>();
+let activeImageLoadCount = 0;
+let imageDataUrlLruOrder: string[] = [];
+
+function syncLruOrderWithCache(imageDataUrls: Record<string, string>) {
+  const reconciled: string[] = [];
+  const seen = new Set<string>();
+  for (const id of imageDataUrlLruOrder) {
+    if (id in imageDataUrls && !seen.has(id)) {
+      reconciled.push(id);
+      seen.add(id);
+    }
+  }
+  for (const id of Object.keys(imageDataUrls)) {
+    if (!seen.has(id)) {
+      reconciled.push(id);
+      seen.add(id);
+    }
+  }
+  imageDataUrlLruOrder = reconciled;
+}
+
+function touchImageLru(imageId: string | null, imageDataUrls: Record<string, string>) {
+  if (!imageId || !(imageId in imageDataUrls)) return;
+  syncLruOrderWithCache(imageDataUrls);
+  const idx = imageDataUrlLruOrder.indexOf(imageId);
+  if (idx !== -1 && idx !== imageDataUrlLruOrder.length - 1) {
+    imageDataUrlLruOrder.splice(idx, 1);
+    imageDataUrlLruOrder.push(imageId);
+  }
+}
+
+function removeImageFromLru(imageId: string) {
+  const idx = imageDataUrlLruOrder.indexOf(imageId);
+  if (idx !== -1) {
+    imageDataUrlLruOrder.splice(idx, 1);
+  }
+}
+
+function upsertImageDataUrlWithLru(
+  imageDataUrls: Record<string, string>,
+  imageId: string,
+  dataUrl: string,
+  pinnedIds: ReadonlySet<string>,
+): Record<string, string> {
+  syncLruOrderWithCache(imageDataUrls);
+  const nextUrls: Record<string, string> = { ...imageDataUrls, [imageId]: dataUrl };
+
+  const existingIdx = imageDataUrlLruOrder.indexOf(imageId);
+  if (existingIdx !== -1) {
+    imageDataUrlLruOrder.splice(existingIdx, 1);
+  }
+  imageDataUrlLruOrder.push(imageId);
+
+  while (imageDataUrlLruOrder.length > MAX_CACHED_IMAGE_DATA_URLS) {
+    const evictIdx = imageDataUrlLruOrder.findIndex((id) => id !== imageId && !pinnedIds.has(id));
+    if (evictIdx === -1) break;
+    const [evictedId] = imageDataUrlLruOrder.splice(evictIdx, 1);
+    delete nextUrls[evictedId];
+  }
+
+  return nextUrls;
+}
+
+function buildPinnedImageIds(
+  selectedImageId: string | null,
+  lightboxImageId: string | null,
+): Set<string> {
+  const pinned = new Set<string>();
+  if (selectedImageId) pinned.add(selectedImageId);
+  if (lightboxImageId) pinned.add(lightboxImageId);
+  return pinned;
+}
+
+function drainImageLoadQueue() {
+  while (activeImageLoadCount < MAX_CONCURRENT_IMAGE_LOADS && pendingImageLoadQueue.length > 0) {
+    const next = pendingImageLoadQueue.shift();
+    if (!next) break;
+    if ((imageLoadVersions.get(next.imageId) ?? 0) !== next.version) {
+      next.cancel();
+      continue;
+    }
+    next.start();
+  }
+}
+
+function cancelPendingImageLoads(imageId: string) {
+  imageLoadVersions.set(imageId, (imageLoadVersions.get(imageId) ?? 0) + 1);
+  inFlightImageLoads.delete(imageId);
+  for (let i = pendingImageLoadQueue.length - 1; i >= 0; i -= 1) {
+    if (pendingImageLoadQueue[i].imageId === imageId) {
+      const [cancelled] = pendingImageLoadQueue.splice(i, 1);
+      cancelled.cancel();
+    }
+  }
+}
+
 export function composeFinalImagePrompt(
   rawPrompt: string,
   enhancedPrompt: string,
@@ -444,8 +567,14 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
   setCustomDiffusionPath: (customDiffusionPath) => set({ customDiffusionPath }),
   setCustomVaePath: (customVaePath) => set({ customVaePath }),
   setCustomLlmPath: (customLlmPath) => set({ customLlmPath }),
-  setSelectedImageId: (selectedImageId) => set({ selectedImageId }),
-  setLightboxImageId: (lightboxImageId) => set({ lightboxImageId }),
+  setSelectedImageId: (selectedImageId) => {
+    touchImageLru(selectedImageId, get().imageDataUrls);
+    set({ selectedImageId });
+  },
+  setLightboxImageId: (lightboxImageId) => {
+    touchImageLru(lightboxImageId, get().imageDataUrls);
+    set({ lightboxImageId });
+  },
 
   hydrate: async () => {
     await Promise.all([get().refreshStatus(), get().refreshGallery()]);
@@ -485,7 +614,7 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
             ? 'custom'
             : status.models.some((m) => m.id === s.selectedModelId && m.installed)
               ? s.selectedModelId
-              : installedModel?.id ?? opt.recommendedModelId;
+              : (installedModel?.id ?? opt.recommendedModelId);
 
         return {
           status,
@@ -526,29 +655,84 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
     }
   },
 
-  ensureImageDataUrl: async (imageId) => {
-    const existing = get().imageDataUrls[imageId];
-    if (existing) return existing;
-    if (!isTauriRuntime() || get().loadingImageIds[imageId]) return null;
+  ensureImageDataUrl: (imageId) => {
+    const currentState = get();
+    const existing = currentState.imageDataUrls[imageId];
+    if (existing) {
+      touchImageLru(imageId, currentState.imageDataUrls);
+      return Promise.resolve(existing);
+    }
+    if (!isTauriRuntime()) return Promise.resolve(null);
 
+    const existingPromise = inFlightImageLoads.get(imageId);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const version = imageLoadVersions.get(imageId) ?? 0;
     set((s) => ({ loadingImageIds: { ...s.loadingImageIds, [imageId]: true } }));
-    try {
-      const dataUrl = await api.readGeneratedImageDataUrl(imageId);
+
+    let resolveLoad!: (value: string | null) => void;
+    const loadPromise = new Promise<string | null>((resolve) => {
+      resolveLoad = resolve;
+    });
+    inFlightImageLoads.set(imageId, loadPromise);
+
+    const cleanupPending = () => {
+      if (inFlightImageLoads.get(imageId) === loadPromise) {
+        inFlightImageLoads.delete(imageId);
+      }
       set((s) => {
-        const { [imageId]: _, ...restLoading } = s.loadingImageIds;
-        return {
-          imageDataUrls: { ...s.imageDataUrls, [imageId]: dataUrl },
-          loadingImageIds: restLoading,
-        };
-      });
-      return dataUrl;
-    } catch {
-      set((s) => {
+        if (!(imageId in s.loadingImageIds)) return s;
         const { [imageId]: _, ...restLoading } = s.loadingImageIds;
         return { loadingImageIds: restLoading };
       });
-      return null;
-    }
+    };
+
+    const task: QueuedImageLoad = {
+      imageId,
+      version,
+      cancel: () => {
+        cleanupPending();
+        resolveLoad(null);
+      },
+      start: () => {
+        activeImageLoadCount += 1;
+        void api
+          .readGeneratedImageDataUrl(imageId)
+          .then((dataUrl) => {
+            if ((imageLoadVersions.get(imageId) ?? 0) !== version) {
+              cleanupPending();
+              resolveLoad(null);
+              return;
+            }
+            if (inFlightImageLoads.get(imageId) === loadPromise) {
+              inFlightImageLoads.delete(imageId);
+            }
+            set((s) => {
+              const { [imageId]: _, ...restLoading } = s.loadingImageIds;
+              const pinned = buildPinnedImageIds(s.selectedImageId, s.lightboxImageId);
+              return {
+                imageDataUrls: upsertImageDataUrlWithLru(s.imageDataUrls, imageId, dataUrl, pinned),
+                loadingImageIds: restLoading,
+              };
+            });
+            resolveLoad(dataUrl);
+          })
+          .catch(() => {
+            cleanupPending();
+            resolveLoad(null);
+          })
+          .finally(() => {
+            activeImageLoadCount = Math.max(0, activeImageLoadCount - 1);
+            drainImageLoadQueue();
+          });
+      },
+    };
+
+    pendingImageLoadQueue.push(task);
+    drainImageLoadQueue();
+    return loadPromise;
   },
 
   installEngine: async () => {
@@ -584,12 +768,11 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
       set({ engineDownload: null });
       const payload = extractErrorPayload(err);
       if (payload.code === 'CANCELLED') {
-        useSettingsStore
-          .getState()
-          .pushToast(
-            isEn ? 'Engine download cancelled.' : 'دانلود موتور تصویر متوقف شد.',
-            'info',
-          );
+        notify({
+          message: isEn ? 'Engine download cancelled.' : 'دانلود موتور تصویر متوقف شد.',
+          tone: 'info',
+          category: 'system',
+        });
       } else {
         notifyErrorPayload(payload, { category: 'download' });
       }
@@ -655,12 +838,13 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
       });
       const payload = extractErrorPayload(err);
       if (payload.code === 'CANCELLED') {
-        settings.pushToast(
-          isEn
+        notify({
+          message: isEn
             ? 'Download paused — progress is preserved on disk.'
             : 'دانلود متوقف شد؛ پیشرفت قبلی روی دیسک حفظ شده است.',
-          'info',
-        );
+          tone: 'info',
+          category: 'system',
+        });
       } else {
         notifyErrorPayload(payload, { category: 'download' });
       }
@@ -679,12 +863,11 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
       await api.removeImageModel(modelId);
       await get().refreshStatus();
       void useSettingsStore.getState().refreshStorageStats();
-      useSettingsStore
-        .getState()
-        .pushToast(
-          isEn ? 'Image model removed from disk.' : 'بسته مدل تصویر از حافظه حذف شد.',
-          'info',
-        );
+      notify({
+        message: isEn ? 'Image model removed from disk.' : 'بسته مدل تصویر از حافظه حذف شد.',
+        tone: 'info',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'model' });
     }
@@ -695,12 +878,13 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
     const settings = useSettingsStore.getState();
     const isEn = settings.locale === 'en';
     if (!state.prompt.trim()) {
-      settings.pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Enter a Persian or English idea first.'
           : 'ابتدا ایده تصویر خود را به فارسی یا انگلیسی بنویسید.',
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
 
@@ -721,22 +905,24 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
         remoteProvider: settings.useRemoteProvider ? settings.remoteProvider : null,
       });
       set({ enhancedPrompt: res.enhancedPrompt, isEnhancingPrompt: false });
-      settings.pushToast(
-        isEn
+      notify({
+        message: isEn
           ? `Visual prompt refined using ${res.providerLabel}.`
           : `پرامپت بصری با کمک ${res.providerLabel} بهینه‌سازی شد.`,
-        'success',
-      );
+        tone: 'success',
+        category: 'system',
+      });
     } catch (err) {
       set({ isEnhancingPrompt: false });
       const payload = extractErrorPayload(err);
       if (payload.code === 'SIDECAR_NOT_RUNNING') {
-        settings.pushToast(
-          isEn
+        notify({
+          message: isEn
             ? 'Load a local LLM (or enable Remote Provider) to auto-translate & enhance prompts — or generate directly with Z-Image-Turbo.'
             : 'برای ترجمه و تقویت خودکار پرامپت ابتدا یک مدل گفت‌وگو بارگذاری کنید؛ همچنین می‌توانید مستقیم با Z-Image-Turbo تولید کنید.',
-          'info',
-        );
+          tone: 'info',
+          category: 'system',
+        });
       } else {
         notifyErrorPayload(payload, { category: 'chat' });
       }
@@ -750,28 +936,28 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
     const rawPrompt = state.prompt.trim();
 
     if (!rawPrompt) {
-      settings.pushToast(
-        isEn ? 'Please describe the image you want to create.' : 'لطفاً توصیف تصویر را وارد کنید.',
-        'info',
-      );
+      notify({
+        message: isEn
+          ? 'Please describe the image you want to create.'
+          : 'لطفاً توصیف تصویر را وارد کنید.',
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
 
     if (!isTauriRuntime()) {
-      settings.pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Offline Z-Image-Turbo generation runs in the FYBY desktop app.'
           : 'تولید تصویر آفلاین Z-Image-Turbo در نسخه دسکتاپ فای بای اجرا می‌شود.',
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
 
-    const finalPrompt = composeFinalImagePrompt(
-      rawPrompt,
-      state.enhancedPrompt,
-      state.stylePreset,
-    );
+    const finalPrompt = composeFinalImagePrompt(rawPrompt, state.enhancedPrompt, state.stylePreset);
 
     set({
       isGenerating: true,
@@ -822,14 +1008,22 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
         },
       );
 
-      set((s) => ({
-        isGenerating: false,
-        activeJobId: null,
-        generationProgress: null,
-        gallery: [result.record, ...s.gallery.filter((g) => g.id !== result.record.id)],
-        imageDataUrls: { ...s.imageDataUrls, [result.record.id]: result.dataUrl },
-        selectedImageId: result.record.id,
-      }));
+      set((s) => {
+        const pinned = buildPinnedImageIds(result.record.id, s.lightboxImageId);
+        return {
+          isGenerating: false,
+          activeJobId: null,
+          generationProgress: null,
+          gallery: [result.record, ...s.gallery.filter((g) => g.id !== result.record.id)],
+          imageDataUrls: upsertImageDataUrlWithLru(
+            s.imageDataUrls,
+            result.record.id,
+            result.dataUrl,
+            pinned,
+          ),
+          selectedImageId: result.record.id,
+        };
+      });
 
       if (result.unloadedLlmForVram) {
         void useModelStore.getState().refreshSidecar();
@@ -850,10 +1044,11 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
       set({ isGenerating: false, activeJobId: null, generationProgress: null });
       const payload = extractErrorPayload(err);
       if (payload.code === 'CANCELLED') {
-        settings.pushToast(
-          isEn ? 'Image generation cancelled.' : 'تولید تصویر متوقف شد.',
-          'info',
-        );
+        notify({
+          message: isEn ? 'Image generation cancelled.' : 'تولید تصویر متوقف شد.',
+          tone: 'info',
+          category: 'system',
+        });
       } else {
         notifyErrorPayload(payload, { category: 'model' });
         if (
@@ -877,21 +1072,27 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
     const isEn = useSettingsStore.getState().locale === 'en';
     try {
       await api.deleteGeneratedImage(imageId);
+      cancelPendingImageLoads(imageId);
+      removeImageFromLru(imageId);
       set((s) => {
         const nextGallery = s.gallery.filter((item) => item.id !== imageId);
         const { [imageId]: _, ...restUrls } = s.imageDataUrls;
+        const { [imageId]: __, ...restLoading } = s.loadingImageIds;
         return {
           gallery: nextGallery,
           imageDataUrls: restUrls,
+          loadingImageIds: restLoading,
           selectedImageId:
             s.selectedImageId === imageId ? (nextGallery[0]?.id ?? null) : s.selectedImageId,
           lightboxImageId: s.lightboxImageId === imageId ? null : s.lightboxImageId,
         };
       });
       void useSettingsStore.getState().refreshStorageStats();
-      useSettingsStore
-        .getState()
-        .pushToast(isEn ? 'Image deleted.' : 'تصویر از نگارخانه حذف شد.', 'info');
+      notify({
+        message: isEn ? 'Image deleted.' : 'تصویر از نگارخانه حذف شد.',
+        tone: 'info',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
     }
@@ -905,12 +1106,11 @@ export const useImageGenStore = create<ImageGenStore>((set, get) => ({
     if (!dest) return;
     try {
       await api.exportGeneratedImage(record.id, dest);
-      useSettingsStore
-        .getState()
-        .pushToast(
-          isEn ? 'Image saved as PNG.' : 'تصویر با موفقیت ذخیره شد.',
-          'success',
-        );
+      notify({
+        message: isEn ? 'Image saved as PNG.' : 'تصویر با موفقیت ذخیره شد.',
+        tone: 'success',
+        category: 'system',
+      });
     } catch (err) {
       notifyErrorPayload(extractErrorPayload(err), { category: 'system' });
     }

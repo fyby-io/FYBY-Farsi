@@ -4,16 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NotificationCenter } from '@/components/notifications/NotificationCenter';
 import { ToastViewport } from '@/components/notifications/ToastViewport';
-import {
-  closeAudioContext,
-  playNotificationChime,
-  type SoundTone,
-} from '@/lib/sound';
+import { closeAudioContext, playNotificationChime, type SoundTone } from '@/lib/sound';
 import {
   MAX_HISTORY_ITEMS,
   MAX_VISIBLE_TOASTS,
   notifyErrorPayload,
-  pushLegacyToast,
   useNotificationStore,
 } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -69,9 +64,7 @@ describe('Notification Store & Audio Feedback', () => {
     expect(secondId).toBe(firstId);
     expect(stateAfterUpdate.toasts).toHaveLength(1);
     expect(stateAfterUpdate.history).toHaveLength(1);
-    expect(stateAfterUpdate.toasts[0]?.message).toBe(
-      'Qwen 2.5 با موفقیت بارگذاری شد.',
-    );
+    expect(stateAfterUpdate.toasts[0]?.message).toBe('Qwen 2.5 با موفقیت بارگذاری شد.');
     expect(stateAfterUpdate.toasts[0]?.tone).toBe('success');
     expect(stateAfterUpdate.toasts[0]?.timerEpoch).toBe(2);
 
@@ -227,17 +220,6 @@ describe('Notification Store & Audio Feedback', () => {
     expect(useNotificationStore.getState().history[0]?.read).toBe(true);
   });
 
-  it('supports pushLegacyToast helper cleanly without breaking existing callers', () => {
-    const id = pushLegacyToast('کپی شد', 'success');
-    const state = useNotificationStore.getState();
-
-    expect(id).toBeTruthy();
-    expect(state.toasts).toHaveLength(1);
-    expect(state.toasts[0]?.message).toBe('کپی شد');
-    expect(state.toasts[0]?.tone).toBe('success');
-    expect(state.toasts[0]?.category).toBe('system');
-  });
-
   it('respects settingsStore notificationsEnabled and toastDurationMs preferences', () => {
     const prev = useSettingsStore.getState();
     try {
@@ -256,9 +238,7 @@ describe('Notification Store & Audio Feedback', () => {
 
       store.notify({ message: 'اعلان عادی خاموش' });
       expect(useNotificationStore.getState().toasts).toHaveLength(0);
-      expect(useNotificationStore.getState().history[0]?.message).toBe(
-        'اعلان عادی خاموش',
-      );
+      expect(useNotificationStore.getState().history[0]?.message).toBe('اعلان عادی خاموش');
 
       store.notify({ message: 'اعلان آزمایشی اجباری', force: true });
       expect(useNotificationStore.getState().toasts).toHaveLength(1);
@@ -517,12 +497,8 @@ describe('ToastViewport & NotificationCenter UI interactions', () => {
         suggestionFa: 'ابتدا از بخش مدل‌ها یک مدل بارگذاری کنید.',
       });
 
-      const sidecarToast = useNotificationStore
-        .getState()
-        .toasts.find((t) => t.id === sidecarId);
-      expect(sidecarToast?.suggestion).toBe(
-        'ابتدا از بخش مدل‌ها یک مدل بارگذاری کنید.',
-      );
+      const sidecarToast = useNotificationStore.getState().toasts.find((t) => t.id === sidecarId);
+      expect(sidecarToast?.suggestion).toBe('ابتدا از بخش مدل‌ها یک مدل بارگذاری کنید.');
       expect(sidecarToast?.action?.label).toBe('بازکردن مدل‌ها');
       useNotificationStore.getState().triggerAction(sidecarId);
       expect(useSettingsStore.getState().activeModal).toBe('models');
@@ -600,9 +576,7 @@ describe('ToastViewport & NotificationCenter UI interactions', () => {
       );
 
       const toastSuggestion = host.querySelector('[data-toast-suggestion]');
-      expect(toastSuggestion?.textContent).toBe(
-        'اتصال یا نشانی سرویس‌دهنده را بررسی کنید.',
-      );
+      expect(toastSuggestion?.textContent).toBe('اتصال یا نشانی سرویس‌دهنده را بررسی کنید.');
 
       const bell = host.querySelector('#fyby-notification-bell') as HTMLButtonElement;
       await act(() => {
@@ -610,9 +584,7 @@ describe('ToastViewport & NotificationCenter UI interactions', () => {
       });
 
       const feedSuggestion = host.querySelector('[data-notification-suggestion]');
-      expect(feedSuggestion?.textContent).toBe(
-        'اتصال یا نشانی سرویس‌دهنده را بررسی کنید.',
-      );
+      expect(feedSuggestion?.textContent).toBe('اتصال یا نشانی سرویس‌دهنده را بررسی کنید.');
 
       await act(() => {
         useNotificationStore.getState().triggerAction(providerId);

@@ -13,8 +13,7 @@ use crate::normalization::tts_preprocess::{
 };
 use crate::state::AppState;
 use crate::tts::downloader::{delete_voice_pack_async, download_voice_pack_with_options};
-use crate::tts::piper::PiperOnnxProvider;
-use crate::tts::{TtsAudioChunkEvent, TtsProvider, TtsRuntimeStatus, TtsVoiceSpec};
+use crate::tts::{TtsAudioChunkEvent, TtsRuntimeStatus, TtsVoiceSpec};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,13 +30,10 @@ pub fn get_tts_status(
     state: State<'_, AppState>,
     binary_override: Option<String>,
 ) -> TtsRuntimeStatus {
-    let provider = PiperOnnxProvider::new(
-        state.paths.clone(),
-        binary_override
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from),
-    );
-    provider.runtime_status()
+    let override_path = binary_override
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    state.tts_worker.runtime_status(override_path.as_deref())
 }
 
 #[tauri::command]
@@ -49,50 +45,36 @@ pub async fn download_tts_voice(
     hf_mirror: Option<String>,
 ) -> Result<TtsVoiceSpec, AppError> {
     let dl_id = format!("tts-{voice_id}");
-    let cancel = CancellationToken::new();
-    {
-        let mut active = state.active_downloads.lock().await;
-        if let Some(prev) = active.insert(dl_id.clone(), cancel.clone()) {
-            prev.cancel();
-        }
-    }
-
-    // Serialize reopening `.part` so a cancelled prior download releases its Windows file handle first
-    let _slot_guard = lock_download_slot(&dl_id).await;
-    if cancel.is_cancelled() {
-        return Err(AppError::Cancelled);
-    }
-
-    let res = download_voice_pack_with_options(
-        &state.http,
-        &state.paths,
-        &voice_id,
-        hf_token,
-        hf_mirror,
-        cancel.clone(),
-        |ev| {
-            let _ = on_progress.send(ev);
-        },
-    )
-    .await;
-
-    let mut active = state.active_downloads.lock().await;
-    if active
-        .get(&dl_id)
-        .is_some_and(|tok| tok.is_cancelled() == cancel.is_cancelled())
-    {
-        active.remove(&dl_id);
-    }
-    res
+    let http = &state.http;
+    let paths = &state.paths;
+    state
+        .run_managed_download(dl_id, |cancel| async move {
+            download_voice_pack_with_options(
+                http,
+                paths,
+                &voice_id,
+                hf_token,
+                hf_mirror,
+                cancel,
+                |ev| {
+                    let _ = on_progress.send(ev);
+                },
+            )
+            .await
+        })
+        .await
 }
 
 #[tauri::command]
-pub async fn remove_tts_voice(state: State<'_, AppState>, voice_id: String) -> Result<(), AppError> {
+pub async fn remove_tts_voice(
+    state: State<'_, AppState>,
+    voice_id: String,
+) -> Result<(), AppError> {
     // Cancel any active voice download for this voice first
     let dl_id = format!("tts-{voice_id}");
     {
         let active = state.active_downloads.lock().await;
-        if let Some(tok) = active.get(&dl_id) {
+        if let Some((_, tok)) = active.get(&dl_id) {
             tok.cancel();
         }
     }
@@ -104,6 +86,9 @@ pub async fn remove_tts_voice(state: State<'_, AppState>, voice_id: String) -> R
             tok.cancel();
         }
     }
+
+    // Evict any warm Piper worker holding this voice pack before deleting files on disk
+    state.tts_worker.evict_voice(&voice_id).await;
 
     let _slot_guard = lock_download_slot(&dl_id).await;
     delete_voice_pack_async(&state.paths, &voice_id).await
@@ -145,16 +130,17 @@ pub async fn speak_text_stream(
         active.insert(session_id.clone(), cancel.clone());
     }
 
-    let provider = Arc::new(PiperOnnxProvider::new(
-        state.paths.clone(),
-        request
-            .binary_override
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from),
-    ));
+    let binary_override = request
+        .binary_override
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
 
     // Verify binary & voice exist upfront so UI gets an immediate Farsi error if missing
-    if provider.resolve_binary().is_none() {
+    if state
+        .tts_worker
+        .resolve_binary(binary_override.as_deref())
+        .is_none()
+    {
         let mut active = state.active_tts.lock().await;
         active.remove(&session_id);
         return Err(AppError::TtsBinaryNotFound("piper.exe".to_string()));
@@ -165,6 +151,7 @@ pub async fn speak_text_stream(
         return Err(AppError::TtsVoiceNotInstalled(request.voice_id));
     }
 
+    let tts_worker = Arc::clone(&state.tts_worker);
     let active_tts = Arc::clone(&state.active_tts);
     let sid = session_id.clone();
     let voice_id = request.voice_id;
@@ -176,8 +163,14 @@ pub async fn speak_text_stream(
             if cancel.is_cancelled() {
                 break;
             }
-            match provider
-                .synthesize_sentence(&sentence, &voice_id, speed, cancel.clone())
+            match tts_worker
+                .synthesize_sentence(
+                    &sentence,
+                    &voice_id,
+                    speed,
+                    binary_override.as_deref(),
+                    cancel.clone(),
+                )
                 .await
             {
                 Ok(audio) => {

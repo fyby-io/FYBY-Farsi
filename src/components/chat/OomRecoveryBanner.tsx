@@ -26,14 +26,11 @@ export function OomRecoveryBanner() {
 
   const suggestion = fa
     ? oomAlert.error.suggestionFa
-    : (oomAlert.error.suggestionEn || oomAlert.error.suggestionFa);
+    : oomAlert.error.suggestionEn || oomAlert.error.suggestionFa;
 
   return (
     <div className="mx-auto max-h-[38dvh] w-full max-w-3xl shrink-0 overflow-auto px-2 pt-2 sm:px-4">
-      <div
-        role="alert"
-        className="fyby-danger-card fyby-enter wool-host relative rounded-2xl p-4"
-      >
+      <div role="alert" className="fyby-danger-card fyby-enter wool-host relative rounded-2xl p-4">
         <WoolSurface />
         <div className="relative flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
@@ -63,9 +60,7 @@ export function OomRecoveryBanner() {
               </div>
 
               <p dir="auto" className="text-ink-primary/90">
-                {fa
-                  ? oomAlert.error.messageFa
-                  : oomAlert.error.message || oomAlert.error.messageFa}
+                {fa ? oomAlert.error.messageFa : oomAlert.error.message || oomAlert.error.messageFa}
               </p>
 
               {suggestion && (

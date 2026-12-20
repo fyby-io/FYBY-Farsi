@@ -1,5 +1,6 @@
 pub mod llama_cpp;
 pub mod openai_compat;
+mod sse;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -79,11 +80,13 @@ pub struct StreamDelta {
     pub finish_reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionStats {
     pub total_tokens: usize,
     pub tokens_per_sec: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<f64>,
     pub cancelled: bool,
     pub finish_reason: Option<String>,
 }
@@ -101,6 +104,42 @@ pub struct ProviderHealth {
 pub struct ProviderModelInfo {
     pub id: String,
     pub owned_by: Option<String>,
+}
+
+/// Parses an OpenAI-compatible `/v1/models` JSON response body into `ProviderModelInfo` items.
+pub(crate) fn parse_models_list(body: &Value) -> Vec<ProviderModelInfo> {
+    body.get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.to_string();
+                    let owned_by = item
+                        .get("owned_by")
+                        .and_then(|v| v.as_str())
+                        .map(String::from);
+                    Some(ProviderModelInfo { id, owned_by })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Parses an OpenAI-compatible `/v1/embeddings` JSON response body into float vectors.
+pub(crate) fn parse_embeddings_list(body: &Value) -> Vec<Vec<f32>> {
+    let mut out = Vec::new();
+    if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
+        for item in data {
+            if let Some(arr) = item.get("embedding").and_then(|e| e.as_array()) {
+                out.push(
+                    arr.iter()
+                        .filter_map(|v| v.as_f64().map(|f| f as f32))
+                        .collect(),
+                );
+            }
+        }
+    }
+    out
 }
 
 /// Pluggable inference backend trait.

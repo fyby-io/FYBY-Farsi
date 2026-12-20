@@ -2,15 +2,20 @@ import { CarpetBackground } from '@/components/brand/CarpetBackground';
 import { ComposerSendIcon, PackArtwork, PackUiIcon } from '@/components/icons/PersianIcons';
 import type { StudioMaterials } from '@/lib/materials';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { TrayInlay, TraySurface } from './TraySurface';
 import { MetalRule } from './MetalRule';
+import { TrayInlay, TraySurface } from './TraySurface';
 
 export function MaterialPreview({ materials }: { materials: StudioMaterials }) {
   const packId = useSettingsStore((s) => s.iconPack);
   const fa = useSettingsStore((s) => s.locale === 'fa');
   return (
-    <div className="material-preview" data-detail-finish={materials.detail}
-      data-trim-finish={materials.trim} data-control-finish={materials.control} aria-hidden="true">
+    <div
+      className="material-preview"
+      data-detail-finish={materials.detail}
+      data-trim-finish={materials.trim}
+      data-control-finish={materials.control}
+      aria-hidden="true"
+    >
       <CarpetBackground scene="conversation" pile={materials.pile} showMedallion={false} />
       <div className="preview-tray" data-tray-finish={materials.tray}>
         <TraySurface finish={materials.tray} />
@@ -26,8 +31,12 @@ export function MaterialPreview({ materials }: { materials: StudioMaterials }) {
         </div>
         <p>{fa ? 'از کجا شروع کنیم؟' : 'Where shall we begin?'}</p>
         <div className="preview-actions">
-          <span className="material-control preview-control"><PackUiIcon name="voice" packId={packId} size={27} /></span>
-          <span className="material-control preview-control"><PackUiIcon name="favorite-outline" packId={packId} size={25} /></span>
+          <span className="material-control preview-control">
+            <PackUiIcon name="voice" packId={packId} size={27} />
+          </span>
+          <span className="material-control preview-control">
+            <PackUiIcon name="favorite-outline" packId={packId} size={25} />
+          </span>
         </div>
         <MetalRule />
         <div className="preview-compose">

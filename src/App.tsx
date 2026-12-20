@@ -9,10 +9,11 @@ import { useTtsStore } from '@/stores/ttsStore';
 export function App() {
   useEffect(() => {
     void (async () => {
-      await useSettingsStore.getState().hydrate();
+      const savedSettings = await useSettingsStore.getState().hydrate();
+      void useSettingsStore.getState().hydrateDiagnostics();
       await Promise.all([
         useModelStore.getState().hydrate(),
-        useTtsStore.getState().hydrate(),
+        useTtsStore.getState().hydrate(savedSettings ?? undefined),
         useChatStore.getState().hydrate(),
       ]);
     })();

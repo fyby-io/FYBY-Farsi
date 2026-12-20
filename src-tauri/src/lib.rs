@@ -70,8 +70,8 @@ fn restore_window_geometry(window: &tauri::WebviewWindow, state: &AppState) {
         return;
     };
 
-    geom.width = geom.width.max(MIN_WINDOW_WIDTH).min(7680);
-    geom.height = geom.height.max(MIN_WINDOW_HEIGHT).min(4320);
+    geom.width = geom.width.clamp(MIN_WINDOW_WIDTH, 7680);
+    geom.height = geom.height.clamp(MIN_WINDOW_HEIGHT, 4320);
 
     let monitors: Vec<(i32, i32, u32, u32)> = window
         .available_monitors()
@@ -89,8 +89,12 @@ fn restore_window_geometry(window: &tauri::WebviewWindow, state: &AppState) {
         let _ = window.set_position(PhysicalPosition::new(geom.x, geom.y));
     } else if let Ok(Some(primary)) = window.primary_monitor() {
         let msize = primary.size();
-        let clamped_w = geom.width.min(msize.width.saturating_sub(40).max(MIN_WINDOW_WIDTH));
-        let clamped_h = geom.height.min(msize.height.saturating_sub(80).max(MIN_WINDOW_HEIGHT));
+        let clamped_w = geom
+            .width
+            .min(msize.width.saturating_sub(40).max(MIN_WINDOW_WIDTH));
+        let clamped_h = geom
+            .height
+            .min(msize.height.saturating_sub(80).max(MIN_WINDOW_HEIGHT));
         let _ = window.set_size(PhysicalSize::new(clamped_w, clamped_h));
         let _ = window.center();
     }
@@ -119,8 +123,12 @@ fn persist_window_geometry(window: &tauri::Window, state: &AppState) {
             prev.maximized = true;
             prev
         } else {
-            let Ok(pos) = window.outer_position() else { return };
-            let Ok(size) = window.outer_size() else { return };
+            let Ok(pos) = window.outer_position() else {
+                return;
+            };
+            let Ok(size) = window.outer_size() else {
+                return;
+            };
             WindowGeometry {
                 x: pos.x,
                 y: pos.y,
@@ -130,8 +138,12 @@ fn persist_window_geometry(window: &tauri::Window, state: &AppState) {
             }
         }
     } else {
-        let Ok(pos) = window.outer_position() else { return };
-        let Ok(size) = window.outer_size() else { return };
+        let Ok(pos) = window.outer_position() else {
+            return;
+        };
+        let Ok(size) = window.outer_size() else {
+            return;
+        };
         if size.width < 400 || size.height < 300 {
             return;
         }
@@ -237,6 +249,9 @@ pub fn run() {
             commands::models::save_model_profile,
             commands::models::delete_model_profile,
             commands::models::download_catalog_model,
+            commands::models::search_hf_models,
+            commands::models::inspect_hf_repo,
+            commands::models::download_hf_model,
             commands::models::cancel_download,
             commands::models::list_partial_downloads,
             commands::models::cleanup_partial_downloads,
@@ -282,6 +297,10 @@ pub fn run() {
             commands::knowledge::resync_knowledge_collection,
             commands::knowledge::search_knowledge,
             commands::knowledge::set_conversation_knowledge_collection,
+            commands::knowledge::extract_chat_document,
+            commands::knowledge::remove_chat_document,
+            commands::knowledge::list_conversation_ephemeral_documents,
+            commands::knowledge::bind_ephemeral_knowledge_collection,
             // Model Context Protocol (MCP) tool servers & approval loop
             commands::mcp::list_mcp_servers,
             commands::mcp::save_mcp_server,
@@ -311,6 +330,9 @@ pub fn run() {
             commands::settings::export_full_backup_json,
             commands::settings::import_full_backup_json,
             commands::settings::get_active_background_work,
+            commands::settings::list_remote_providers,
+            commands::settings::save_remote_provider,
+            commands::settings::delete_remote_provider,
             commands::settings::test_remote_provider,
         ])
         .build(tauri::generate_context!())
@@ -323,16 +345,37 @@ pub fn run() {
             // guarantees kernel-level cleanup on process exit).
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let sidecar = state.sidecar.clone();
+                let tts_worker = state.tts_worker.clone();
+                let active_generations = state.active_generations.clone();
+                let active_tts = state.active_tts.clone();
                 let active_imgs = state.active_image_generations.clone();
                 let mcp = state.mcp.clone();
                 let api_server = state.api_server.clone();
                 tauri::async_runtime::block_on(async move {
-                    if let Ok(mut guard) = active_imgs.try_lock() {
+                    if let Ok(mut guard) =
+                        tokio::time::timeout(Duration::from_millis(100), active_generations.lock())
+                            .await
+                    {
+                        for (_, (_, tok)) in guard.drain() {
+                            tok.cancel();
+                        }
+                    }
+                    if let Ok(mut guard) =
+                        tokio::time::timeout(Duration::from_millis(100), active_tts.lock()).await
+                    {
+                        for (_, tok) in guard.drain() {
+                            tok.cancel();
+                        }
+                    }
+                    if let Ok(mut guard) =
+                        tokio::time::timeout(Duration::from_millis(100), active_imgs.lock()).await
+                    {
                         for (_, tok) in guard.drain() {
                             tok.cancel();
                         }
                     }
                     let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                        tts_worker.stop().await;
                         api_server.stop().await;
                         mcp.disconnect_all().await;
                         let _ = sidecar.stop().await;
@@ -367,7 +410,10 @@ mod tests {
             height: 800,
             maximized: false,
         };
-        assert!(!is_geometry_visible_on_monitors(&off_screen_right, &primary));
+        assert!(!is_geometry_visible_on_monitors(
+            &off_screen_right,
+            &primary
+        ));
     }
 
     #[test]
@@ -379,7 +425,13 @@ mod tests {
             .as_array()
             .expect("permissions must be an array");
         let has = |name: &str| perms.iter().any(|p| p.as_str() == Some(name));
-        assert!(has("core:window:allow-close"), "missing core:window:allow-close");
-        assert!(has("core:window:allow-destroy"), "missing core:window:allow-destroy");
+        assert!(
+            has("core:window:allow-close"),
+            "missing core:window:allow-close"
+        );
+        assert!(
+            has("core:window:allow-destroy"),
+            "missing core:window:allow-destroy"
+        );
     }
 }

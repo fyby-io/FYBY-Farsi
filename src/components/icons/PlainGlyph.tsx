@@ -1,6 +1,6 @@
 import type { AriaAttributes, CSSProperties } from 'react';
 import plainLogo from '@/assets/brand/fyby-plain-logo.png';
-import { plainGlyphs, type ControlGlyph } from '@/lib/controlGlyphs';
+import { type ControlGlyph, plainGlyphs } from '@/lib/controlGlyphs';
 import { getBrandOptics, type UiIconName } from '@/lib/iconPacks';
 
 interface PlainGlyphProps {
@@ -32,16 +32,36 @@ export function PlainGlyph({ name, size, className = '', style, label, hidden }:
         decoding="async"
         data-brand-role="symbol"
         className={`${classes} plain-symbol-img select-none object-contain`.trim()}
-        style={{ position: 'static', inset: 'auto', marginInline: 0, width: size, height: size, ...style }}
+        style={{
+          position: 'static',
+          inset: 'auto',
+          marginInline: 0,
+          width: size,
+          height: size,
+          ...style,
+        }}
       />
     );
   }
   const { outline, detail, solid }: ControlGlyph = plainGlyphs[name];
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" className={classes} style={style}
-      data-glyph={name} fill="none" stroke="currentColor" strokeWidth={1.8}
-      strokeLinecap="round" strokeLinejoin="round" focusable="false"
-      role={label ? 'img' : undefined} aria-hidden={decorative} aria-label={label || undefined}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={classes}
+      style={style}
+      data-glyph={name}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      role={label ? 'img' : undefined}
+      aria-hidden={decorative}
+      aria-label={label || undefined}
+    >
       {solid && <path d={solid} fill="currentColor" stroke="none" />}
       {outline && <path d={outline} />}
       {detail && <path d={detail} />}

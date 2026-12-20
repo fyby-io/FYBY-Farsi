@@ -1,4 +1,4 @@
-import type { ReactNode, KeyboardEvent } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 
 interface DialogTabsProps<T extends string> {
   id: string;
@@ -8,7 +8,13 @@ interface DialogTabsProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-export function DialogTabs<T extends string>({ id, label, tabs, selected, onChange }: DialogTabsProps<T>) {
+export function DialogTabs<T extends string>({
+  id,
+  label,
+  tabs,
+  selected,
+  onChange,
+}: DialogTabsProps<T>) {
   const navigate = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
     const next = {

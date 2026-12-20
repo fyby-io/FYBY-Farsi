@@ -249,8 +249,9 @@ export const SHORTCUT_MAP: Record<ShortcutId, ShortcutDefinition> = SHORTCUTS.re
  * so Node/jsdom unit test environments stay deterministic unless explicitly overridden.
  */
 export function isMacPlatform(
-  nav: Pick<Navigator, 'platform' | 'userAgent'> | undefined =
-    typeof navigator !== 'undefined' ? navigator : undefined,
+  nav: Pick<Navigator, 'platform' | 'userAgent'> | undefined = typeof navigator !== 'undefined'
+    ? navigator
+    : undefined,
 ): boolean {
   if (!nav) return false;
   const platform = (nav.platform || '').toLowerCase();
@@ -276,9 +277,7 @@ export function formatShortcutKeys(
   defOrKeys: ShortcutDefinition | readonly string[],
   mac: boolean = isMacPlatform(),
 ): string {
-  const rawKeys = Array.isArray(defOrKeys)
-    ? defOrKeys
-    : (defOrKeys as ShortcutDefinition).keys;
+  const rawKeys = Array.isArray(defOrKeys) ? defOrKeys : (defOrKeys as ShortcutDefinition).keys;
   return getDisplayShortcutKeys(rawKeys, mac).join('+');
 }
 

@@ -46,7 +46,9 @@ pub fn save_assistant(
     let name_en = request.name.trim();
     let name_fa = request.name_fa.trim();
     if name_en.is_empty() && name_fa.is_empty() {
-        return Err(AppError::InvalidInput("نام دستیار نمی‌تواند خالی باشد.".into()));
+        return Err(AppError::InvalidInput(
+            "نام دستیار نمی‌تواند خالی باشد.".into(),
+        ));
     }
     let now = chrono::Utc::now().to_rfc3339();
     let persona = AssistantPersona {

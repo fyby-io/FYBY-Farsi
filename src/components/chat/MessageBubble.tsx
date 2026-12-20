@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import {
@@ -19,20 +19,14 @@ import {
 import { WoolSurface } from '@/components/materials/WoolSurface';
 import { getDict } from '@/lib/i18n';
 import { formatTimeOnly } from '@/lib/jalali';
-import {
-  stripMarkdownToPlainText,
-  stripThinkingTags,
-} from '@/lib/markdown';
+import { stripMarkdownToPlainText, stripThinkingTags } from '@/lib/markdown';
 import { formatDigits } from '@/lib/persian';
 import { isImeComposing } from '@/lib/shortcuts';
 import type { Message, MessageAttachment } from '@/lib/types';
 import { useChatStore } from '@/stores/chatStore';
 import { notify } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
-import {
-  selectActiveMessageStream,
-  useStreamStore,
-} from '@/stores/streamStore';
+import { selectActiveMessageStream, useStreamStore } from '@/stores/streamStore';
 import { useTtsStore } from '@/stores/ttsStore';
 
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -79,10 +73,7 @@ function MessageAttachmentsStrip({
 
   return (
     <>
-      <div
-        data-message-attachments=""
-        className="mb-2.5 flex flex-wrap items-start gap-2"
-      >
+      <div data-message-attachments="" className="mb-2.5 flex flex-wrap items-start gap-2">
         {images.map((att) => {
           const src = att.dataUrl || attachmentDataUrls[att.id];
           return (
@@ -129,6 +120,12 @@ function MessageAttachmentsStrip({
             onClick={(e) => {
               if (e.target === e.currentTarget) setZoomed(null);
             }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setZoomed(null);
+              }
+            }}
             className="fixed inset-0 z-[90] flex flex-col items-center justify-center gap-3 bg-lightbox-scrim/85 p-6 backdrop-blur-sm"
           >
             <img
@@ -170,9 +167,7 @@ export const MessageBubble = memo(function MessageBubble({
   const uiDirection = fa ? 'rtl' : 'ltr';
 
   // Narrow selector: returns null for all non-streaming bubbles (zero re-renders during streaming)
-  const liveStream = useStreamStore(
-    selectActiveMessageStream(message.conversationId, message.id),
-  );
+  const liveStream = useStreamStore(selectActiveMessageStream(message.conversationId, message.id));
 
   const isStreamingThis = liveStream !== null;
   const displayContent = isStreamingThis ? liveStream.text : message.content;
@@ -182,9 +177,7 @@ export const MessageBubble = memo(function MessageBubble({
     const err = s.errorByConv[message.conversationId];
     return err && err.failedMessageId === message.id ? err : null;
   });
-  const isInterrupted = useChatStore((s) =>
-    Boolean(s.interruptedMessageIds[message.id]),
-  );
+  const isInterrupted = useChatStore((s) => Boolean(s.interruptedMessageIds[message.id]));
   const retryFailedTurn = useChatStore((s) => s.retryFailedTurn);
   const clearConversationError = useChatStore((s) => s.clearConversationError);
 
@@ -206,9 +199,7 @@ export const MessageBubble = memo(function MessageBubble({
 
   const toggleStar = useChatStore((s) => s.toggleStar);
   const editMessage = useChatStore((s) => s.editMessage);
-  const editAndResendUserMessage = useChatStore(
-    (s) => s.editAndResendUserMessage,
-  );
+  const editAndResendUserMessage = useChatStore((s) => s.editAndResendUserMessage);
   const deleteMessage = useChatStore((s) => s.deleteMessage);
   const switchBranch = useChatStore((s) => s.switchBranch);
   const regenerateReply = useChatStore((s) => s.regenerateReply);
@@ -216,6 +207,9 @@ export const MessageBubble = memo(function MessageBubble({
   const [copiedMode, setCopiedMode] = useState<null | 'markdown' | 'plain'>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
+  const editTextareaRef = useCallback((el: HTMLTextAreaElement | null) => {
+    el?.focus();
+  }, []);
 
   const isUser = message.role === 'user';
   const hasBranches = message.siblingIds.length > 1;
@@ -224,14 +218,9 @@ export const MessageBubble = memo(function MessageBubble({
   const readLabel = isSpeakingThis ? dict.stop : dict.readAloud;
 
   const liveElapsedSec =
-    isStreamingThis && liveStream
-      ? Math.max(0.1, (nowTick - liveStream.startedAt) / 1000)
-      : 0;
+    isStreamingThis && liveStream ? Math.max(0.1, (nowTick - liveStream.startedAt) / 1000) : 0;
 
-  const writeClipboardWithFeedback = (
-    payload: string,
-    mode: 'markdown' | 'plain',
-  ) => {
+  const writeClipboardWithFeedback = (payload: string, mode: 'markdown' | 'plain') => {
     void navigator.clipboard
       .writeText(payload)
       .then(() => {
@@ -252,9 +241,7 @@ export const MessageBubble = memo(function MessageBubble({
 
   // Default Copy strips <think>/<thought> blocks cleanly so chain-of-thought never pollutes clipboard
   const handleCopy = () => {
-    const cleaned = isUser
-      ? displayContent
-      : stripThinkingTags(displayContent) || displayContent;
+    const cleaned = isUser ? displayContent : stripThinkingTags(displayContent) || displayContent;
     writeClipboardWithFeedback(cleaned, 'markdown');
   };
 
@@ -319,17 +306,10 @@ export const MessageBubble = memo(function MessageBubble({
       >
         <div className="message-byline">
           {!isUser && (
-            <PackArtwork
-              name="app-mark"
-              size={20}
-              className="message-avatar"
-              rounded="none"
-            />
+            <PackArtwork name="app-mark" size={20} className="message-avatar" rounded="none" />
           )}
           <div className="message-credit">
-            <strong dir={uiDirection}>
-              {isUser ? (fa ? 'شما' : 'You') : dict.appName}
-            </strong>
+            <strong dir={uiDirection}>{isUser ? (fa ? 'شما' : 'You') : dict.appName}</strong>
             {!isUser && message.modelId && (
               <bdi className="model-credit" dir="ltr">
                 {message.modelId}
@@ -355,10 +335,7 @@ export const MessageBubble = memo(function MessageBubble({
               <span data-telemetry="live" className="fyby-tabular-nums">
                 {liveStream.estTokensPerSec > 0 &&
                   `${formatDigits(liveStream.estTokensPerSec.toFixed(1), numerals)} ${dict.tokensPerSec} · `}
-                {formatDigits(
-                  `${liveElapsedSec.toFixed(1)} ${dict.elapsedSeconds}`,
-                  numerals,
-                )}
+                {formatDigits(`${liveElapsedSec.toFixed(1)} ${dict.elapsedSeconds}`, numerals)}
               </span>
             )}
             {!isUser &&
@@ -370,15 +347,10 @@ export const MessageBubble = memo(function MessageBubble({
                     `${formatDigits(message.tokensPerSec.toFixed(1), numerals)} ${dict.tokensPerSec}`}
                   {message.tokensPerSec > 0 && message.tokenCount > 0 && ' · '}
                   {message.tokenCount > 0 &&
-                    formatDigits(
-                      `${message.tokenCount} ${dict.tokensUnit}`,
-                      numerals,
-                    )}
+                    formatDigits(`${message.tokenCount} ${dict.tokensUnit}`, numerals)}
                 </span>
               )}
-            <span className="fyby-tabular-nums">
-              {formatTimeOnly(message.createdAt, numerals)}
-            </span>
+            <span className="fyby-tabular-nums">{formatTimeOnly(message.createdAt, numerals)}</span>
             {message.edited && <small>{dict.editedBadge}</small>}
           </div>
         </div>
@@ -386,7 +358,7 @@ export const MessageBubble = memo(function MessageBubble({
         {editing ? (
           <div className="transcript-editor">
             <textarea
-              autoFocus
+              ref={editTextareaRef}
               dir="auto"
               aria-label={dict.edit}
               rows={isUser ? 3 : 6}
@@ -438,10 +410,7 @@ export const MessageBubble = memo(function MessageBubble({
         ) : isUser ? (
           <>
             {message.attachments && message.attachments.length > 0 && (
-              <MessageAttachmentsStrip
-                attachments={message.attachments}
-                isEn={!fa}
-              />
+              <MessageAttachmentsStrip attachments={message.attachments} isEn={!fa} />
             )}
             {displayContent.trim().length > 0 && (
               <div dir="auto" className="message-user-text bidi-auto">
@@ -451,10 +420,7 @@ export const MessageBubble = memo(function MessageBubble({
           </>
         ) : (
           <>
-            <MarkdownRenderer
-              content={displayContent}
-              isStreaming={isStreamingThis}
-            />
+            <MarkdownRenderer content={displayContent} isStreaming={isStreamingThis} />
             {!isStreamingThis && message.citations && message.citations.length > 0 && (
               <div
                 data-knowledge-citations=""
@@ -493,13 +459,13 @@ export const MessageBubble = memo(function MessageBubble({
                   <div className="fyby-thinking-content space-y-2">
                     {message.citations.map((cite, idx) => (
                       <div
+                        // biome-ignore lint/suspicious/noArrayIndexKey: citations may share documentId and heading across chunks
                         key={`${cite.documentId}-${cite.heading}-${idx}`}
                         data-citation-mode={cite.mode}
                         className="rounded-lg border border-border-subtle/75 px-2.5 py-1.5 text-ui-11"
                       >
                         <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink-primary">
-                          {cite.mode === 'web' &&
-                          /^https?:\/\//i.test(cite.relativePath) ? (
+                          {cite.mode === 'web' && /^https?:\/\//i.test(cite.relativePath) ? (
                             <a
                               href={cite.relativePath}
                               target="_blank"
@@ -522,10 +488,7 @@ export const MessageBubble = memo(function MessageBubble({
                           )}
                         </div>
                         {cite.excerpt && (
-                          <p
-                            dir="auto"
-                            className="mt-1 text-ui-11 leading-relaxed text-ink-muted"
-                          >
+                          <p dir="auto" className="mt-1 text-ui-11 leading-relaxed text-ink-muted">
                             {cite.excerpt}
                           </p>
                         )}
@@ -552,10 +515,7 @@ export const MessageBubble = memo(function MessageBubble({
                   {(fa
                     ? inlineError.error.suggestionFa
                     : inlineError.error.suggestionEn || inlineError.error.suggestionFa) && (
-                    <p
-                      dir="auto"
-                      className="text-ui-11 leading-5 text-ink-secondary"
-                    >
+                    <p dir="auto" className="text-ui-11 leading-5 text-ink-secondary">
                       {fa
                         ? inlineError.error.suggestionFa
                         : inlineError.error.suggestionEn || inlineError.error.suggestionFa}
@@ -591,10 +551,7 @@ export const MessageBubble = memo(function MessageBubble({
               <button
                 type="button"
                 onClick={() =>
-                  void speakMessage(
-                    message.id,
-                    stripThinkingTags(displayContent) || displayContent,
-                  )
+                  void speakMessage(message.id, stripThinkingTags(displayContent) || displayContent)
                 }
                 aria-pressed={isSpeakingThis}
                 aria-label={readLabel}
@@ -610,11 +567,7 @@ export const MessageBubble = memo(function MessageBubble({
               aria-label={copiedMode === 'markdown' ? dict.copied : dict.copy}
               title={copiedMode === 'markdown' ? dict.copied : dict.copy}
             >
-              {copiedMode === 'markdown' ? (
-                <CheckIcon size={17} />
-              ) : (
-                <CopyIcon size={17} />
-              )}
+              {copiedMode === 'markdown' ? <CheckIcon size={17} /> : <CopyIcon size={17} />}
               {!isUser && (
                 <span className="action-label">
                   {copiedMode === 'markdown' ? dict.copied : dict.copy}
@@ -625,22 +578,14 @@ export const MessageBubble = memo(function MessageBubble({
               <button
                 type="button"
                 onClick={handleCopyPlainText}
-                aria-label={
-                  copiedMode === 'plain' ? dict.copiedPlainText : dict.copyPlainText
-                }
+                aria-label={copiedMode === 'plain' ? dict.copiedPlainText : dict.copyPlainText}
                 title={
-                  fa
-                    ? 'کپی متن ساده (بدون علائم Markdown)'
-                    : 'Copy Plain Text (no Markdown syntax)'
+                  fa ? 'کپی متن ساده (بدون علائم Markdown)' : 'Copy Plain Text (no Markdown syntax)'
                 }
               >
                 {copiedMode === 'plain' && <CheckIcon size={14} />}
                 <span className="action-label">
-                  {copiedMode === 'plain'
-                    ? dict.copied
-                    : fa
-                      ? 'متن ساده'
-                      : 'Plain text'}
+                  {copiedMode === 'plain' ? dict.copied : fa ? 'متن ساده' : 'Plain text'}
                 </span>
               </button>
             )}
@@ -655,12 +600,7 @@ export const MessageBubble = memo(function MessageBubble({
                 <StarIcon size={18} filled={message.starred} />
               </button>
             )}
-            <button
-              type="button"
-              onClick={startEditing}
-              aria-label={dict.edit}
-              title={dict.edit}
-            >
+            <button type="button" onClick={startEditing} aria-label={dict.edit} title={dict.edit}>
               <EditIcon size={17} />
             </button>
             {!isUser && message.parentId && (

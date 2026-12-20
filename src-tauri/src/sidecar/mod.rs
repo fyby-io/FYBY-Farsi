@@ -44,6 +44,8 @@ pub struct BinaryCapabilities {
     pub flash_attn_style: FlashAttnStyle,
     pub supports_cache_ram: bool,
     pub supports_fit: bool,
+    pub supports_cache_reuse: bool,
+    pub supports_kv_unified: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +86,49 @@ pub struct SidecarLaunchConfig {
     /// Inspected GGUF `*.block_count` so OOM fallbacks step down accurately by real layer count.
     #[serde(default)]
     pub model_block_count: Option<u32>,
+    /// Prompt-processing thread count (`-tb`).
+    #[serde(default)]
+    pub threads_batch: Option<u32>,
+    /// Logical prompt batch size (`-b`), clamped to `ctx_size`.
+    #[serde(default)]
+    pub batch_size: Option<u32>,
+    /// Physical micro-batch size (`-ub`), clamped to `batch_size`.
+    #[serde(default)]
+    pub ubatch_size: Option<u32>,
+    /// Concurrent server slot count (`-np`).
+    #[serde(default)]
+    pub parallel_slots: Option<u32>,
+    /// Prefix cache reuse minimum token threshold (`--cache-reuse`) when supported by binary.
+    #[serde(default)]
+    pub cache_reuse_tokens: Option<u32>,
+}
+
+impl SidecarLaunchConfig {
+    /// Returns the effective `-np` slot count clamped to safe backend/context limits.
+    /// Shared by `build_sidecar_command` and `LocalApiServer`'s `SlotLimiter` so proxy
+    /// backpressure always matches the active `llama-server` slot capacity.
+    pub fn effective_parallel_slots(&self) -> u32 {
+        if self.backend == "cpu" || self.ctx_size.max(512) < 2_048 {
+            return 1;
+        }
+        self.parallel_slots.unwrap_or(1).clamp(1, 4)
+    }
+
+    /// Returns the effective `-np` slot count further gated on `llama-server` capabilities.
+    /// When `parallel_slots > 1`, `--kv-unified` is mandatory so `llama-server` does not
+    /// silently divide `n_ctx` across slots (`n_ctx_seq = n_ctx / n_seq_max`); binaries that
+    /// lack `--kv-unified` are forced down to a single slot (`-np 1`).
+    pub fn effective_parallel_slots_for_capabilities(
+        &self,
+        capabilities: BinaryCapabilities,
+    ) -> u32 {
+        let base = self.effective_parallel_slots();
+        if base > 1 && !capabilities.supports_kv_unified {
+            1
+        } else {
+            base
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,6 +216,8 @@ pub struct SidecarManager {
     running: Mutex<Option<RunningSidecar>>,
     logs: Arc<Mutex<LogState>>,
     capabilities_cache: Mutex<HashMap<PathBuf, BinaryCapabilities>>,
+    #[cfg(test)]
+    test_endpoint_override: Mutex<Option<(String, String, SidecarLaunchConfig)>>,
 }
 
 impl SidecarManager {
@@ -183,7 +230,15 @@ impl SidecarManager {
             running: Mutex::new(None),
             logs: Arc::new(Mutex::new(LogState::default())),
             capabilities_cache: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            test_endpoint_override: Mutex::new(None),
         }
+    }
+
+    #[cfg(test)]
+    pub async fn set_test_endpoint(&self, endpoint: Option<(String, String, SidecarLaunchConfig)>) {
+        let mut guard = self.test_endpoint_override.lock().await;
+        *guard = endpoint;
     }
 
     /// Allocates an OS-assigned free loopback port on `127.0.0.1`.
@@ -201,7 +256,10 @@ impl SidecarManager {
 
     fn candidate_binary_names() -> &'static [&'static str] {
         if cfg!(windows) {
-            &["llama-server.exe", "llama-server-x86_64-pc-windows-msvc.exe"]
+            &[
+                "llama-server.exe",
+                "llama-server-x86_64-pc-windows-msvc.exe",
+            ]
         } else {
             &[
                 "llama-server",
@@ -255,7 +313,9 @@ impl SidecarManager {
         if let Some(parent) = bin_path.parent() {
             prepend_macos_dyld_library_path(&mut cmd, parent);
         }
-        cmd.arg("--help").stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.arg("--help")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
         let caps = match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
             Ok(Ok(output)) => {
@@ -270,6 +330,8 @@ impl SidecarManager {
                 flash_attn_style: FlashAttnStyle::BareFlag,
                 supports_cache_ram: false,
                 supports_fit: false,
+                supports_cache_reuse: false,
+                supports_kv_unified: false,
             },
         };
 
@@ -349,6 +411,10 @@ impl SidecarManager {
                 active_cfg.binary_override.as_deref(),
             )?;
             let capabilities = self.probe_binary_capabilities(&bin_path).await;
+            // Normalize `parallel_slots` against binary capabilities so `RunningSidecar.config`
+            // (consumed by `LocalApiServer`'s `SlotLimiter`) matches the exact `-np` passed below.
+            active_cfg.parallel_slots =
+                Some(active_cfg.effective_parallel_slots_for_capabilities(capabilities));
 
             let port = Self::allocate_ephemeral_port()?;
             let api_key = Self::generate_session_api_key();
@@ -418,10 +484,9 @@ impl SidecarManager {
                         proc_state.ready = true;
                     }
                     drop(guard);
-                    return Ok(
-                        self.status_with_override(active_cfg.binary_override.as_deref())
-                            .await,
-                    );
+                    return Ok(self
+                        .status_with_override(active_cfg.binary_override.as_deref())
+                        .await);
                 }
                 Err(StartAttemptError::AddressInUse(detail))
                     if port_retries < MAX_PORT_BIND_RETRIES =>
@@ -443,13 +508,29 @@ impl SidecarManager {
                     let _ = self.stop_locked().await;
                     if oom_recoveries < MAX_AUTO_OOM_RETRIES && active_cfg.backend != "cpu" {
                         oom_recoveries += 1;
+                        // Step down batch/ubatch and parallel slots on any OOM recovery retry
+                        active_cfg.parallel_slots = Some(1);
+                        active_cfg.batch_size = Some(
+                            active_cfg
+                                .batch_size
+                                .unwrap_or(512)
+                                .min(512)
+                                .min(active_cfg.ctx_size.max(512)),
+                        );
+                        active_cfg.ubatch_size = Some(
+                            active_cfg
+                                .ubatch_size
+                                .unwrap_or(256)
+                                .min(256)
+                                .min(active_cfg.ctx_size.max(512)),
+                        );
                         let can_tighten_fit = capabilities.supports_fit
                             && (!active_cfg.auto_fit
                                 || !active_cfg.fit_auto_ctx
                                 || active_cfg.fit_target_mb.unwrap_or(1024) < 1536
                                 || active_cfg.kv_cache_type == "f16");
                         if oom_recoveries == 1 && can_tighten_fit {
-                            let safe_ctx = active_cfg.ctx_size.min(4096).max(512);
+                            let safe_ctx = active_cfg.ctx_size.clamp(512, 4096);
                             active_cfg.auto_fit = true;
                             active_cfg.fit_auto_ctx = true;
                             active_cfg.fit_target_mb = Some(1536);
@@ -485,7 +566,7 @@ impl SidecarManager {
                             active_cfg.auto_fit = false;
                             active_cfg.fit_auto_ctx = false;
                             active_cfg.n_gpu_layers = next_ngl;
-                            active_cfg.ctx_size = next_ctx.min(4096).max(512);
+                            active_cfg.ctx_size = next_ctx.clamp(512, 4096);
                             if next_ngl == 0 {
                                 active_cfg.backend = "cpu".to_string();
                                 active_cfg.flash_attn = false;
@@ -528,7 +609,7 @@ impl SidecarManager {
                             active_cfg.n_gpu_layers = 0;
                             active_cfg.flash_attn = false;
                             active_cfg.kv_cache_type = "f16".to_string();
-                            active_cfg.ctx_size = active_cfg.ctx_size.min(4096).max(512);
+                            active_cfg.ctx_size = active_cfg.ctx_size.clamp(512, 4096);
                             tracing::warn!(
                                 "Startup VRAM OOM final recovery step: falling back to safe CPU mode (ctx={})",
                                 active_cfg.ctx_size
@@ -655,8 +736,8 @@ impl SidecarManager {
                 if status == StatusCode::SERVICE_UNAVAILABLE {
                     // 503 means model weights are actively loading into RAM/VRAM; extend grace up to 300s
                     saw_loading_503 = true;
-                    let extended =
-                        tokio::time::Instant::now() + Duration::from_secs(BASE_STARTUP_TIMEOUT_SECS);
+                    let extended = tokio::time::Instant::now()
+                        + Duration::from_secs(BASE_STARTUP_TIMEOUT_SECS);
                     deadline = extended.min(hard_deadline);
                 }
             }
@@ -676,9 +757,7 @@ impl SidecarManager {
                 "مهلت بارگذاری وزن‌های مدل در حافظه به پایان رسید ({MAX_STARTUP_LOADING_SECS} ثانیه)."
             )
         } else {
-            format!(
-                "مهلت آماده‌سازی موتور محلی به پایان رسید ({BASE_STARTUP_TIMEOUT_SECS} ثانیه)."
-            )
+            format!("مهلت آماده‌سازی موتور محلی به پایان رسید ({BASE_STARTUP_TIMEOUT_SECS} ثانیه).")
         };
         Err(StartAttemptError::Fatal(AppError::SidecarStartFailed(
             timeout_msg,
@@ -693,6 +772,7 @@ impl SidecarManager {
             let handles = std::mem::take(&mut proc_state.log_handles);
             drop(guard);
             drain_log_handles(handles).await;
+            crate::hardware::invalidate_hardware_cache();
         }
         Ok(())
     }
@@ -707,11 +787,18 @@ impl SidecarManager {
             prev.cancel();
         }
         let _lifecycle = self.lifecycle_lock.lock().await;
-        self.stop_locked().await
+        let res = self.stop_locked().await;
+        crate::hardware::invalidate_hardware_cache();
+        res
     }
 
     /// Returns `(base_url, api_key, config)` for the active loopback sidecar.
     pub async fn active_endpoint(&self) -> Result<(String, String, SidecarLaunchConfig), AppError> {
+        #[cfg(test)]
+        if let Some(ep) = self.test_endpoint_override.lock().await.clone() {
+            return Ok(ep);
+        }
+
         let exited_info = {
             let mut guard = self.running.lock().await;
             let Some(ref mut proc_state) = *guard else {
@@ -777,9 +864,7 @@ impl SidecarManager {
                     r.config.model_block_count,
                 )
             })
-            .or_else(|| {
-                last_cfg.map(|c| (c.n_gpu_layers, c.ctx_size, c.model_block_count))
-            })
+            .or_else(|| last_cfg.map(|c| (c.n_gpu_layers, c.ctx_size, c.model_block_count)))
             .unwrap_or((999, 4096, None));
         let (next_ngl, next_ctx, _) = compute_smart_oom_fallback(ngl, ctx, blocks);
         Some((next_ngl, next_ctx, detail))
@@ -968,11 +1053,17 @@ pub fn parse_binary_capabilities_from_help(help_text: &str) -> BinaryCapabilitie
         }
     }
     let supports_cache_ram = help_text.contains("--cache-ram");
-    let supports_fit = help_text.contains("--fit ") || help_text.contains("--fit\t") || help_text.contains("--fit-target");
+    let supports_fit = help_text.contains("--fit ")
+        || help_text.contains("--fit\t")
+        || help_text.contains("--fit-target");
+    let supports_cache_reuse = help_text.contains("--cache-reuse");
+    let supports_kv_unified = help_text.contains("--kv-unified");
     BinaryCapabilities {
         flash_attn_style,
         supports_cache_ram,
         supports_fit,
+        supports_cache_reuse,
+        supports_kv_unified,
     }
 }
 
@@ -1010,6 +1101,25 @@ pub fn build_sidecar_command(
 
     let model_arg = to_short_path_if_non_ascii(Path::new(&config.model_path));
     let use_auto_fit = config.backend != "cpu" && config.auto_fit && capabilities.supports_fit;
+    let effective_ctx = config.ctx_size.max(512);
+    let threads = config.threads.max(1);
+    let threads_batch = config.threads_batch.unwrap_or(threads).clamp(1, 64);
+    let default_batch = if config.backend == "cpu" { 512 } else { 1024 };
+    let batch_size = config
+        .batch_size
+        .unwrap_or(default_batch)
+        .clamp(64, effective_ctx);
+    let max_ubatch = if config.backend == "cpu" {
+        batch_size.min(256)
+    } else {
+        batch_size
+    };
+    let default_ubatch = if config.backend == "cpu" { 256 } else { 512 };
+    let ubatch_size = config
+        .ubatch_size
+        .unwrap_or(default_ubatch)
+        .clamp(32, max_ubatch);
+    let parallel_slots = config.effective_parallel_slots_for_capabilities(capabilities);
 
     cmd.arg("--host")
         .arg("127.0.0.1")
@@ -1020,7 +1130,19 @@ pub fn build_sidecar_command(
         .arg("-m")
         .arg(&model_arg)
         .arg("-t")
-        .arg(config.threads.max(1).to_string());
+        .arg(threads.to_string())
+        .arg("-tb")
+        .arg(threads_batch.to_string())
+        .arg("-b")
+        .arg(batch_size.to_string())
+        .arg("-ub")
+        .arg(ubatch_size.to_string())
+        .arg("-np")
+        .arg(parallel_slots.to_string());
+
+    if parallel_slots > 1 && capabilities.supports_kv_unified {
+        cmd.arg("--kv-unified");
+    }
 
     if use_auto_fit {
         let target_mb = config.fit_target_mb.unwrap_or(1024).clamp(256, 4096);
@@ -1032,11 +1154,11 @@ pub fn build_sidecar_command(
             let min_ctx = config.ctx_size.clamp(512, 4096);
             cmd.arg("--fit-ctx").arg(min_ctx.to_string());
         } else {
-            cmd.arg("-c").arg(config.ctx_size.max(512).to_string());
+            cmd.arg("-c").arg(effective_ctx.to_string());
         }
     } else {
         cmd.arg("-c")
-            .arg(config.ctx_size.max(512).to_string())
+            .arg(effective_ctx.to_string())
             .arg("-ngl")
             .arg(if config.backend == "cpu" {
                 "0".to_string()
@@ -1048,6 +1170,14 @@ pub fn build_sidecar_command(
     if capabilities.supports_cache_ram {
         cmd.arg("--cache-ram")
             .arg(cache_ram_mb.clamp(512, 2048).to_string());
+    }
+
+    if capabilities.supports_cache_reuse {
+        let cache_reuse = config.cache_reuse_tokens.unwrap_or(256);
+        if cache_reuse > 0 {
+            cmd.arg("--cache-reuse")
+                .arg(cache_reuse.min(effective_ctx).to_string());
+        }
     }
 
     if config.no_mmap {
@@ -1322,6 +1452,11 @@ mod tests {
             fit_target_mb: None,
             fit_auto_ctx: false,
             model_block_count: None,
+            threads_batch: None,
+            batch_size: None,
+            ubatch_size: None,
+            parallel_slots: None,
+            cache_reuse_tokens: None,
         }
     }
 
@@ -1360,6 +1495,8 @@ mod tests {
         let modern_help = r#"
   -fa, --flash-attn [on|off|auto]   set Flash Attention use ('on', 'off', or 'auto')
   --cache-ram N                     set the maximum cache size in MiB
+  --cache-reuse N                   min chunk size to attempt reusing from the cache via KV shifting
+  -kvu, --kv-unified                use single unified KV buffer for the KV cache of all sequences
   -fit, --fit [on|off]              whether to adjust unset arguments to fit in device memory
   -fitt, --fit-target MiB           target margin per device for --fit
 "#;
@@ -1367,6 +1504,8 @@ mod tests {
         assert_eq!(modern.flash_attn_style, FlashAttnStyle::ValueArg);
         assert!(modern.supports_cache_ram);
         assert!(modern.supports_fit);
+        assert!(modern.supports_cache_reuse);
+        assert!(modern.supports_kv_unified);
 
         let legacy_help = r#"
   -fa, --flash-attn                 enable Flash Attention (default: disabled)
@@ -1376,6 +1515,8 @@ mod tests {
         assert_eq!(legacy.flash_attn_style, FlashAttnStyle::BareFlag);
         assert!(!legacy.supports_cache_ram);
         assert!(!legacy.supports_fit);
+        assert!(!legacy.supports_cache_reuse);
+        assert!(!legacy.supports_kv_unified);
     }
 
     #[test]
@@ -1414,7 +1555,9 @@ mod tests {
         );
         assert!(is_address_in_use_log("couldn't bind to 127.0.0.1:54321"));
         assert!(is_address_in_use_log("Error: Address already in use"));
-        assert!(!is_address_in_use_log("server is listening on 127.0.0.1:54321"));
+        assert!(!is_address_in_use_log(
+            "server is listening on 127.0.0.1:54321"
+        ));
     }
 
     #[test]
@@ -1442,6 +1585,8 @@ mod tests {
                 flash_attn_style: FlashAttnStyle::ValueArg,
                 supports_cache_ram: true,
                 supports_fit: true,
+                supports_cache_reuse: true,
+                supports_kv_unified: true,
             },
             1024,
         );
@@ -1452,6 +1597,7 @@ mod tests {
             .collect();
         assert!(args.windows(2).any(|w| w == ["--flash-attn", "on"]));
         assert!(args.windows(2).any(|w| w == ["--cache-ram", "1024"]));
+        assert!(args.windows(2).any(|w| w == ["--cache-reuse", "256"]));
         assert!(args.iter().any(|a| a == "--no-mmap"));
 
         let envs: HashMap<String, String> = std_cmd
@@ -1484,6 +1630,8 @@ mod tests {
                 flash_attn_style: FlashAttnStyle::ValueArg,
                 supports_cache_ram: true,
                 supports_fit: true,
+                supports_cache_reuse: true,
+                supports_kv_unified: true,
             },
             1024,
         );
@@ -1510,6 +1658,8 @@ mod tests {
                 flash_attn_style: FlashAttnStyle::ValueArg,
                 supports_cache_ram: true,
                 supports_fit: true,
+                supports_cache_reuse: true,
+                supports_kv_unified: true,
             },
             1024,
         );
@@ -1518,7 +1668,9 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().to_string())
             .collect();
-        assert!(no_fa_args.windows(2).any(|w| w == ["--cache-type-k", "q8_0"]));
+        assert!(no_fa_args
+            .windows(2)
+            .any(|w| w == ["--cache-type-k", "q8_0"]));
         assert!(!no_fa_args.iter().any(|a| a == "--cache-type-v"));
 
         // CUDA pinning test
@@ -1534,6 +1686,8 @@ mod tests {
                 flash_attn_style: FlashAttnStyle::BareFlag,
                 supports_cache_ram: false,
                 supports_fit: false,
+                supports_cache_reuse: false,
+                supports_kv_unified: false,
             },
             512,
         );
@@ -1566,6 +1720,8 @@ mod tests {
                 flash_attn_style: FlashAttnStyle::ValueArg,
                 supports_cache_ram: true,
                 supports_fit: true,
+                supports_cache_reuse: true,
+                supports_kv_unified: true,
             },
             1024,
         );
@@ -1613,6 +1769,8 @@ mod tests {
                 flash_attn_style: FlashAttnStyle::ValueArg,
                 supports_cache_ram: true,
                 supports_fit: true,
+                supports_cache_reuse: true,
+                supports_kv_unified: true,
             },
             1024,
         );
@@ -1665,5 +1823,172 @@ mod tests {
         // Must compute real step-down from (24, 4096) -> (12, 2048), NOT hardcoded (16, 4096)
         assert_eq!(st.suggested_oom_ngl, Some(12));
         assert_eq!(st.suggested_oom_ctx, Some(2048));
+    }
+
+    #[test]
+    fn builds_sidecar_command_with_tuning_kv_unified_and_slot_clamping() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+
+        let modern_caps = BinaryCapabilities {
+            flash_attn_style: FlashAttnStyle::ValueArg,
+            supports_cache_ram: true,
+            supports_fit: true,
+            supports_cache_reuse: true,
+            supports_kv_unified: true,
+        };
+        let legacy_caps = BinaryCapabilities {
+            flash_attn_style: FlashAttnStyle::BareFlag,
+            supports_cache_ram: false,
+            supports_fit: false,
+            supports_cache_reuse: false,
+            supports_kv_unified: false,
+        };
+
+        // 1. Modern GPU launch with -np 2 emits -tb, -b, -ub, -np 2, --kv-unified, and --cache-reuse
+        let mut gpu_cfg = sample_launch_config("cuda");
+        gpu_cfg.ctx_size = 8192;
+        gpu_cfg.threads = 7;
+        gpu_cfg.threads_batch = Some(14);
+        gpu_cfg.batch_size = Some(2048);
+        gpu_cfg.ubatch_size = Some(512);
+        gpu_cfg.parallel_slots = Some(2);
+        gpu_cfg.cache_reuse_tokens = Some(256);
+
+        let gpu_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &gpu_cfg,
+            12400,
+            "k",
+            modern_caps,
+            1024,
+        );
+        let gpu_args: Vec<String> = gpu_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(gpu_args.windows(2).any(|w| w == ["-t", "7"]));
+        assert!(gpu_args.windows(2).any(|w| w == ["-tb", "14"]));
+        assert!(gpu_args.windows(2).any(|w| w == ["-b", "2048"]));
+        assert!(gpu_args.windows(2).any(|w| w == ["-ub", "512"]));
+        assert!(gpu_args.windows(2).any(|w| w == ["-np", "2"]));
+        assert!(gpu_args.iter().any(|a| a == "--kv-unified"));
+        assert!(gpu_args.windows(2).any(|w| w == ["--cache-reuse", "256"]));
+
+        // 2. Binary lacking --kv-unified MUST force -np 1 (never divide n_ctx across slots)
+        let no_kvu_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &gpu_cfg,
+            12401,
+            "k",
+            legacy_caps,
+            512,
+        );
+        let no_kvu_args: Vec<String> = no_kvu_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(no_kvu_args.windows(2).any(|w| w == ["-np", "1"]));
+        assert!(!no_kvu_args.iter().any(|a| a == "--kv-unified"));
+        assert!(!no_kvu_args.iter().any(|a| a == "--cache-reuse"));
+
+        // 3. Large parallel_slots on modern GPU clamps to 4 with --kv-unified; small ctx (< 2048) forces -np 1
+        let mut high_slots_cfg = sample_launch_config("vulkan");
+        high_slots_cfg.ctx_size = 8192;
+        high_slots_cfg.parallel_slots = Some(8);
+        assert_eq!(high_slots_cfg.effective_parallel_slots(), 4);
+        let high_slots_args: Vec<String> = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &high_slots_cfg,
+            12402,
+            "k",
+            modern_caps,
+            512,
+        )
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().to_string())
+        .collect();
+        assert!(high_slots_args.windows(2).any(|w| w == ["-np", "4"]));
+        assert!(high_slots_args.iter().any(|a| a == "--kv-unified"));
+
+        let mut small_ctx_cfg = sample_launch_config("vulkan");
+        small_ctx_cfg.ctx_size = 512;
+        small_ctx_cfg.batch_size = Some(4096);
+        small_ctx_cfg.ubatch_size = Some(2048);
+        small_ctx_cfg.parallel_slots = Some(4);
+        assert_eq!(small_ctx_cfg.effective_parallel_slots(), 1);
+        let small_ctx_args: Vec<String> = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &small_ctx_cfg,
+            12403,
+            "k",
+            modern_caps,
+            512,
+        )
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().to_string())
+        .collect();
+        assert!(small_ctx_args.windows(2).any(|w| w == ["-b", "512"]));
+        assert!(small_ctx_args.windows(2).any(|w| w == ["-ub", "512"]));
+        assert!(small_ctx_args.windows(2).any(|w| w == ["-np", "1"]));
+        assert!(!small_ctx_args.iter().any(|a| a == "--kv-unified"));
+
+        // 4. CPU launch clamps -ub <= 256 and -np == 1 without --kv-unified
+        let mut cpu_cfg = sample_launch_config("cpu");
+        cpu_cfg.ctx_size = 4096;
+        cpu_cfg.batch_size = Some(1024);
+        cpu_cfg.ubatch_size = Some(512);
+        cpu_cfg.parallel_slots = Some(2);
+        assert_eq!(cpu_cfg.effective_parallel_slots(), 1);
+        let cpu_args: Vec<String> = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &cpu_cfg,
+            12404,
+            "k",
+            modern_caps,
+            512,
+        )
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().to_string())
+        .collect();
+        assert!(cpu_args.windows(2).any(|w| w == ["-b", "1024"]));
+        assert!(cpu_args.windows(2).any(|w| w == ["-ub", "256"]));
+        assert!(cpu_args.windows(2).any(|w| w == ["-np", "1"]));
+        assert!(!cpu_args.iter().any(|a| a == "--kv-unified"));
+
+        // 5. Legacy JSON without new tuning fields deserializes with None defaults
+        let legacy_json = serde_json::json!({
+            "modelProfileId": "p1",
+            "modelName": "Test",
+            "modelPath": "model.gguf",
+            "ctxSize": 4096,
+            "nGpuLayers": 32,
+            "threads": 6,
+            "flashAttn": true,
+            "kvCacheType": "q8_0",
+            "loraPath": null,
+            "loraScale": null,
+            "mmprojPath": null,
+            "chatTemplate": null,
+            "backend": "cuda",
+            "enableEmbeddings": false,
+            "binaryOverride": null
+        });
+        let deserialized: SidecarLaunchConfig = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(deserialized.threads_batch, None);
+        assert_eq!(deserialized.batch_size, None);
+        assert_eq!(deserialized.ubatch_size, None);
+        assert_eq!(deserialized.parallel_slots, None);
+        assert_eq!(deserialized.cache_reuse_tokens, None);
     }
 }

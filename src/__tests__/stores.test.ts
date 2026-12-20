@@ -8,19 +8,22 @@ import type {
   Message,
   ModelProfile,
   SearchHit,
+  SendMessageRequest,
   SidecarStatus,
 } from '@/lib/types';
+import { useAssistantStore } from '@/stores/assistantStore';
 import {
-  DRAFTS_STORAGE_KEY,
   DRAFT_PERSIST_DEBOUNCE_MS,
+  DRAFTS_STORAGE_KEY,
+  flushDraftPersistence,
+  formatConversationAsMarkdown,
   MAX_CACHED_CONVERSATIONS,
   NEW_CHAT_DRAFT_KEY,
   SEARCH_DEBOUNCE_MS,
   UNDO_DELETE_TIMEOUT_MS,
-  flushDraftPersistence,
-  formatConversationAsMarkdown,
   useChatStore,
 } from '@/stores/chatStore';
+import { useMcpStore } from '@/stores/mcpStore';
 import { useModelStore } from '@/stores/modelStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -242,6 +245,77 @@ describe('Isolated streamStore & TTS audio queue', () => {
     expect(isStreamingSel(useStreamStore.getState())).toBe(false);
   });
 
+  it('matches full-text estimateTokenCount across multi-frame incremental flushes and resets counters on startStream and messageId switch', () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    const nowSpy = vi.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(10_000);
+
+    setStreamBatchingMode('raf');
+    const store = useStreamStore.getState();
+    store.startStream('conv-inc', 'msg-1');
+
+    // Mix Persian script, ZWNJ (\u200c), Arabic presentation forms (\ufb50/\ufe70), and Latin/code
+    const frames = [
+      'سلام می\u200cخواهم کد TypeScript بنویسم: ',
+      'const x: Array<number> = [1, 2, 3]; ',
+      'پاسخ\u200cهای فارسی با حروف \ufb56 و \ufe8d و نیم\u200cفاصله، ',
+      'plus English commentary 12345.',
+    ];
+
+    let accumulated = '';
+    for (let i = 0; i < frames.length; i += 1) {
+      nowSpy.mockReturnValue(10_000 + (i + 1) * 250);
+      store.appendDelta('conv-inc', 'msg-1', frames[i]);
+      accumulated += frames[i];
+
+      nowSpy.mockReturnValue(10_000 + (i + 1) * 250 + 50);
+      rafQueue.shift()!(16 * (i + 1));
+
+      const active = useStreamStore.getState().streams['conv-inc'];
+      expect(active).toBeDefined();
+      expect(active?.charCount).toBe(accumulated.length);
+
+      const elapsedMs = 10_000 + (i + 1) * 250 + 50 - active!.firstTokenAt!;
+      const expectedTps =
+        elapsedMs < 100
+          ? 0
+          : Math.round((estimateTokenCount(accumulated) / (elapsedMs / 1000)) * 10) / 10;
+      expect(active?.estTokensPerSec).toBe(expectedTps);
+    }
+
+    // Switch messageId on the same conversation without calling startStream
+    nowSpy.mockReturnValue(20_000);
+    const secondMsg = 'hello world 1234567890';
+    store.appendDelta('conv-inc', 'msg-2', secondMsg);
+    nowSpy.mockReturnValue(21_000);
+    rafQueue.shift()!(100);
+
+    const switched = useStreamStore.getState().streams['conv-inc'];
+    expect(switched?.messageId).toBe('msg-2');
+    expect(switched?.charCount).toBe(secondMsg.length);
+    expect(switched?.persianChars).toBe(0);
+    expect(switched?.estTokensPerSec).toBe(
+      Math.round((estimateTokenCount(secondMsg) / 1) * 10) / 10,
+    );
+
+    // Calling startStream resets charCount, persianChars, and estTokensPerSec to 0
+    nowSpy.mockReturnValue(30_000);
+    store.startStream('conv-inc', 'msg-3');
+    const reset = useStreamStore.getState().streams['conv-inc'];
+    expect(reset?.messageId).toBe('msg-3');
+    expect(reset?.charCount).toBe(0);
+    expect(reset?.persianChars).toBe(0);
+    expect(reset?.estTokensPerSec).toBe(0);
+
+    store.finishStream('conv-inc');
+  });
+
   it('clamps TTS playback speed cleanly between 0.8x and 1.5x', () => {
     const queue = new SentenceAudioQueue();
     queue.setPlaybackRate(0.4);
@@ -297,9 +371,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
 
     // Immediate in-memory Zustand state without synchronous localStorage churn
     expect(useChatStore.getState().getDraft(null)).toBe('پیش‌نویس گفت‌وگوی تازه');
-    expect(useChatStore.getState().getDraft(NEW_CHAT_DRAFT_KEY)).toBe(
-      'پیش‌نویس گفت‌وگوی تازه',
-    );
+    expect(useChatStore.getState().getDraft(NEW_CHAT_DRAFT_KEY)).toBe('پیش‌نویس گفت‌وگوی تازه');
     expect(useChatStore.getState().getDraft('conv-42')).toBe('متن نیمه‌تمام در چت ۴۲');
     expect(setItemSpy).not.toHaveBeenCalled();
 
@@ -316,9 +388,10 @@ describe('Upgraded chatStore productivity & hardening features', () => {
     chat.clearDraft('conv-42');
     flushDraftPersistence();
     expect(useChatStore.getState().getDraft('conv-42')).toBe('');
-    const storedAfter = JSON.parse(
-      localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}',
-    ) as Record<string, string>;
+    const storedAfter = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}') as Record<
+      string,
+      string
+    >;
     expect('conv-42' in storedAfter).toBe(false);
   });
 
@@ -339,31 +412,25 @@ describe('Upgraded chatStore productivity & hardening features', () => {
     });
 
     await useChatStore.getState().togglePinConversation('c-old');
-    expect(useChatStore.getState().conversations.map((c) => c.id)).toEqual([
-      'c-old',
-      'c-new',
-    ]);
+    expect(useChatStore.getState().conversations.map((c) => c.id)).toEqual(['c-old', 'c-new']);
     expect(useChatStore.getState().conversations[0].pinned).toBe(true);
 
     await useChatStore.getState().togglePinConversation('c-old');
-    expect(useChatStore.getState().conversations.map((c) => c.id)).toEqual([
-      'c-new',
-      'c-old',
-    ]);
+    expect(useChatStore.getState().conversations.map((c) => c.id)).toEqual(['c-new', 'c-old']);
 
     await useChatStore.getState().toggleArchiveConversation('c-new');
-    expect(
-      useChatStore.getState().conversations.find((c) => c.id === 'c-new')?.archived,
-    ).toBe(true);
+    expect(useChatStore.getState().conversations.find((c) => c.id === 'c-new')?.archived).toBe(
+      true,
+    );
     expect(useChatStore.getState().activeConversationId).toBe('c-old');
 
     await useChatStore.getState().setShowArchived(true);
     expect(useChatStore.getState().showArchived).toBe(true);
 
     await useChatStore.getState().toggleArchiveConversation('c-new');
-    expect(
-      useChatStore.getState().conversations.find((c) => c.id === 'c-new')?.archived,
-    ).toBe(false);
+    expect(useChatStore.getState().conversations.find((c) => c.id === 'c-new')?.archived).toBe(
+      false,
+    );
   });
 
   it('supports undoable soft-delete with 6s grace window and restores state cleanly on Undo', () => {
@@ -580,9 +647,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
 
     // contextTrimmed notification emitted
     expect(
-      useNotificationStore
-        .getState()
-        .history.some((n) => n.dedupeKey === 'ctx-trimmed-c-err'),
+      useNotificationStore.getState().history.some((n) => n.dedupeKey === 'ctx-trimmed-c-err'),
     ).toBe(true);
 
     // Second error with zero partial content MUST remove empty assistant shell
@@ -618,9 +683,9 @@ describe('Upgraded chatStore productivity & hardening features', () => {
     );
 
     await useChatStore.getState().sendMessage('دوم');
-    expect(
-      useChatStore.getState().messagesByConv['c-err'].some((m) => m.id === 'a-empty'),
-    ).toBe(false);
+    expect(useChatStore.getState().messagesByConv['c-err'].some((m) => m.id === 'a-empty')).toBe(
+      false,
+    );
   });
 
   it('unlocks stale streams when cancelGeneration returns false and guards fetchSeq + inactive-branch search hits', async () => {
@@ -778,6 +843,230 @@ describe('Upgraded chatStore productivity & hardening features', () => {
     expect(useChatStore.getState().searchHits).toHaveLength(1);
     expect(useChatStore.getState().searchHits[0]?.messageId).toBe('m-new');
   });
+
+  it('forwards identical shared stream options across sendMessage, regenerateReply, and editAndResendUserMessage', async () => {
+    const win = window as unknown as Record<string, unknown>;
+    win.__TAURI_INTERNALS__ = {};
+
+    const prevSettings = useSettingsStore.getState();
+    const prevModel = useModelStore.getState();
+    const prevTts = useTtsStore.getState();
+    const prevMcp = useMcpStore.getState();
+    const prevAssistant = useAssistantStore.getState();
+
+    const customAssistant = {
+      id: 'asst-custom',
+      name: 'Custom',
+      nameFa: 'دستیار سفارشی',
+      description: 'Test',
+      descriptionFa: 'تست',
+      icon: 'code',
+      systemPrompt: '  پاسخ دقیق و کوتاه بده.  ',
+      modelProfileId: 'prof-assistant',
+      temperature: 0.42,
+      topP: 0.88,
+      knowledgeCollectionId: 'kc-1',
+      allowedMcpServers: ['mcp-fs', 'mcp-git'],
+      isBuiltin: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    const remoteProvider = {
+      ...prevSettings.remoteProvider,
+      baseUrl: 'https://api.example.com/v1',
+      modelName: 'remote-model',
+    };
+    const webSearchConfig = {
+      provider: 'searxng' as const,
+      searxngUrl: 'https://search.example.local',
+      apiKey: 'secret-key',
+      maxResults: 7,
+    };
+
+    try {
+      useSettingsStore.setState({
+        locale: 'en',
+        useRemoteProvider: true,
+        remoteProvider,
+        piperBinaryOverride: '/usr/local/bin/piper-custom',
+        defaultRepeatPenalty: 1.15,
+        defaultMaxTokens: 1024,
+      });
+      useModelStore.setState({
+        sidecar: makeSidecar({ modelProfileId: 'prof-sidecar' }),
+      });
+      useTtsStore.setState({
+        autoSpeak: true,
+        selectedVoiceId: 'fa_IR-amir-medium',
+        speed: 1.2,
+      });
+      useMcpStore.setState({
+        mcpEnabledInChat: true,
+      });
+      useAssistantStore.setState({
+        assistants: [customAssistant],
+        activeAssistantId: customAssistant.id,
+        webSearchEnabled: true,
+        webSearchConfig,
+      });
+
+      const createdConv = makeConv({ id: 'c-dispatch', modelProfileId: 'prof-assistant' });
+      const capturedRequests: SendMessageRequest[] = [];
+
+      const createConvSpy = vi
+        .spyOn(tauriMod.api, 'createConversation')
+        .mockImplementationOnce(async () => {
+          // Mutate settings after createConversation starts to confirm sendMessage captured its snapshot beforehand
+          useSettingsStore.setState({ locale: 'fa', piperBinaryOverride: '' });
+          return createdConv;
+        });
+      vi.spyOn(tauriMod.api, 'setConversationKnowledgeCollection').mockResolvedValue(createdConv);
+      vi.spyOn(tauriMod.api, 'cancelGeneration').mockResolvedValue(false);
+      vi.spyOn(tauriMod.api, 'getConversationMessages').mockResolvedValue([]);
+      vi.spyOn(tauriMod.api, 'sendMessageStream').mockImplementation(async (req) => {
+        capturedRequests.push(req);
+        return `a-${capturedRequests.length}`;
+      });
+
+      // 1. sendMessage (new conversation path)
+      await useChatStore.getState().sendMessage('  سلام دنیا  ');
+      expect(createConvSpy).toHaveBeenCalledWith({ modelProfileId: 'prof-assistant' });
+
+      // Restore pre-mutation settings for regenerateReply and editAndResendUserMessage
+      useSettingsStore.setState({
+        locale: 'en',
+        piperBinaryOverride: '/usr/local/bin/piper-custom',
+      });
+
+      const rootUserMsg = makeMsg({
+        id: 'u-root',
+        conversationId: 'c-dispatch',
+        parentId: null,
+        role: 'user',
+        content: 'سلام دنیا',
+      });
+      useChatStore.setState({
+        conversations: [createdConv],
+        activeConversationId: 'c-dispatch',
+        messagesByConv: { 'c-dispatch': [rootUserMsg] },
+      });
+
+      // 2. regenerateReply
+      await useChatStore.getState().regenerateReply('u-root');
+
+      // 3. editAndResendUserMessage
+      await useChatStore.getState().editAndResendUserMessage('u-root', '  سوال جدید  ');
+
+      expect(capturedRequests).toHaveLength(3);
+
+      const expectedShared = {
+        modelProfileId: 'prof-assistant',
+        remoteProvider,
+        autoSpeak: true,
+        ttsVoiceId: 'fa_IR-amir-medium',
+        ttsSpeed: 1.2,
+        piperBinaryOverride: '/usr/local/bin/piper-custom',
+        enableMcpTools: true,
+        allowedMcpServerIds: ['mcp-fs', 'mcp-git'],
+        webSearch: true,
+        webSearchConfig,
+        locale: 'en',
+        defaultSystemPrompt: 'پاسخ دقیق و کوتاه بده.',
+        temperature: 0.42,
+        topP: 0.88,
+        repeatPenalty: 1.15,
+        maxTokens: 1024,
+      };
+
+      expect(capturedRequests[0]).toEqual({
+        conversationId: 'c-dispatch',
+        content: 'سلام دنیا',
+        images: undefined,
+        ...expectedShared,
+      });
+      expect(capturedRequests[1]).toEqual({
+        conversationId: 'c-dispatch',
+        content: '',
+        parentId: 'u-root',
+        regenerate: true,
+        ...expectedShared,
+      });
+      expect(capturedRequests[2]).toEqual({
+        conversationId: 'c-dispatch',
+        content: 'سوال جدید',
+        parentId: null,
+        branchFromRoot: true,
+        regenerate: false,
+        ...expectedShared,
+      });
+    } finally {
+      useSettingsStore.setState(prevSettings);
+      useModelStore.setState(prevModel);
+      useTtsStore.setState(prevTts);
+      useMcpStore.setState(prevMcp);
+      useAssistantStore.setState(prevAssistant);
+    }
+  });
+
+  it('creates preview assistant placeholders and preserves preview branch snapshots across regenerateReply and editAndResendUserMessage', async () => {
+    vi.useFakeTimers();
+
+    const sendPromise = useChatStore.getState().sendMessage('سوال اول');
+    const convId = useChatStore.getState().activeConversationId!;
+    await vi.advanceTimersByTimeAsync(600);
+    await sendPromise;
+
+    const initialMsgs = useChatStore.getState().messagesByConv[convId];
+    expect(initialMsgs).toHaveLength(2);
+    const [firstUser, firstAssistant] = initialMsgs;
+    expect(firstAssistant.modelId).toBe('preview-mode');
+    expect(firstAssistant.parentId).toBe(firstUser.id);
+    expect(firstAssistant.siblingIds).toEqual([firstAssistant.id]);
+    expect(firstAssistant.siblingIndex).toBe(0);
+
+    // Regenerate reply and verify branch snapshot can be switched back
+    const regenPromise = useChatStore.getState().regenerateReply(firstUser.id);
+    await vi.advanceTimersByTimeAsync(600);
+    await regenPromise;
+
+    const afterRegen = useChatStore.getState().messagesByConv[convId];
+    expect(afterRegen).toHaveLength(2);
+    const secondAssistant = afterRegen[1];
+    expect(secondAssistant.modelId).toBe('preview-mode');
+    expect(secondAssistant.parentId).toBe(firstUser.id);
+    expect(secondAssistant.siblingIds).toEqual([firstAssistant.id, secondAssistant.id]);
+    expect(secondAssistant.siblingIndex).toBe(1);
+
+    await useChatStore.getState().switchBranch(convId, firstAssistant.id);
+    const restoredRegenBranch = useChatStore.getState().messagesByConv[convId];
+    expect(restoredRegenBranch[1].id).toBe(firstAssistant.id);
+    expect(restoredRegenBranch[1].siblingIds).toEqual([firstAssistant.id, secondAssistant.id]);
+    expect(restoredRegenBranch[1].siblingIndex).toBe(0);
+
+    // Edit-and-resend user message and verify user branch snapshot can be switched back
+    const editPromise = useChatStore
+      .getState()
+      .editAndResendUserMessage(firstUser.id, 'سوال ویرایش‌شده دوم');
+    await vi.advanceTimersByTimeAsync(600);
+    await editPromise;
+
+    const afterEdit = useChatStore.getState().messagesByConv[convId];
+    expect(afterEdit).toHaveLength(2);
+    expect(afterEdit[0].content).toBe('سوال ویرایش‌شده دوم');
+    expect(afterEdit[0].siblingIds).toEqual([firstUser.id, afterEdit[0].id]);
+    expect(afterEdit[0].siblingIndex).toBe(1);
+    expect(afterEdit[1].modelId).toBe('preview-mode');
+    expect(afterEdit[1].parentId).toBe(afterEdit[0].id);
+    expect(afterEdit[1].siblingIds).toEqual([afterEdit[1].id]);
+    expect(afterEdit[1].siblingIndex).toBe(0);
+
+    await useChatStore.getState().switchBranch(convId, firstUser.id);
+    const restoredUserBranch = useChatStore.getState().messagesByConv[convId];
+    expect(restoredUserBranch[0].id).toBe(firstUser.id);
+    expect(restoredUserBranch[0].siblingIds).toEqual([firstUser.id, afterEdit[0].id]);
+    expect(restoredUserBranch[0].siblingIndex).toBe(0);
+  });
 });
 
 describe('Upgraded modelStore & ttsStore hardening', () => {
@@ -802,9 +1091,7 @@ describe('Upgraded modelStore & ttsStore hardening', () => {
     const profile = makeProfile();
     const readySidecar = makeSidecar();
 
-    const loadSpy = vi
-      .spyOn(tauriMod.api, 'loadLocalModel')
-      .mockResolvedValue(readySidecar);
+    const loadSpy = vi.spyOn(tauriMod.api, 'loadLocalModel').mockResolvedValue(readySidecar);
     vi.spyOn(tauriMod.api, 'setSetting').mockResolvedValue(undefined);
 
     useSettingsStore.setState({
@@ -828,9 +1115,7 @@ describe('Upgraded modelStore & ttsStore hardening', () => {
     expect(useSettingsStore.getState().lastLoadedModelProfileId).toBe('prof-qwen');
 
     // OOM recovery passes null/null (never hardcoded 16/4096) + forwards backend/binary overrides
-    const recoverSpy = vi
-      .spyOn(tauriMod.api, 'recoverFromVramOom')
-      .mockResolvedValue(readySidecar);
+    const recoverSpy = vi.spyOn(tauriMod.api, 'recoverFromVramOom').mockResolvedValue(readySidecar);
     vi.spyOn(tauriMod.api, 'listModelProfiles').mockResolvedValue([profile]);
 
     useModelStore.getState().reportOomError('prof-qwen', {
@@ -852,9 +1137,7 @@ describe('Upgraded modelStore & ttsStore hardening', () => {
     // Deleting the currently loaded profile refreshes sidecar status
     vi.spyOn(tauriMod.api, 'deleteModelProfile').mockResolvedValue(undefined);
     const stoppedSidecar = makeSidecar({ running: false, ready: false, modelProfileId: null });
-    const statusSpy = vi
-      .spyOn(tauriMod.api, 'getSidecarStatus')
-      .mockResolvedValue(stoppedSidecar);
+    const statusSpy = vi.spyOn(tauriMod.api, 'getSidecarStatus').mockResolvedValue(stoppedSidecar);
 
     await useModelStore.getState().deleteProfile('prof-qwen', true);
     expect(statusSpy).toHaveBeenCalledWith('C:\\custom\\llama-server.exe');

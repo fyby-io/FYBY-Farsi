@@ -19,7 +19,8 @@ describe('Multimodal Vision Attachments (Phase 2)', () => {
   let root: Root | null = null;
 
   beforeEach(() => {
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
     container = document.createElement('div');
     document.body.appendChild(container);
 
@@ -103,7 +104,9 @@ describe('Multimodal Vision Attachments (Phase 2)', () => {
     expect(attachBtn?.textContent).toContain('1');
 
     // Removing the image returns pendingImages to empty
-    const removeBtn = chip?.querySelector('button[aria-label*="persian-dome.png"]') as HTMLButtonElement | null;
+    const removeBtn = chip?.querySelector(
+      'button[aria-label*="persian-dome.png"]',
+    ) as HTMLButtonElement | null;
     expect(removeBtn).not.toBeNull();
     act(() => {
       removeBtn?.click();

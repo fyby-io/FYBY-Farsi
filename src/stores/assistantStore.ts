@@ -1,11 +1,7 @@
 import { create } from 'zustand';
 
 import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
-import type {
-  AssistantPersona,
-  LocalApiServerStatus,
-  WebSearchConfig,
-} from '@/lib/types';
+import type { AssistantPersona, LocalApiServerStatus, WebSearchConfig } from '@/lib/types';
 
 import { notify, notifyErrorPayload } from './notificationStore';
 import { useSettingsStore } from './settingsStore';
@@ -17,7 +13,8 @@ export const PREVIEW_BUILTIN_ASSISTANTS: AssistantPersona[] = [
     id: 'builtin-persian-editor',
     name: 'Persian Literary Editor',
     nameFa: 'ویراستار ادبی فارسی',
-    description: 'Polishes Persian prose, enforces ZWNJ (نیم‌فاصله), punctuation, and clear register.',
+    description:
+      'Polishes Persian prose, enforces ZWNJ (نیم‌فاصله), punctuation, and clear register.',
     descriptionFa: 'ویرایش دقیق نثر فارسی، رعایت نیم‌فاصله، نشانه‌گذاری استاندارد و خوش‌آهنگی جمله.',
     icon: 'quill',
     systemPrompt:
@@ -35,7 +32,8 @@ export const PREVIEW_BUILTIN_ASSISTANTS: AssistantPersona[] = [
     id: 'builtin-translator-fa-en',
     name: 'Academic Translator (FA ↔ EN)',
     nameFa: 'مترجم تخصصی فارسی ↔ انگلیسی',
-    description: 'Faithful bilingual technical and academic translation with terminology preservation.',
+    description:
+      'Faithful bilingual technical and academic translation with terminology preservation.',
     descriptionFa: 'ترجمه دقیق و روان علمی و فنی میان فارسی و انگلیسی با حفظ اصطلاحات تخصصی.',
     icon: 'translate',
     systemPrompt:
@@ -54,7 +52,8 @@ export const PREVIEW_BUILTIN_ASSISTANTS: AssistantPersona[] = [
     name: 'Rust & React Engineer',
     nameFa: 'مهندس Rust و React',
     description: 'Pragmatic systems & frontend engineer focused on clean, safe, idiomatic code.',
-    descriptionFa: 'برنامه‌نویس ارشد Rust، TypeScript و React با تمرکز بر کد تمیز، امن و قابل آزمون.',
+    descriptionFa:
+      'برنامه‌نویس ارشد Rust، TypeScript و React با تمرکز بر کد تمیز، امن و قابل آزمون.',
     icon: 'code',
     systemPrompt:
       'تو یک مهندس نرم‌افزار ارشد مسلط به Rust، TypeScript و React هستی. راه‌حل‌های دقیق، امن و قابل آزمون ارائه بده.',
@@ -71,8 +70,10 @@ export const PREVIEW_BUILTIN_ASSISTANTS: AssistantPersona[] = [
     id: 'builtin-doc-analyst',
     name: 'Document & Research Analyst',
     nameFa: 'تحلیل‌گر اسناد و پژوهش',
-    description: 'Grounded analysis, structured synthesis, and citation-first answers from local documents.',
-    descriptionFa: 'تحلیل دقیق اسناد محلی و پژوهش‌های علمی با ارجاع شفاف به منبع و خلاصه‌سازی ساختارمند.',
+    description:
+      'Grounded analysis, structured synthesis, and citation-first answers from local documents.',
+    descriptionFa:
+      'تحلیل دقیق اسناد محلی و پژوهش‌های علمی با ارجاع شفاف به منبع و خلاصه‌سازی ساختارمند.',
     icon: 'book',
     systemPrompt:
       'تو یک تحلیل‌گر دقیق اسناد و پژوهشگر هستی. پاسخ را بر پایه شواهد موجود در اسناد محلی یا منابع جستجو بنویس و نام سند یا بخش مربوط را ذکر کن.',
@@ -216,10 +217,7 @@ export const useAssistantStore = create<AssistantWorkstationState>((set, get) =>
         updatedAt: now,
       };
       set((s) => ({
-        assistants: [
-          ...s.assistants.filter((a) => a.id !== created.id),
-          created,
-        ],
+        assistants: [...s.assistants.filter((a) => a.id !== created.id), created],
       }));
       notify({
         tone: 'success',
@@ -234,9 +232,7 @@ export const useAssistantStore = create<AssistantWorkstationState>((set, get) =>
       await get().hydrate();
       notify({
         tone: 'success',
-        message: isEn
-          ? `Saved assistant "${saved.name}".`
-          : `دستیار «${saved.nameFa}» ذخیره شد.`,
+        message: isEn ? `Saved assistant "${saved.name}".` : `دستیار «${saved.nameFa}» ذخیره شد.`,
       });
       return saved;
     } catch (err) {

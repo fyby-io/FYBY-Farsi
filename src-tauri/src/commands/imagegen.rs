@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use crate::db::{atomic_write_bytes, GeneratedImageRecord};
 use crate::error::AppError;
-use crate::hardware::probe_hardware;
+use crate::hardware::{
+    invalidate_hardware_cache, probe_hardware, probe_hardware_async, probe_hardware_fresh_async,
+};
 use crate::imagegen::{
     download_image_model_pack, install_image_engine_pack, recommended_engine_pack,
     remove_image_model_pack, run_sd_cli_generation, runtime_status, GenerateImageRequest,
@@ -56,7 +58,7 @@ pub async fn install_image_engine(
     state: State<'_, AppState>,
     on_progress: Channel<DownloadProgressEvent>,
 ) -> Result<ImageGenRuntimeStatus, AppError> {
-    let hw = probe_hardware(&state.paths);
+    let hw = probe_hardware_async(&state.paths).await?;
     let pack = recommended_engine_pack(&hw).ok_or_else(|| {
         AppError::ImageBinaryNotFound(
             "بسته آماده خودکار برای این سیستم‌عامل موجود نیست؛ لطفاً مسیر sd-cli را دستی مشخص کنید."
@@ -64,37 +66,23 @@ pub async fn install_image_engine(
         )
     })?;
 
-    let dl_id = "image-engine-pack".to_string();
-    let cancel = CancellationToken::new();
-    {
-        let mut active = state.active_downloads.lock().await;
-        if let Some(prev) = active.insert(dl_id.clone(), cancel.clone()) {
-            prev.cancel();
-        }
-    }
-
-    let _slot_guard = lock_download_slot(&dl_id).await;
-    if cancel.is_cancelled() {
-        return Err(AppError::Cancelled);
-    }
-
-    let res = install_image_engine_pack(&state.http, &state.paths, &pack, cancel.clone(), |ev| {
-        let _ = on_progress.send(ev);
-    })
-    .await;
-
-    {
-        let mut active = state.active_downloads.lock().await;
-        if active
-            .get(&dl_id)
-            .is_some_and(|tok| tok.is_cancelled() == cancel.is_cancelled())
-        {
-            active.remove(&dl_id);
-        }
-    }
-
-    res?;
-    Ok(runtime_status(&state.paths, &hw, None))
+    let http = &state.http;
+    let paths = &state.paths;
+    state
+        .run_managed_download("image-engine-pack", |cancel| {
+            let pack = &pack;
+            async move {
+                install_image_engine_pack(http, paths, pack, cancel, |ev| {
+                    let _ = on_progress.send(ev);
+                })
+                .await
+            }
+        })
+        .await?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || runtime_status(&paths, &hw, None))
+        .await
+        .map_err(|e| AppError::Io(format!("Failed to inspect image engine status: {e}")))
 }
 
 #[tauri::command]
@@ -105,46 +93,27 @@ pub async fn download_image_model(
     hf_token: Option<String>,
     hf_mirror: Option<String>,
 ) -> Result<ImageModelSpec, AppError> {
-    let hw = probe_hardware(&state.paths);
+    let hw = probe_hardware_async(&state.paths).await?;
     let dl_id = format!("img-{model_id}");
-    let cancel = CancellationToken::new();
-    {
-        let mut active = state.active_downloads.lock().await;
-        if let Some(prev) = active.insert(dl_id.clone(), cancel.clone()) {
-            prev.cancel();
-        }
-    }
-
-    let _slot_guard = lock_download_slot(&dl_id).await;
-    if cancel.is_cancelled() {
-        return Err(AppError::Cancelled);
-    }
-
-    let res = download_image_model_pack(
-        &state.http,
-        &state.paths,
-        &hw,
-        &model_id,
-        hf_token,
-        hf_mirror,
-        cancel.clone(),
-        |ev| {
-            let _ = on_progress.send(ev);
-        },
-    )
-    .await;
-
-    {
-        let mut active = state.active_downloads.lock().await;
-        if active
-            .get(&dl_id)
-            .is_some_and(|tok| tok.is_cancelled() == cancel.is_cancelled())
-        {
-            active.remove(&dl_id);
-        }
-    }
-
-    res
+    let http = &state.http;
+    let paths = &state.paths;
+    state
+        .run_managed_download(dl_id, |cancel| async move {
+            download_image_model_pack(
+                http,
+                paths,
+                &hw,
+                &model_id,
+                hf_token,
+                hf_mirror,
+                cancel,
+                |ev| {
+                    let _ = on_progress.send(ev);
+                },
+            )
+            .await
+        })
+        .await
 }
 
 #[tauri::command]
@@ -155,7 +124,7 @@ pub async fn remove_image_model(
     let dl_id = format!("img-{model_id}");
     {
         let active = state.active_downloads.lock().await;
-        if let Some(tok) = active.get(&dl_id) {
+        if let Some((_, tok)) = active.get(&dl_id) {
             tok.cancel();
         }
     }
@@ -169,7 +138,7 @@ pub async fn remove_image_model(
     }
 
     let _slot_guard = lock_download_slot(&dl_id).await;
-    let hw = probe_hardware(&state.paths);
+    let hw = probe_hardware_async(&state.paths).await?;
     remove_image_model_pack(&state.paths, &hw, &model_id, true).await
 }
 
@@ -197,6 +166,10 @@ pub async fn generate_image(
         .unwrap_or(raw_prompt)
         .to_string();
 
+    // Probe hardware BEFORE registering `active_image_generations` so a probe failure
+    // can never leak a phantom active job entry or cancel an unrelated running job.
+    let mut hw = probe_hardware_async(&state.paths).await?;
+
     let job_id = Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
 
@@ -208,8 +181,6 @@ pub async fn generate_image(
         }
         active.insert(job_id.clone(), cancel.clone());
     }
-
-    let hw = probe_hardware(&state.paths);
 
     // Optional Smart VRAM Handoff: gracefully pause local llama-server if running so GPU doesn't OOM
     let mut unloaded_llm_for_vram = false;
@@ -229,6 +200,9 @@ pub async fn generate_image(
             });
             if state.sidecar.stop().await.is_ok() {
                 unloaded_llm_for_vram = true;
+                if let Ok(fresh_hw) = probe_hardware_fresh_async(&state.paths).await {
+                    hw = fresh_hw;
+                }
             }
         }
     }
@@ -246,6 +220,7 @@ pub async fn generate_image(
         },
     )
     .await;
+    invalidate_hardware_cache();
 
     {
         let mut active = state.active_image_generations.lock().await;
@@ -258,47 +233,59 @@ pub async fn generate_image(
     }
 
     let output = exec_res?;
-    let png_bytes = tokio::fs::read(&output.output_path).await?;
-    let data_url = format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&png_bytes)
-    );
+    let prompt_owned = raw_prompt.to_string();
+    let enhanced_prompt = request
+        .enhanced_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let negative_prompt = request
+        .negative_prompt
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let style_preset = request
+        .style_preset
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("none")
+        .to_string();
+    let model_id = request.model_id;
 
-    let record = GeneratedImageRecord {
-        id: job_id,
-        prompt: raw_prompt.to_string(),
-        enhanced_prompt: request
-            .enhanced_prompt
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned),
-        negative_prompt: request
-            .negative_prompt
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string(),
-        style_preset: request
-            .style_preset
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("none")
-            .to_string(),
-        model_id: request.model_id,
-        width: output.width,
-        height: output.height,
-        steps: output.steps,
-        cfg_scale: output.cfg_scale,
-        seed: output.resolved_seed,
-        generation_ms: output.generation_ms,
-        file_path: output.output_path.to_string_lossy().to_string(),
-        file_size_bytes: output.file_size_bytes,
-        created_at: Utc::now().to_rfc3339(),
-    };
+    let (record, data_url) = state
+        .db
+        .run_blocking(move |db| {
+            let png_bytes = std::fs::read(&output.output_path)?;
+            let data_url = format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+            );
 
-    state.db.insert_generated_image(&record)?;
+            let record = GeneratedImageRecord {
+                id: job_id,
+                prompt: prompt_owned,
+                enhanced_prompt,
+                negative_prompt,
+                style_preset,
+                model_id,
+                width: output.width,
+                height: output.height,
+                steps: output.steps,
+                cfg_scale: output.cfg_scale,
+                seed: output.resolved_seed,
+                generation_ms: output.generation_ms,
+                file_path: output.output_path.to_string_lossy().to_string(),
+                file_size_bytes: output.file_size_bytes,
+                created_at: Utc::now().to_rfc3339(),
+            };
+
+            db.insert_generated_image(&record)?;
+            Ok((record, data_url))
+        })
+        .await?;
 
     Ok(GeneratedImageResult {
         record,
@@ -335,25 +322,14 @@ pub fn list_generated_images(
     state.db.list_generated_images(limit.unwrap_or(100))
 }
 
-#[tauri::command]
-pub async fn read_generated_image_data_url(
-    state: State<'_, AppState>,
-    image_id: String,
-) -> Result<String, AppError> {
-    let record = state
-        .db
-        .get_generated_image(&image_id)?
-        .ok_or_else(|| AppError::InvalidInput("تصویر مورد نظر یافت نشد.".to_string()))?;
-
-    let path = PathBuf::from(&record.file_path);
-    let images_dir = state.paths.images_dir();
-    if !path.starts_with(&images_dir) || !path.is_file() {
+fn read_image_as_data_url(path: &Path, images_dir: &Path) -> Result<String, AppError> {
+    if !path.starts_with(images_dir) || !path.is_file() {
         return Err(AppError::Io(
             "فایل تصویر روی دیسک یافت نشد یا جابه‌جا شده است.".to_string(),
         ));
     }
 
-    let bytes = tokio::fs::read(&path).await?;
+    let bytes = std::fs::read(path)?;
     Ok(format!(
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&bytes)
@@ -361,16 +337,45 @@ pub async fn read_generated_image_data_url(
 }
 
 #[tauri::command]
+pub async fn read_generated_image_data_url(
+    state: State<'_, AppState>,
+    image_id: String,
+) -> Result<String, AppError> {
+    let images_dir = state.paths.images_dir();
+    state
+        .db
+        .run_blocking(move |db| {
+            let record = db
+                .get_generated_image(&image_id)?
+                .ok_or_else(|| AppError::InvalidInput("تصویر مورد نظر یافت نشد.".to_string()))?;
+
+            let path = PathBuf::from(&record.file_path);
+            read_image_as_data_url(&path, &images_dir)
+        })
+        .await
+}
+
+#[tauri::command]
 pub async fn delete_generated_image(
     state: State<'_, AppState>,
     image_id: String,
 ) -> Result<(), AppError> {
-    if let Some(record) = state.db.delete_generated_image(&image_id)? {
-        let path = PathBuf::from(&record.file_path);
-        let images_dir = state.paths.images_dir();
-        if path.starts_with(&images_dir) && path.is_file() {
-            let _ = remove_file_with_retry(&path).await;
-        }
+    let images_dir = state.paths.images_dir();
+    let path_to_remove = state
+        .db
+        .run_blocking(move |db| {
+            if let Some(record) = db.delete_generated_image(&image_id)? {
+                let path = PathBuf::from(&record.file_path);
+                if path.starts_with(&images_dir) && path.is_file() {
+                    return Ok(Some(path));
+                }
+            }
+            Ok(None)
+        })
+        .await?;
+
+    if let Some(path) = path_to_remove {
+        let _ = remove_file_with_retry(&path).await;
     }
     Ok(())
 }
@@ -381,27 +386,31 @@ pub async fn export_generated_image(
     image_id: String,
     output_path: String,
 ) -> Result<String, AppError> {
-    let trimmed = output_path.trim();
+    let trimmed = output_path.trim().to_string();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput(
             "مسیر ذخیره تصویر معتبر نیست.".to_string(),
         ));
     }
-    let record = state
+    state
         .db
-        .get_generated_image(&image_id)?
-        .ok_or_else(|| AppError::InvalidInput("تصویر مورد نظر یافت نشد.".to_string()))?;
+        .run_blocking(move |db| {
+            let record = db
+                .get_generated_image(&image_id)?
+                .ok_or_else(|| AppError::InvalidInput("تصویر مورد نظر یافت نشد.".to_string()))?;
 
-    let src = PathBuf::from(&record.file_path);
-    if !src.is_file() {
-        return Err(AppError::Io("فایل اصلی تصویر روی دیسک یافت نشد.".to_string()));
-    }
-    let bytes = tokio::fs::read(&src).await?;
-    let dest = PathBuf::from(trimmed);
-    tokio::task::spawn_blocking(move || atomic_write_bytes(Path::new(&dest), &bytes))
+            let src = PathBuf::from(&record.file_path);
+            if !src.is_file() {
+                return Err(AppError::Io(
+                    "فایل اصلی تصویر روی دیسک یافت نشد.".to_string(),
+                ));
+            }
+            let bytes = std::fs::read(&src)?;
+            let dest = PathBuf::from(&trimmed);
+            atomic_write_bytes(Path::new(&dest), &bytes)?;
+            Ok(trimmed)
+        })
         .await
-        .map_err(|e| AppError::Io(format!("Export failed: {e}")))??;
-    Ok(trimmed.to_string())
 }
 
 /// Uses FYBY's active local `llama-server` (or configured remote provider) to translate
@@ -502,10 +511,7 @@ Output ONLY the final prompt text.";
         )
         .await?;
 
-    let raw_output = collected
-        .lock()
-        .map(|s| s.clone())
-        .unwrap_or_default();
+    let raw_output = collected.lock().map(|s| s.clone()).unwrap_or_default();
 
     // Strip any <think>...</think> reasoning wrapper emitted by thinking models
     let cleaned = strip_think_blocks(&raw_output)
@@ -539,4 +545,53 @@ fn strip_think_blocks(input: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_image_as_data_url_encodes_valid_file_inside_images_dir() {
+        let dir = std::env::temp_dir().join(format!("fyby-img-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.png");
+        let payload = b"\x89PNG\r\n\x1a\nhello";
+        std::fs::write(&file, payload).unwrap();
+
+        let result = read_image_as_data_url(&file, &dir).unwrap();
+        assert_eq!(
+            result,
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(payload)
+            )
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_image_as_data_url_rejects_outside_dir_and_missing_file() {
+        let dir = std::env::temp_dir().join(format!("fyby-img-test-{}", Uuid::new_v4()));
+        let outside = std::env::temp_dir().join(format!("fyby-outside-{}.png", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&outside, b"png").unwrap();
+
+        let err_outside = read_image_as_data_url(&outside, &dir).unwrap_err();
+        assert!(matches!(
+            err_outside,
+            AppError::Io(ref msg) if msg == "فایل تصویر روی دیسک یافت نشد یا جابه‌جا شده است."
+        ));
+
+        let missing = dir.join("missing.png");
+        let err_missing = read_image_as_data_url(&missing, &dir).unwrap_err();
+        assert!(matches!(
+            err_missing,
+            AppError::Io(ref msg) if msg == "فایل تصویر روی دیسک یافت نشد یا جابه‌جا شده است."
+        ));
+
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

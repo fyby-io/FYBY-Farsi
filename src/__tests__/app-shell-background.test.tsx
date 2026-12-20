@@ -1,12 +1,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-
-import { AppShell } from '@/components/layout/AppShell';
 import mainLogo from '@/assets/brand/fyby-main.webp';
+import { AppShell } from '@/components/layout/AppShell';
 import { getArtworkUrl, getBrandOptics, ICON_PACK_LIST } from '@/lib/iconPacks';
-import { useSettingsStore } from '@/stores/settingsStore';
 import { useChatStore } from '@/stores/chatStore';
+import { useSettingsStore } from '@/stores/settingsStore';
 
 it('keeps one shell-level carpet when the welcome screen becomes a conversation', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -32,9 +31,15 @@ it('keeps one shell-level carpet when the welcome screen becomes a conversation'
     expect(welcomeHeading?.querySelector('img')?.getAttribute('alt')).toBeTruthy();
     for (const pack of ICON_PACK_LIST) {
       await act(() => useSettingsStore.getState().setIconPack(pack.id));
-      expect(welcomeHeading?.querySelector('[data-brand-role=main]')?.getAttribute('src')).toBe(mainLogo);
-      expect(navigation?.querySelector('[data-brand-role=symbol]')?.getAttribute('src')).toBe(getArtworkUrl(pack.id, 'app-mark'));
-      expect(navigation?.querySelector('picture > source')?.getAttribute('srcset')).toBe(getBrandOptics(pack.id)[0].url);
+      expect(welcomeHeading?.querySelector('[data-brand-role=main]')?.getAttribute('src')).toBe(
+        mainLogo,
+      );
+      expect(navigation?.querySelector('[data-brand-role=symbol]')?.getAttribute('src')).toBe(
+        getArtworkUrl(pack.id, 'app-mark'),
+      );
+      expect(navigation?.querySelector('picture > source')?.getAttribute('srcset')).toBe(
+        getBrandOptics(pack.id)[0].url,
+      );
     }
     expect(shell.querySelectorAll('[data-brand-role=main]')).toHaveLength(1);
 
@@ -75,8 +80,12 @@ it('keeps the plain welcome and sidebar marks directly beside their wordmarks', 
     await act(() => root.render(<AppShell />));
     const welcome = host.querySelector('#welcome-wordmark');
     const rail = host.querySelector('#fyby-sidebar .rail-heading');
-    expect(welcome?.querySelector(':scope > [data-brand-role="symbol"] + span')?.textContent).toBeTruthy();
-    expect(rail?.querySelector(':scope > [data-brand-role="symbol"] + .rail-brand')?.textContent).toContain('FYBY FARSI');
+    expect(
+      welcome?.querySelector(':scope > [data-brand-role="symbol"] + span')?.textContent,
+    ).toBeTruthy();
+    expect(
+      rail?.querySelector(':scope > [data-brand-role="symbol"] + .rail-brand')?.textContent,
+    ).toContain('FYBY FARSI');
   } finally {
     await act(() => root.unmount());
     useSettingsStore.getState().setTheme(previousTheme);

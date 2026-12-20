@@ -5,6 +5,7 @@ import type {
   ActiveBackgroundWork,
   AssistantPersona,
   CatalogModel,
+  ChatDocumentAttachmentResult,
   ChatStreamEvent,
   CleanupPartialDownloadsResult,
   Conversation,
@@ -12,17 +13,21 @@ import type {
   CudaPackSpec,
   CudaPackStatus,
   DataSubdir,
+  DownloadHfModelRequest,
   DownloadProgressEvent,
+  EnhancePromptResult,
   ErrorPayload,
   ExportDatasetResult,
   FullBackupExportResult,
   FullBackupImportResult,
-  GgufInspection,
-  HardwareProfile,
-  EnhancePromptResult,
   GeneratedImageRecord,
   GeneratedImageResult,
   GenerateImageRequest,
+  GgufInspection,
+  HardwareProfile,
+  HfModelSummary,
+  HfRepoInspection,
+  HfSortOption,
   ImageGenProgressEvent,
   ImageGenRuntimeStatus,
   ImageModelSpec,
@@ -40,6 +45,8 @@ import type {
   ModelProfile,
   PartialDownloadInfo,
   RemoteProviderConfig,
+  RemoteProviderProfile,
+  SaveRemoteProviderRequest,
   SearchHit,
   SendMessageRequest,
   SidecarStatus,
@@ -284,8 +291,7 @@ export const api = {
   editMessageContent: (messageId: string, content: string) =>
     invoke<Message>('edit_message_content', { messageId, content }),
 
-  deleteMessage: (messageId: string) =>
-    invoke<void>('delete_message', { messageId }),
+  deleteMessage: (messageId: string) => invoke<void>('delete_message', { messageId }),
 
   readMessageAttachmentDataUrl: (attachmentId: string) =>
     invoke<string>('read_message_attachment_data_url', { attachmentId }),
@@ -293,10 +299,7 @@ export const api = {
   searchMessages: (query: string, limit = 30) =>
     invoke<SearchHit[]>('search_messages', { query, limit }),
 
-  sendMessageStream: (
-    request: SendMessageRequest,
-    onEvent: (ev: ChatStreamEvent) => void,
-  ) => {
+  sendMessageStream: (request: SendMessageRequest, onEvent: (ev: ChatStreamEvent) => void) => {
     const channel = new Channel<ChatStreamEvent>();
     channel.onmessage = onEvent;
     return invoke<string>('send_message_stream', { request, onEvent: channel });
@@ -315,10 +318,7 @@ export const api = {
 
   getCudaPackStatus: () => invoke<CudaPackStatus>('get_cuda_pack_status'),
 
-  downloadCudaPack: (
-    spec: CudaPackSpec | null,
-    onProgress: (ev: CudaDownloadProgress) => void,
-  ) => {
+  downloadCudaPack: (spec: CudaPackSpec | null, onProgress: (ev: CudaDownloadProgress) => void) => {
     const channel = new Channel<CudaDownloadProgress>();
     channel.onmessage = onProgress;
     return invoke<CudaPackStatus>('download_cuda_pack', { spec, onProgress: channel });
@@ -374,11 +374,49 @@ export const api = {
     });
   },
 
-  cancelDownload: (downloadId: string) =>
-    invoke<boolean>('cancel_download', { downloadId }),
+  searchHfModels: (options?: {
+    query?: string | null;
+    sort?: HfSortOption | null;
+    limit?: number | null;
+    hfToken?: string | null;
+    hfMirror?: string | null;
+  }) =>
+    invoke<HfModelSummary[]>('search_hf_models', {
+      query: options?.query ?? null,
+      sort: options?.sort ?? null,
+      limit: options?.limit ?? null,
+      hfToken: options?.hfToken ?? null,
+      hfMirror: options?.hfMirror ?? null,
+    }),
 
-  listPartialDownloads: () =>
-    invoke<PartialDownloadInfo[]>('list_partial_downloads'),
+  inspectHfRepo: (
+    repoInput: string,
+    options?: { hfToken?: string | null; hfMirror?: string | null },
+  ) =>
+    invoke<HfRepoInspection>('inspect_hf_repo', {
+      repoInput,
+      hfToken: options?.hfToken ?? null,
+      hfMirror: options?.hfMirror ?? null,
+    }),
+
+  downloadHfModel: (
+    request: DownloadHfModelRequest,
+    onProgress: (ev: DownloadProgressEvent) => void,
+    options?: { hfToken?: string | null; hfMirror?: string | null },
+  ) => {
+    const channel = new Channel<DownloadProgressEvent>();
+    channel.onmessage = onProgress;
+    return invoke<ModelProfile>('download_hf_model', {
+      request,
+      onProgress: channel,
+      hfToken: options?.hfToken ?? null,
+      hfMirror: options?.hfMirror ?? null,
+    });
+  },
+
+  cancelDownload: (downloadId: string) => invoke<boolean>('cancel_download', { downloadId }),
+
+  listPartialDownloads: () => invoke<PartialDownloadInfo[]>('list_partial_downloads'),
 
   cleanupPartialDownloads: (filename?: string | null) =>
     invoke<CleanupPartialDownloadsResult>('cleanup_partial_downloads', {
@@ -415,10 +453,7 @@ export const api = {
   stopLocalModel: () => invoke<SidecarStatus>('stop_local_model'),
 
   getSidecarStatus: (binaryOverride?: string | null) =>
-    invoke<SidecarStatus>(
-      'get_sidecar_status',
-      binaryOverride ? { binaryOverride } : {},
-    ),
+    invoke<SidecarStatus>('get_sidecar_status', binaryOverride ? { binaryOverride } : {}),
 
   exportFinetuneDataset: (request: {
     format: 'share_gpt' | 'chat_ml';
@@ -427,8 +462,7 @@ export const api = {
     defaultSystemPrompt?: string | null;
   }) => invoke<ExportDatasetResult>('export_finetune_dataset', { request }),
 
-  defaultExportPath: (format: string) =>
-    invoke<string>('default_export_path', { format }),
+  defaultExportPath: (format: string) => invoke<string>('default_export_path', { format }),
 
   // Local Persian TTS
   getTtsStatus: (binaryOverride?: string | null) =>
@@ -498,8 +532,7 @@ export const api = {
     });
   },
 
-  removeSttModel: (modelId: string) =>
-    invoke<void>('remove_stt_model', { modelId }),
+  removeSttModel: (modelId: string) => invoke<void>('remove_stt_model', { modelId }),
 
   transcribeAudioWav: (request: {
     wavBase64: string;
@@ -543,8 +576,7 @@ export const api = {
     });
   },
 
-  removeImageModel: (modelId: string) =>
-    invoke<void>('remove_image_model', { modelId }),
+  removeImageModel: (modelId: string) => invoke<void>('remove_image_model', { modelId }),
 
   generateImage: (
     request: GenerateImageRequest,
@@ -567,8 +599,7 @@ export const api = {
   readGeneratedImageDataUrl: (imageId: string) =>
     invoke<string>('read_generated_image_data_url', { imageId }),
 
-  deleteGeneratedImage: (imageId: string) =>
-    invoke<void>('delete_generated_image', { imageId }),
+  deleteGeneratedImage: (imageId: string) => invoke<void>('delete_generated_image', { imageId }),
 
   exportGeneratedImage: (imageId: string, outputPath: string) =>
     invoke<string>('export_generated_image', { imageId, outputPath }),
@@ -587,8 +618,7 @@ export const api = {
     }),
 
   // Zero-Embedding Local Document & Folder Knowledge Base (Persian FTS5 BM25)
-  listKnowledgeCollections: () =>
-    invoke<KnowledgeCollection[]>('list_knowledge_collections'),
+  listKnowledgeCollections: () => invoke<KnowledgeCollection[]>('list_knowledge_collections'),
 
   createKnowledgeCollection: (
     name: string,
@@ -601,19 +631,14 @@ export const api = {
       sourceFolder: sourceFolder ?? null,
     }),
 
-  renameKnowledgeCollection: (
-    id: string,
-    name: string,
-    description?: string | null,
-  ) =>
+  renameKnowledgeCollection: (id: string, name: string, description?: string | null) =>
     invoke<KnowledgeCollection>('rename_knowledge_collection', {
       id,
       name,
       description: description ?? null,
     }),
 
-  deleteKnowledgeCollection: (id: string) =>
-    invoke<void>('delete_knowledge_collection', { id }),
+  deleteKnowledgeCollection: (id: string) => invoke<void>('delete_knowledge_collection', { id }),
 
   listKnowledgeDocuments: (collectionId: string) =>
     invoke<KnowledgeDocument[]>('list_knowledge_documents', { collectionId }),
@@ -643,29 +668,51 @@ export const api = {
       collectionId,
     }),
 
-  searchKnowledge: (
-    query: string,
-    collectionId?: string | null,
-    limit = 20,
-  ) =>
+  searchKnowledge: (query: string, collectionId?: string | null, limit = 20) =>
     invoke<KnowledgeSearchHit[]>('search_knowledge', {
       query,
       collectionId: collectionId ?? null,
       limit,
     }),
 
-  setConversationKnowledgeCollection: (
-    conversationId: string,
-    collectionId: string | null,
-  ) =>
+  setConversationKnowledgeCollection: (conversationId: string, collectionId: string | null) =>
     invoke<Conversation>('set_conversation_knowledge_collection', {
       conversationId,
       collectionId,
     }),
 
+  extractChatDocument: (params: {
+    fileName: string;
+    bytesBase64: string;
+    conversationId?: string | null;
+    ephemeralCollectionId?: string | null;
+    ctxLimit?: number | null;
+    existingInlineTokens?: number | null;
+  }) =>
+    invoke<ChatDocumentAttachmentResult>('extract_chat_document', {
+      fileName: params.fileName,
+      bytesBase64: params.bytesBase64,
+      conversationId: params.conversationId ?? null,
+      ephemeralCollectionId: params.ephemeralCollectionId ?? null,
+      ctxLimit: params.ctxLimit ?? null,
+      existingInlineTokens: params.existingInlineTokens ?? null,
+    }),
+
+  removeChatDocument: (documentId: string) => invoke<void>('remove_chat_document', { documentId }),
+
+  listConversationEphemeralDocuments: (conversationId: string) =>
+    invoke<KnowledgeDocument[]>('list_conversation_ephemeral_documents', {
+      conversationId,
+    }),
+
+  bindEphemeralKnowledgeCollection: (collectionId: string, conversationId: string) =>
+    invoke<void>('bind_ephemeral_knowledge_collection', {
+      collectionId,
+      conversationId,
+    }),
+
   // Model Context Protocol (MCP) Tool Servers & Explicit User Approval
-  listMcpServers: () =>
-    invoke<[McpServerConfig[], McpServerRuntimeState[]]>('list_mcp_servers'),
+  listMcpServers: () => invoke<[McpServerConfig[], McpServerRuntimeState[]]>('list_mcp_servers'),
 
   saveMcpServer: (request: {
     id?: string | null;
@@ -688,16 +735,11 @@ export const api = {
   connectMcpServer: (serverId: string) =>
     invoke<McpServerRuntimeState>('connect_mcp_server', { serverId }),
 
-  disconnectMcpServer: (serverId: string) =>
-    invoke<void>('disconnect_mcp_server', { serverId }),
+  disconnectMcpServer: (serverId: string) => invoke<void>('disconnect_mcp_server', { serverId }),
 
   listConnectedMcpTools: () => invoke<McpToolSpec[]>('list_connected_mcp_tools'),
 
-  callMcpTool: (
-    serverId: string,
-    toolName: string,
-    args: Record<string, unknown>,
-  ) =>
+  callMcpTool: (serverId: string, toolName: string, args: Record<string, unknown>) =>
     invoke<McpToolCallResult>('call_mcp_tool', {
       serverId,
       toolName,
@@ -746,8 +788,7 @@ export const api = {
   // Settings & Remote Provider
   getAllSettings: () => invoke<Record<string, unknown>>('get_all_settings'),
 
-  setSetting: (key: string, value: unknown) =>
-    invoke<void>('set_setting', { key, value }),
+  setSetting: (key: string, value: unknown) => invoke<void>('set_setting', { key, value }),
 
   getAppDataDir: () => invoke<string>('get_app_data_dir'),
 
@@ -758,8 +799,7 @@ export const api = {
 
   resetAllSettings: () => invoke<void>('reset_all_settings'),
 
-  backupDatabase: (outputPath: string) =>
-    invoke<string>('backup_database', { outputPath }),
+  backupDatabase: (outputPath: string) => invoke<string>('backup_database', { outputPath }),
 
   exportFullBackupJson: (outputPath: string) =>
     invoke<FullBackupExportResult>('export_full_backup_json', { outputPath }),
@@ -767,8 +807,14 @@ export const api = {
   importFullBackupJson: (inputPath: string) =>
     invoke<FullBackupImportResult>('import_full_backup_json', { inputPath }),
 
-  getActiveBackgroundWork: () =>
-    invoke<ActiveBackgroundWork>('get_active_background_work'),
+  getActiveBackgroundWork: () => invoke<ActiveBackgroundWork>('get_active_background_work'),
+
+  listRemoteProviders: () => invoke<RemoteProviderProfile[]>('list_remote_providers'),
+
+  saveRemoteProvider: (request: SaveRemoteProviderRequest) =>
+    invoke<RemoteProviderProfile>('save_remote_provider', { request }),
+
+  deleteRemoteProvider: (id: string) => invoke<void>('delete_remote_provider', { id }),
 
   testRemoteProvider: (config: RemoteProviderConfig) =>
     invoke<[{ ok: boolean; providerId: string; detail: string }, { id: string }[]]>(

@@ -1,11 +1,7 @@
 import { create } from 'zustand';
 
 import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
-import type {
-  McpServerConfig,
-  McpServerRuntimeState,
-  McpToolSpec,
-} from '@/lib/types';
+import type { McpServerConfig, McpServerRuntimeState, McpToolSpec } from '@/lib/types';
 
 import { notify, notifyErrorPayload } from './notificationStore';
 import { useSettingsStore } from './settingsStore';
@@ -162,14 +158,13 @@ export const useMcpStore = create<McpState>((set, get) => ({
         updatedAt: now,
       };
       set((s) => ({
-        servers: [
-          ...s.servers.filter((x) => x.id !== created.id),
-          created,
-        ],
+        servers: [...s.servers.filter((x) => x.id !== created.id), created],
       }));
       notify({
         tone: 'success',
-        message: isEn ? `Saved MCP server "${created.name}".` : `سرور MCP «${created.name}» ذخیره شد.`,
+        message: isEn
+          ? `Saved MCP server "${created.name}".`
+          : `سرور MCP «${created.name}» ذخیره شد.`,
       });
       return created;
     }
@@ -217,7 +212,9 @@ export const useMcpStore = create<McpState>((set, get) => ({
             { command?: string; args?: string[]; url?: string; env?: Record<string, string> }
           >;
         };
-        const map = parsed.mcpServers ?? (parsed as Record<string, { command?: string; args?: string[]; url?: string }>);
+        const map =
+          parsed.mcpServers ??
+          (parsed as Record<string, { command?: string; args?: string[]; url?: string }>);
         const now = new Date().toISOString();
         const added: McpServerConfig[] = [];
         for (const [name, cfg] of Object.entries(map)) {
@@ -371,12 +368,8 @@ export const useMcpStore = create<McpState>((set, get) => ({
 
   clearApprovalsForConversation: (conversationId) =>
     set((s) => {
-      const next = s.pendingApprovals.filter(
-        (a) => a.conversationId !== conversationId,
-      );
-      return next.length === s.pendingApprovals.length
-        ? s
-        : { pendingApprovals: next };
+      const next = s.pendingApprovals.filter((a) => a.conversationId !== conversationId);
+      return next.length === s.pendingApprovals.length ? s : { pendingApprovals: next };
     }),
 
   recordToolResult: (entry) =>

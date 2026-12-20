@@ -3,21 +3,18 @@ import { create } from 'zustand';
 import { ttsAudioQueue } from '@/lib/audioQueue';
 import { getDict, type Locale } from '@/lib/i18n';
 import { normalizePersianInput } from '@/lib/persian';
-import {
-  api,
-  extractErrorPayload,
-  isTauriRuntime,
-  pickMarkdownSavePath,
-} from '@/lib/tauri';
+import { api, extractErrorPayload, isTauriRuntime, pickMarkdownSavePath } from '@/lib/tauri';
 import type {
   ChatStreamEvent,
   Conversation,
+  EphemeralChatDocument,
   ErrorPayload,
   GenerationOverrides,
   ImageAttachmentInput,
   Message,
   MessageAttachment,
   SearchHit,
+  SendMessageRequest,
 } from '@/lib/types';
 
 import { useAssistantStore } from './assistantStore';
@@ -77,12 +74,9 @@ function readExtendedSettings(): ExtendedSettingsSnapshot {
   const s = useSettingsStore.getState() as unknown as Partial<ExtendedSettingsSnapshot>;
   return {
     locale: s.locale === 'en' ? 'en' : 'fa',
-    confirmBeforeDelete:
-      typeof s.confirmBeforeDelete === 'boolean' ? s.confirmBeforeDelete : true,
+    confirmBeforeDelete: typeof s.confirmBeforeDelete === 'boolean' ? s.confirmBeforeDelete : true,
     notifyOnGenerationComplete:
-      typeof s.notifyOnGenerationComplete === 'boolean'
-        ? s.notifyOnGenerationComplete
-        : true,
+      typeof s.notifyOnGenerationComplete === 'boolean' ? s.notifyOnGenerationComplete : true,
     defaultSystemPrompt:
       typeof s.defaultSystemPrompt === 'string' ? s.defaultSystemPrompt : undefined,
     defaultTemperature:
@@ -103,8 +97,7 @@ function readExtendedSettings(): ExtendedSettingsSnapshot {
       s.defaultMaxTokens > 0
         ? Math.floor(s.defaultMaxTokens)
         : null,
-    piperBinaryOverride:
-      typeof s.piperBinaryOverride === 'string' ? s.piperBinaryOverride : '',
+    piperBinaryOverride: typeof s.piperBinaryOverride === 'string' ? s.piperBinaryOverride : '',
   };
 }
 
@@ -134,6 +127,61 @@ function buildGenerationOverrides(): GenerationOverrides {
     overrides.maxTokens = ext.defaultMaxTokens;
   }
   return overrides;
+}
+
+function captureStreamDispatchContext() {
+  const settings = useSettingsStore.getState();
+  const modelStore = useModelStore.getState();
+  const ttsStore = useTtsStore.getState();
+  const mcpStore = useMcpStore.getState();
+  const assistantStore = useAssistantStore.getState();
+  const activeAssistant = assistantStore.getActiveAssistant();
+  const generationOverrides = buildGenerationOverrides();
+  return {
+    settings,
+    ttsStore,
+    mcpStore,
+    assistantStore,
+    activeAssistant,
+    generationOverrides,
+    modelProfileId: activeAssistant?.modelProfileId ?? modelStore.sidecar?.modelProfileId ?? null,
+  };
+}
+
+function buildStreamDispatchOptions(
+  turn: Pick<
+    SendMessageRequest,
+    'conversationId' | 'content' | 'images' | 'parentId' | 'branchFromRoot' | 'regenerate'
+  >,
+  ctx = captureStreamDispatchContext(),
+): SendMessageRequest {
+  const {
+    settings,
+    ttsStore,
+    mcpStore,
+    assistantStore,
+    activeAssistant,
+    generationOverrides,
+    modelProfileId,
+  } = ctx;
+  return {
+    ...turn,
+    modelProfileId,
+    remoteProvider: settings.useRemoteProvider ? settings.remoteProvider : null,
+    autoSpeak: ttsStore.autoSpeak,
+    ttsVoiceId: ttsStore.selectedVoiceId,
+    ttsSpeed: ttsStore.speed,
+    piperBinaryOverride: settings.piperBinaryOverride || null,
+    enableMcpTools: mcpStore.mcpEnabledInChat,
+    allowedMcpServerIds:
+      activeAssistant && activeAssistant.allowedMcpServers.length > 0
+        ? activeAssistant.allowedMcpServers
+        : null,
+    webSearch: assistantStore.webSearchEnabled,
+    webSearchConfig: assistantStore.webSearchEnabled ? assistantStore.webSearchConfig : null,
+    locale: settings.locale,
+    ...generationOverrides,
+  };
 }
 
 function loadPersistedDrafts(): Record<string, string> {
@@ -209,9 +257,9 @@ function sortConversations(list: Conversation[]): Conversation[] {
 }
 
 function sanitizeMarkdownFilename(title: string): string {
-  const cleaned = title
-    .trim()
-    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '-')
+  const cleaned = Array.from(title.trim(), (ch) => (ch.charCodeAt(0) <= 0x1f ? '-' : ch))
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
@@ -336,6 +384,56 @@ function nextPreviewId(prefix: string): string {
   return `${prefix}-${Date.now()}-${previewIdCounter}`;
 }
 
+interface PreviewAssistantPlaceholderOptions {
+  id?: string;
+  conversationId: string;
+  parentId: string | null;
+  now: string;
+  siblingIds?: string[];
+  siblingIndex?: number;
+  citations?: Message['citations'];
+}
+
+function createPreviewAssistantPlaceholder(options: PreviewAssistantPlaceholderOptions): Message {
+  const id = options.id ?? nextPreviewId('a');
+  return {
+    id,
+    conversationId: options.conversationId,
+    parentId: options.parentId,
+    role: 'assistant',
+    content: '',
+    modelId: 'preview-mode',
+    starred: false,
+    edited: false,
+    tokenCount: 0,
+    tokensPerSec: 0,
+    createdAt: options.now,
+    updatedAt: options.now,
+    siblingIds: options.siblingIds ?? [id],
+    siblingIndex: options.siblingIndex ?? 0,
+    ...(options.citations !== undefined ? { citations: options.citations } : {}),
+  };
+}
+
+function savePreviewBranchSnapshot(
+  conversationId: string,
+  list: readonly Message[],
+  targetMessageId: string,
+  siblingIds: string[],
+): void {
+  let branchMap = previewBranchStore.get(conversationId);
+  if (!branchMap) {
+    branchMap = new Map<string, Message[]>();
+    previewBranchStore.set(conversationId, branchMap);
+  }
+  const updatedBranch = list.map((m) =>
+    m.id === targetMessageId
+      ? { ...m, siblingIds, siblingIndex: siblingIds.indexOf(targetMessageId) }
+      : m,
+  );
+  branchMap.set(targetMessageId, updatedBranch);
+}
+
 function touchMessagesLru(convId: string): void {
   const existingIdx = messagesLruOrder.indexOf(convId);
   if (existingIdx >= 0) {
@@ -402,6 +500,9 @@ export interface ChatStore {
   interruptedMessageIds: Record<string, true>;
   pendingImages: PendingImageAttachment[];
   pendingKnowledgeCollectionId: string | null;
+  ephemeralDocsByConv: Record<string, EphemeralChatDocument[]>;
+  pendingEphemeralDocs: EphemeralChatDocument[];
+  pendingEphemeralCollectionId: string | null;
   attachmentDataUrls: Record<string, string>;
   lastError: ErrorPayload | null;
 
@@ -423,10 +524,7 @@ export interface ChatStore {
     conversationId: string | null,
     collectionId: string | null,
   ) => Promise<void>;
-  deleteConversation: (
-    conversationId: string,
-    options?: { immediate?: boolean },
-  ) => Promise<void>;
+  deleteConversation: (conversationId: string, options?: { immediate?: boolean }) => Promise<void>;
   softDeleteConversation: (conversationId: string) => void;
   undoDeleteConversation: (conversationId: string) => void;
   deleteMessage: (messageId: string) => Promise<void>;
@@ -438,6 +536,9 @@ export interface ChatStore {
   enqueuePendingImage: (image: Omit<PendingImageAttachment, 'id'>) => boolean;
   removePendingImage: (id: string) => void;
   clearPendingImages: () => void;
+  addEphemeralDocument: (conversationId: string | null, doc: EphemeralChatDocument) => void;
+  removeEphemeralDocument: (conversationId: string | null, documentId: string) => Promise<void>;
+  loadConversationEphemeralDocuments: (conversationId: string) => Promise<void>;
   ensureAttachmentDataUrl: (attachmentId: string) => Promise<string | null>;
   sendMessage: (content: string, images?: PendingImageAttachment[]) => Promise<void>;
   regenerateReply: (parentUserMessageId: string) => Promise<void>;
@@ -469,9 +570,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     }));
   };
 
-  const fetchConversationMessages = async (
-    conversationId: string,
-  ): Promise<Message[] | null> => {
+  const fetchConversationMessages = async (conversationId: string): Promise<Message[] | null> => {
     if (!isTauriRuntime()) {
       touchMessagesLru(conversationId);
       return get().messagesByConv[conversationId] ?? [];
@@ -558,18 +657,15 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     // Preserve partial streamed text (from Rust ErrorPayload.partialContent or buffered streamStore)
     const partialText =
-      (meta?.partialContent && meta.partialContent.length > 0
-        ? meta.partialContent
-        : snap?.text) ?? '';
+      (meta?.partialContent && meta.partialContent.length > 0 ? meta.partialContent : snap?.text) ??
+      '';
     const targetMsgId = meta?.messageId ?? snap?.messageId ?? null;
 
     let parentUserMessageId: string | null = meta?.fallbackParentUserId ?? null;
     let preservedMsgId: string | null = null;
 
     const existingList = get().messagesByConv[convId] ?? [];
-    const targetMsg = targetMsgId
-      ? existingList.find((m) => m.id === targetMsgId)
-      : undefined;
+    const targetMsg = targetMsgId ? existingList.find((m) => m.id === targetMsgId) : undefined;
 
     if (targetMsg?.parentId) {
       parentUserMessageId = targetMsg.parentId;
@@ -617,9 +713,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           failedMessageId: preservedMsgId,
           parentUserMessageId,
           retryContent:
-            !parentUserMessageId && meta?.retryContent !== undefined
-              ? meta.retryContent
-              : null,
+            !parentUserMessageId && meta?.retryContent !== undefined ? meta.retryContent : null,
           retryImages:
             !parentUserMessageId && meta?.retryImages && meta.retryImages.length > 0
               ? meta.retryImages
@@ -782,9 +876,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
           } else {
             bumpFetchSeq(ev.conversationId);
             const list = get().messagesByConv[ev.conversationId] ?? [];
-            const updated = ev.message.content.trim().length === 0 && ev.cancelled
-              ? list.filter((m) => m.id !== ev.message.id)
-              : list.map((m) => (m.id === ev.message.id ? ev.message : m));
+            const updated =
+              ev.message.content.trim().length === 0 && ev.cancelled
+                ? list.filter((m) => m.id !== ev.message.id)
+                : list.map((m) => (m.id === ev.message.id ? ev.message : m));
             commitMessages(ev.conversationId, updated);
           }
           void get().refreshConversations();
@@ -835,8 +930,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const snap = useStreamStore.getState().finishStream(convId);
         const finalText = snap?.text ?? '';
         const tokenCount = estimateTokenCount(finalText);
-        const tokensPerSec =
-          snap && snap.estTokensPerSec > 0 ? snap.estTokensPerSec : 42.5;
+        const tokensPerSec = snap && snap.estTokensPerSec > 0 ? snap.estTokensPerSec : 42.5;
         const updatedAt = new Date().toISOString();
 
         if (cancelled && finalText.trim().length > 0) {
@@ -945,10 +1039,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
       if (hadError) {
         delete nextErrors[conversationId];
       }
-      if (!hadDraft && !hadError) return s;
+      const nextEph = { ...s.ephemeralDocsByConv };
+      const hadEph = conversationId in nextEph;
+      if (hadEph) {
+        delete nextEph[conversationId];
+      }
+      if (!hadDraft && !hadError && !hadEph) return s;
       return {
         draftsByConv: hadDraft ? nextDrafts : s.draftsByConv,
         errorByConv: hadError ? nextErrors : s.errorByConv,
+        ephemeralDocsByConv: hadEph ? nextEph : s.ephemeralDocsByConv,
       };
     });
   };
@@ -1011,6 +1111,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
     interruptedMessageIds: {},
     pendingImages: [],
     pendingKnowledgeCollectionId: null,
+    ephemeralDocsByConv: {},
+    pendingEphemeralDocs: [],
+    pendingEphemeralCollectionId: null,
     attachmentDataUrls: {},
     lastError: null,
 
@@ -1024,25 +1127,38 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const sorted = sortConversations(conversations);
         set({ conversations: sorted });
 
-        if (!get().activeConversationId) {
+        const currentActiveId = get().activeConversationId;
+        if (!currentActiveId) {
           const firstActive = sorted.find((c) => !c.archived);
           if (firstActive) {
             await get().selectConversation(firstActive.id);
           }
+        } else {
+          await get().loadConversationEphemeralDocuments(currentActiveId);
         }
 
-        // Reconcile any backend generations that survived a WebView reload (#65 #12)
+        // Reconcile any backend generations that survived a WebView reload
         if (activeGenIds.length > 0) {
           const streamStore = useStreamStore.getState();
-          for (const cid of activeGenIds) {
-            if (!streamStore.isStreaming(cid)) {
-              const msgs = await fetchConversationMessages(cid);
-              const tail = msgs && msgs.length > 0 ? msgs[msgs.length - 1] : null;
-              if (tail && tail.role === 'assistant') {
-                streamStore.startStream(cid, tail.id);
-                if (tail.content) {
-                  streamStore.appendDelta(cid, tail.id, tail.content);
-                }
+          const candidates = Array.from(new Set(activeGenIds)).filter(
+            (cid) => !streamStore.isStreaming(cid),
+          );
+          const cachedMessages = get().messagesByConv;
+          const reconciled = await Promise.all(
+            candidates.map(async (cid) => {
+              const existing = cachedMessages[cid];
+              const msgs =
+                existing && existing.length > 0 ? existing : await fetchConversationMessages(cid);
+              return [cid, msgs] as const;
+            }),
+          );
+          for (const [cid, msgs] of reconciled) {
+            if (streamStore.isStreaming(cid)) continue;
+            const tail = msgs && msgs.length > 0 ? msgs[msgs.length - 1] : null;
+            if (tail && tail.role === 'assistant') {
+              streamStore.startStream(cid, tail.id);
+              if (tail.content) {
+                streamStore.appendDelta(cid, tail.id, tail.content);
               }
             }
           }
@@ -1062,7 +1178,19 @@ export const useChatStore = create<ChatStore>((set, get) => {
     },
 
     createNewChat: async () => {
-      set({ activeConversationId: null, lastError: null, highlightedMessageId: null });
+      const prevPending = get().pendingEphemeralDocs;
+      set({
+        activeConversationId: null,
+        lastError: null,
+        highlightedMessageId: null,
+        pendingEphemeralDocs: [],
+        pendingEphemeralCollectionId: null,
+      });
+      if (isTauriRuntime() && prevPending.length > 0) {
+        for (const doc of prevPending) {
+          void api.removeChatDocument(doc.id).catch(() => {});
+        }
+      }
       return null;
     },
 
@@ -1070,7 +1198,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
       set({ activeConversationId: conversationId, lastError: null });
       touchMessagesLru(conversationId);
       if (!isTauriRuntime()) return;
-      await fetchConversationMessages(conversationId);
+      await Promise.all([
+        fetchConversationMessages(conversationId),
+        get().loadConversationEphemeralDocuments(conversationId),
+      ]);
     },
 
     setHighlightedMessage: (messageId, autoClearMs = SEARCH_HIGHLIGHT_MS) => {
@@ -1082,9 +1213,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       if (messageId && autoClearMs > 0) {
         highlightClearTimer = setTimeout(() => {
           highlightClearTimer = null;
-          set((s) =>
-            s.highlightedMessageId === messageId ? { highlightedMessageId: null } : s,
-          );
+          set((s) => (s.highlightedMessageId === messageId ? { highlightedMessageId: null } : s));
         }, autoClearMs);
       }
     },
@@ -1098,13 +1227,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
       });
 
       const isTitleOnlyHit = hit.messageId.startsWith('title-');
-      let msgs = await fetchConversationMessages(hit.conversationId);
+      let [msgs] = await Promise.all([
+        fetchConversationMessages(hit.conversationId),
+        get().loadConversationEphemeralDocuments(hit.conversationId),
+      ]);
       if (!msgs) {
         msgs = get().messagesByConv[hit.conversationId] ?? [];
       }
 
       if (!isTitleOnlyHit) {
-        // If matched message lives on an inactive sibling branch, switch directly into it (#65 #11)
+        // If matched message lives on an inactive sibling branch, switch directly into it
         const onActiveBranch = msgs.some((m) => m.id === hit.messageId);
         if (!onActiveBranch) {
           await get().switchBranch(hit.conversationId, hit.messageId);
@@ -1135,9 +1267,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
       set((s) => ({
         conversations: sortConversations(
-          s.conversations.map((c) =>
-            c.id === conversationId ? { ...c, pinned: nextPinned } : c,
-          ),
+          s.conversations.map((c) => (c.id === conversationId ? { ...c, pinned: nextPinned } : c)),
         ),
       }));
 
@@ -1282,10 +1412,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       }
       try {
         if (isTauriRuntime()) {
-          const updated = await api.setConversationKnowledgeCollection(
-            conversationId,
-            normalized,
-          );
+          const updated = await api.setConversationKnowledgeCollection(conversationId, normalized);
           set((s) => ({
             conversations: sortConversations(
               s.conversations.map((c) => (c.id === conversationId ? updated : c)),
@@ -1336,9 +1463,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         delete nextMsgs[conversationId];
         const nextActive =
           s.activeConversationId === conversationId
-            ? (nextConvs.find((c) => c.archived === s.showArchived)?.id ??
-              nextConvs[0]?.id ??
-              null)
+            ? (nextConvs.find((c) => c.archived === s.showArchived)?.id ?? nextConvs[0]?.id ?? null)
             : s.activeConversationId;
         return {
           conversations: nextConvs,
@@ -1402,15 +1527,11 @@ export const useChatStore = create<ChatStore>((set, get) => {
           ]),
           messagesByConv: pruneMessagesByConv(
             { ...s.messagesByConv, [conversationId]: pending.messages },
-            pending.prevActiveId === conversationId
-              ? conversationId
-              : s.activeConversationId,
+            pending.prevActiveId === conversationId ? conversationId : s.activeConversationId,
           ),
           draftsByConv: nextDrafts,
           activeConversationId:
-            pending.prevActiveId === conversationId
-              ? conversationId
-              : s.activeConversationId,
+            pending.prevActiveId === conversationId ? conversationId : s.activeConversationId,
         };
       });
 
@@ -1519,23 +1640,28 @@ export const useChatStore = create<ChatStore>((set, get) => {
         }
         previewBranchStore.delete(conversationId);
         bumpFetchSeq(conversationId);
-        set((s) => ({
-          messagesByConv: {
-            ...s.messagesByConv,
-            [conversationId]: [],
-          },
-          conversations: s.conversations.map((c) =>
-            c.id === conversationId
-              ? {
-                  ...c,
-                  messageCount: 0,
-                  starredCount: 0,
-                  activeLeafId: null,
-                  updatedAt: new Date().toISOString(),
-                }
-              : c,
-          ),
-        }));
+        set((s) => {
+          const nextEph = { ...s.ephemeralDocsByConv };
+          delete nextEph[conversationId];
+          return {
+            messagesByConv: {
+              ...s.messagesByConv,
+              [conversationId]: [],
+            },
+            ephemeralDocsByConv: nextEph,
+            conversations: s.conversations.map((c) =>
+              c.id === conversationId
+                ? {
+                    ...c,
+                    messageCount: 0,
+                    starredCount: 0,
+                    activeLeafId: null,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : c,
+            ),
+          };
+        });
         if (isTauriRuntime()) {
           await get().refreshConversations();
         }
@@ -1565,10 +1691,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         if (isTauriRuntime()) {
           const outputPath = await pickMarkdownSavePath(filename);
           if (!outputPath) return null;
-          const savedPath = await api.exportConversationMarkdown(
-            conversationId,
-            outputPath,
-          );
+          const savedPath = await api.exportConversationMarkdown(conversationId, outputPath);
           notify({
             title: dict.exportMarkdown,
             message:
@@ -1588,9 +1711,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         notify({
           title: dict.exportMarkdown,
           message:
-            ext.locale === 'fa'
-              ? `فایل «${filename}» دانلود شد.`
-              : `Downloaded “${filename}”.`,
+            ext.locale === 'fa' ? `فایل «${filename}» دانلود شد.` : `Downloaded “${filename}”.`,
           tone: 'success',
           category: 'chat',
           dedupeKey: `export-md-${conversationId}`,
@@ -1650,6 +1771,85 @@ export const useChatStore = create<ChatStore>((set, get) => {
       set({ pendingImages: [] });
     },
 
+    addEphemeralDocument: (conversationId, doc) => {
+      if (!conversationId) {
+        set((s) => ({
+          pendingEphemeralCollectionId: doc.collectionId,
+          pendingEphemeralDocs: [...s.pendingEphemeralDocs.filter((d) => d.id !== doc.id), doc],
+        }));
+        return;
+      }
+      set((s) => {
+        const existing = s.ephemeralDocsByConv[conversationId] ?? [];
+        return {
+          ephemeralDocsByConv: {
+            ...s.ephemeralDocsByConv,
+            [conversationId]: [...existing.filter((d) => d.id !== doc.id), doc],
+          },
+        };
+      });
+    },
+
+    removeEphemeralDocument: async (conversationId, documentId) => {
+      if (isTauriRuntime()) {
+        try {
+          await api.removeChatDocument(documentId);
+        } catch (err) {
+          notifyErrorPayload(extractErrorPayload(err), { category: 'chat' });
+          return;
+        }
+      }
+      if (!conversationId) {
+        set((s) => {
+          const next = s.pendingEphemeralDocs.filter((d) => d.id !== documentId);
+          return {
+            pendingEphemeralDocs: next,
+            pendingEphemeralCollectionId: next.length === 0 ? null : s.pendingEphemeralCollectionId,
+          };
+        });
+        return;
+      }
+      set((s) => {
+        const next = (s.ephemeralDocsByConv[conversationId] ?? []).filter(
+          (d) => d.id !== documentId,
+        );
+        const nextMap = { ...s.ephemeralDocsByConv };
+        if (next.length === 0) {
+          delete nextMap[conversationId];
+        } else {
+          nextMap[conversationId] = next;
+        }
+        return { ephemeralDocsByConv: nextMap };
+      });
+    },
+
+    loadConversationEphemeralDocuments: async (conversationId) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const docs = await api.listConversationEphemeralDocuments(conversationId);
+        const mapped: EphemeralChatDocument[] = docs.map((d) => ({
+          id: d.id,
+          collectionId: d.collectionId,
+          fileName: d.fileName,
+          fileKind: d.fileKind,
+          sizeBytes: d.sizeBytes,
+          charCount: d.charCount,
+          sectionCount: d.sectionCount,
+        }));
+        set((s) => {
+          const nextMap = { ...s.ephemeralDocsByConv };
+          if (mapped.length === 0) {
+            delete nextMap[conversationId];
+          } else {
+            nextMap[conversationId] = mapped;
+          }
+          return { ephemeralDocsByConv: nextMap };
+        });
+      } catch {
+        // Non-fatal
+      }
+    },
+
     ensureAttachmentDataUrl: async (attachmentId) => {
       const cached = get().attachmentDataUrls[attachmentId];
       if (cached) return cached;
@@ -1706,10 +1906,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
             conversations: sortConversations([conv, ...s.conversations]),
             activeConversationId: convId,
             pendingKnowledgeCollectionId: null,
-            messagesByConv: pruneMessagesByConv(
-              { ...s.messagesByConv, [convId!]: [] },
-              convId,
-            ),
+            ephemeralDocsByConv:
+              s.pendingEphemeralDocs.length > 0
+                ? {
+                    ...s.ephemeralDocsByConv,
+                    [convId!]: s.pendingEphemeralDocs,
+                  }
+                : s.ephemeralDocsByConv,
+            pendingEphemeralDocs: [],
+            pendingEphemeralCollectionId: null,
+            messagesByConv: pruneMessagesByConv({ ...s.messagesByConv, [convId!]: [] }, convId),
           }));
         }
 
@@ -1749,16 +1955,27 @@ export const useChatStore = create<ChatStore>((set, get) => {
         userMsg.siblingIds = [userMsg.id];
 
         const activeConvForPreview = get().conversations.find((c) => c.id === convId);
-        let previewCitations: Message['citations'] = undefined;
+        let previewCitations: Message['citations'];
         if (activeConvForPreview?.knowledgeCollectionId) {
           const { previewBuildCitations } = await import('@/stores/knowledgeStore');
-          const built = previewBuildCitations(
-            activeConvForPreview.knowledgeCollectionId,
-            content,
-          );
+          const built = previewBuildCitations(activeConvForPreview.knowledgeCollectionId, content);
           if (built.length > 0) {
             previewCitations = built;
           }
+        }
+        const previewEphDocs = get().ephemeralDocsByConv[convId] ?? [];
+        if (previewEphDocs.length > 0) {
+          const ephCites = previewEphDocs.map((doc) => ({
+            documentId: doc.id,
+            fileName: doc.fileName,
+            relativePath: doc.fileName,
+            heading: doc.fileKind === 'pdf' ? 'Page 1' : 'Section 1',
+            excerpt:
+              content.trim().slice(0, 140) ||
+              `${doc.fileName} (${doc.sectionCount} sections indexed via FTS5 BM25)`,
+            mode: 'bm25',
+          }));
+          previewCitations = [...(previewCitations ?? []), ...ephCites];
         }
         const assistantState = useAssistantStore.getState();
         if (assistantState.webSearchEnabled) {
@@ -1776,24 +1993,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
           previewCitations = [...(previewCitations ?? []), ...webCites];
         }
 
-        const assistantMsg: Message = {
-          id: nextPreviewId('a'),
+        const assistantMsg = createPreviewAssistantPlaceholder({
           conversationId: convId,
           parentId: userMsg.id,
-          role: 'assistant',
-          content: '',
-          modelId: 'preview-mode',
-          starred: false,
-          edited: false,
-          tokenCount: 0,
-          tokensPerSec: 0,
-          createdAt: now,
-          updatedAt: now,
-          siblingIds: [],
-          siblingIndex: 0,
+          now,
           citations: previewCitations,
-        };
-        assistantMsg.siblingIds = [assistantMsg.id];
+        });
 
         commitMessages(convId, [...existingMsgs, userMsg, assistantMsg]);
 
@@ -1827,56 +2032,53 @@ export const useChatStore = create<ChatStore>((set, get) => {
                   '</think>\n\n',
                   'مدل‌های بزرگ ۲۷ میلیارد پارامتری به‌طور خودکار با قابلیت **Auto-Fit VRAM** و محافظت از کش `rs cache` بارگذاری می‌شوند تا بدون خطای کمبود حافظه اجرا شوند.',
                 ]
-            : wantsMermaid
-              ? [
-                  'نمودار معماری آفلاین فای بای آماده است. روی دکمه **پیش‌نمایش زنده** کلیک کنید:\n\n',
-                  '```mermaid\nflowchart LR\n  U[کاربر فارسی] --> K[جستجوی FTS5 BM25]\n  K --> L[مدل محلی GGUF]\n  L --> A(پنل پیش‌نمایش زنده)\n  L --> M{ابزارهای MCP}\n```\n',
-                ]
-              : wantsHtml
+              : wantsMermaid
                 ? [
-                    'یک کارت تعاملی HTML آماده شده است. با کلیک بر **پیش‌نمایش زنده** می‌توانید آن را ایزوله اجرا کنید:\n\n',
-                    '```html\n<div style="padding:20px;border-radius:14px;border:1px solid #e2bc7266;text-align:center">\n  <h1 style="margin:0 0 8px">کارت تعاملی فای بای</h1>\n  <p style="opacity:.85">اجرا در محیط ایزوله آفلاین بدون دسترسی به شبکه</p>\n  <button onclick="this.textContent=\'تأیید شد ✓\'" style="padding:8px 18px;border-radius:8px;border:0;background:#882b36;color:#fff;cursor:pointer">آزمایش دکمه</button>\n</div>\n```\n',
+                    'نمودار معماری آفلاین فای بای آماده است. روی دکمه **پیش‌نمایش زنده** کلیک کنید:\n\n',
+                    '```mermaid\nflowchart LR\n  U[کاربر فارسی] --> K[جستجوی FTS5 BM25]\n  K --> L[مدل محلی GGUF]\n  L --> A(پنل پیش‌نمایش زنده)\n  L --> M{ابزارهای MCP}\n```\n',
                   ]
-                : previewCitations && previewCitations.length > 0
+                : wantsHtml
                   ? [
-                      `بر اساس منابع متصل‌شده (${[...new Set(previewCitations.map((c) => `\`${c.fileName}\``))].join('، ')})، `,
-                      `بخش مرتبط **${previewCitations[0].heading}** بازیابی و مستندسازی شد.\n\n`,
-                      `> ${previewCitations[0].excerpt}`,
+                      'یک کارت تعاملی HTML آماده شده است. با کلیک بر **پیش‌نمایش زنده** می‌توانید آن را ایزوله اجرا کنید:\n\n',
+                      '```html\n<div style="padding:20px;border-radius:14px;border:1px solid #e2bc7266;text-align:center">\n  <h1 style="margin:0 0 8px">کارت تعاملی فای بای</h1>\n  <p style="opacity:.85">اجرا در محیط ایزوله آفلاین بدون دسترسی به شبکه</p>\n  <button onclick="this.textContent=\'تأیید شد ✓\'" style="padding:8px 18px;border-radius:8px;border:0;background:#882b36;color:#fff;cursor:pointer">آزمایش دکمه</button>\n</div>\n```\n',
                     ]
-                  : PREVIEW_REPLY_CHUNKS;
+                  : previewCitations && previewCitations.length > 0
+                    ? [
+                        `بر اساس منابع متصل‌شده (${[...new Set(previewCitations.map((c) => `\`${c.fileName}\``))].join('، ')})، `,
+                        `بخش مرتبط **${previewCitations[0].heading}** بازیابی و مستندسازی شد.\n\n`,
+                        `> ${previewCitations[0].excerpt}`,
+                      ]
+                    : PREVIEW_REPLY_CHUNKS;
 
         await runPreviewStream(convId, assistantMsg.id, previewChunks);
         return;
       }
 
-      const settings = useSettingsStore.getState();
-      const modelStore = useModelStore.getState();
-      const ttsStore = useTtsStore.getState();
-      const mcpStore = useMcpStore.getState();
-      const assistantStore = useAssistantStore.getState();
-      const activeAssistant = assistantStore.getActiveAssistant();
-      const generationOverrides = buildGenerationOverrides();
+      const streamCtx = captureStreamDispatchContext();
 
       let convId = get().activeConversationId;
       if (!convId) {
         const pendingColId =
           get().pendingKnowledgeCollectionId ??
-          activeAssistant?.knowledgeCollectionId ??
+          streamCtx.activeAssistant?.knowledgeCollectionId ??
           null;
         let created = await api.createConversation({
-          modelProfileId:
-            activeAssistant?.modelProfileId ??
-            modelStore.sidecar?.modelProfileId ??
-            null,
+          modelProfileId: streamCtx.modelProfileId,
         });
         if (pendingColId) {
           try {
-            created = await api.setConversationKnowledgeCollection(
-              created.id,
-              pendingColId,
-            );
+            created = await api.setConversationKnowledgeCollection(created.id, pendingColId);
           } catch {
             // Non-fatal if collection was removed before first message
+          }
+        }
+        const pendingEphColId = get().pendingEphemeralCollectionId;
+        const pendingEphDocs = get().pendingEphemeralDocs;
+        if (pendingEphColId) {
+          try {
+            await api.bindEphemeralKnowledgeCollection(pendingEphColId, created.id);
+          } catch {
+            // Non-fatal if ephemeral collection was removed
           }
         }
         convId = created.id;
@@ -1884,6 +2086,15 @@ export const useChatStore = create<ChatStore>((set, get) => {
           conversations: sortConversations([created, ...s.conversations]),
           activeConversationId: created.id,
           pendingKnowledgeCollectionId: null,
+          ephemeralDocsByConv:
+            pendingEphDocs.length > 0
+              ? {
+                  ...s.ephemeralDocsByConv,
+                  [created.id]: pendingEphDocs,
+                }
+              : s.ephemeralDocsByConv,
+          pendingEphemeralDocs: [],
+          pendingEphemeralCollectionId: null,
           messagesByConv: pruneMessagesByConv(
             { ...s.messagesByConv, [created.id]: [] },
             created.id,
@@ -1901,31 +2112,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
       try {
         await api.sendMessageStream(
-          {
-            conversationId: convId,
-            content,
-            images: imageInputs.length > 0 ? imageInputs : undefined,
-            modelProfileId:
-              activeAssistant?.modelProfileId ??
-              modelStore.sidecar?.modelProfileId ??
-              null,
-            remoteProvider: settings.useRemoteProvider ? settings.remoteProvider : null,
-            autoSpeak: ttsStore.autoSpeak,
-            ttsVoiceId: ttsStore.selectedVoiceId,
-            ttsSpeed: ttsStore.speed,
-            piperBinaryOverride: settings.piperBinaryOverride || null,
-            enableMcpTools: mcpStore.mcpEnabledInChat,
-            allowedMcpServerIds:
-              activeAssistant && activeAssistant.allowedMcpServers.length > 0
-                ? activeAssistant.allowedMcpServers
-                : null,
-            webSearch: assistantStore.webSearchEnabled,
-            webSearchConfig: assistantStore.webSearchEnabled
-              ? assistantStore.webSearchConfig
-              : null,
-            locale: settings.locale,
-            ...generationOverrides,
-          },
+          buildStreamDispatchOptions(
+            {
+              conversationId: convId,
+              content,
+              images: imageInputs.length > 0 ? imageInputs : undefined,
+            },
+            streamCtx,
+          ),
           createTauriStreamHandler(false),
         );
       } catch (err) {
@@ -1959,35 +2153,17 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const now = new Date().toISOString();
 
         if (existingChild) {
-          let branchMap = previewBranchStore.get(convId);
-          if (!branchMap) {
-            branchMap = new Map<string, Message[]>();
-            previewBranchStore.set(convId, branchMap);
-          }
-          const updatedOldList = list.map((m) =>
-            m.id === existingChild.id
-              ? { ...m, siblingIds, siblingIndex: siblingIds.indexOf(existingChild.id) }
-              : m,
-          );
-          branchMap.set(existingChild.id, updatedOldList);
+          savePreviewBranchSnapshot(convId, list, existingChild.id, siblingIds);
         }
 
-        const assistantMsg: Message = {
+        const assistantMsg = createPreviewAssistantPlaceholder({
           id: newAssistantId,
           conversationId: convId,
           parentId: parentUserMessageId,
-          role: 'assistant',
-          content: '',
-          modelId: 'preview-mode',
-          starred: false,
-          edited: false,
-          tokenCount: 0,
-          tokensPerSec: 0,
-          createdAt: now,
-          updatedAt: now,
+          now,
           siblingIds,
           siblingIndex: siblingIds.length - 1,
-        };
+        });
 
         const prefix = list.slice(0, parentIdx + 1);
         commitMessages(convId, [...prefix, assistantMsg]);
@@ -1996,44 +2172,15 @@ export const useChatStore = create<ChatStore>((set, get) => {
         return;
       }
 
-      const settings = useSettingsStore.getState();
-      const modelStore = useModelStore.getState();
-      const ttsStore = useTtsStore.getState();
-      const mcpStore = useMcpStore.getState();
-      const assistantStore = useAssistantStore.getState();
-      const activeAssistant = assistantStore.getActiveAssistant();
-      const generationOverrides = buildGenerationOverrides();
+      const request = buildStreamDispatchOptions({
+        conversationId: convId,
+        content: '',
+        parentId: parentUserMessageId,
+        regenerate: true,
+      });
 
       try {
-        await api.sendMessageStream(
-          {
-            conversationId: convId,
-            content: '',
-            parentId: parentUserMessageId,
-            regenerate: true,
-            modelProfileId:
-              activeAssistant?.modelProfileId ??
-              modelStore.sidecar?.modelProfileId ??
-              null,
-            remoteProvider: settings.useRemoteProvider ? settings.remoteProvider : null,
-            autoSpeak: ttsStore.autoSpeak,
-            ttsVoiceId: ttsStore.selectedVoiceId,
-            ttsSpeed: ttsStore.speed,
-            piperBinaryOverride: settings.piperBinaryOverride || null,
-            enableMcpTools: mcpStore.mcpEnabledInChat,
-            allowedMcpServerIds:
-              activeAssistant && activeAssistant.allowedMcpServers.length > 0
-                ? activeAssistant.allowedMcpServers
-                : null,
-            webSearch: assistantStore.webSearchEnabled,
-            webSearchConfig: assistantStore.webSearchEnabled
-              ? assistantStore.webSearchConfig
-              : null,
-            locale: settings.locale,
-            ...generationOverrides,
-          },
-          createTauriStreamHandler(true, parentUserMessageId),
-        );
+        await api.sendMessageStream(request, createTauriStreamHandler(true, parentUserMessageId));
       } catch (err) {
         handleStreamError(convId, extractErrorPayload(err), {
           fallbackParentUserId: parentUserMessageId,
@@ -2073,17 +2220,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const siblingIds = [...prevSiblings, newUserId];
         const now = new Date().toISOString();
 
-        let branchMap = previewBranchStore.get(ownerConvId);
-        if (!branchMap) {
-          branchMap = new Map<string, Message[]>();
-          previewBranchStore.set(ownerConvId, branchMap);
-        }
-        const updatedOldBranch = list.map((m) =>
-          m.id === targetMsg!.id
-            ? { ...m, siblingIds, siblingIndex: siblingIds.indexOf(targetMsg!.id) }
-            : m,
-        );
-        branchMap.set(targetMsg.id, updatedOldBranch);
+        savePreviewBranchSnapshot(ownerConvId, list, targetMsg.id, siblingIds);
 
         const newUserMsg: Message = {
           id: newUserId,
@@ -2102,70 +2239,29 @@ export const useChatStore = create<ChatStore>((set, get) => {
           siblingIndex: siblingIds.length - 1,
         };
 
-        const newAssistantId = nextPreviewId('a');
-        const newAssistantMsg: Message = {
-          id: newAssistantId,
+        const newAssistantMsg = createPreviewAssistantPlaceholder({
           conversationId: ownerConvId,
           parentId: newUserId,
-          role: 'assistant',
-          content: '',
-          modelId: 'preview-mode',
-          starred: false,
-          edited: false,
-          tokenCount: 0,
-          tokensPerSec: 0,
-          createdAt: now,
-          updatedAt: now,
-          siblingIds: [newAssistantId],
-          siblingIndex: 0,
-        };
+          now,
+        });
 
         const prefix = list.slice(0, targetIdx);
         commitMessages(ownerConvId, [...prefix, newUserMsg, newAssistantMsg]);
 
-        await runPreviewStream(ownerConvId, newAssistantId, PREVIEW_ALT_CHUNKS);
+        await runPreviewStream(ownerConvId, newAssistantMsg.id, PREVIEW_ALT_CHUNKS);
         return;
       }
 
-      const settings = useSettingsStore.getState();
-      const modelStore = useModelStore.getState();
-      const ttsStore = useTtsStore.getState();
-      const mcpStore = useMcpStore.getState();
-      const assistantStore = useAssistantStore.getState();
-      const activeAssistant = assistantStore.getActiveAssistant();
-      const generationOverrides = buildGenerationOverrides();
+      const request = buildStreamDispatchOptions({
+        conversationId: ownerConvId,
+        content: trimmed,
+        parentId: targetMsg.parentId,
+        branchFromRoot: targetMsg.parentId === null,
+        regenerate: false,
+      });
 
       try {
-        await api.sendMessageStream(
-          {
-            conversationId: ownerConvId,
-            content: trimmed,
-            parentId: targetMsg.parentId,
-            branchFromRoot: targetMsg.parentId === null,
-            regenerate: false,
-            modelProfileId:
-              activeAssistant?.modelProfileId ??
-              modelStore.sidecar?.modelProfileId ??
-              null,
-            remoteProvider: settings.useRemoteProvider ? settings.remoteProvider : null,
-            autoSpeak: ttsStore.autoSpeak,
-            ttsVoiceId: ttsStore.selectedVoiceId,
-            ttsSpeed: ttsStore.speed,
-            piperBinaryOverride: settings.piperBinaryOverride || null,
-            enableMcpTools: mcpStore.mcpEnabledInChat,
-            allowedMcpServerIds:
-              activeAssistant && activeAssistant.allowedMcpServers.length > 0
-                ? activeAssistant.allowedMcpServers
-                : null,
-            webSearch: assistantStore.webSearchEnabled,
-            webSearchConfig: assistantStore.webSearchEnabled
-              ? assistantStore.webSearchConfig
-              : null,
-            locale: settings.locale,
-            ...generationOverrides,
-          },
-          createTauriStreamHandler(true),
-        );
+        await api.sendMessageStream(request, createTauriStreamHandler(true));
       } catch (err) {
         handleStreamError(ownerConvId, extractErrorPayload(err));
       }
@@ -2208,9 +2304,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           if (list.some((m) => m.id === snap.messageId)) {
             commitMessages(
               target,
-              list.map((m) =>
-                m.id === snap.messageId ? { ...m, content: snap.text } : m,
-              ),
+              list.map((m) => (m.id === snap.messageId ? { ...m, content: snap.text } : m)),
             );
             markInterruptedMessage(snap.messageId);
           }
@@ -2227,7 +2321,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
       const cancelledOnBackend = await api.cancelGeneration(target).catch(() => false);
       if (!cancelledOnBackend) {
-        // Backend already exited or dropped channel: immediately unlock UI (#65 #5)
+        // Backend already exited or dropped channel: immediately unlock UI
         await unlockStaleStream();
         return;
       }
@@ -2282,8 +2376,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
                 c.id === touchedConvId
                   ? {
                       ...c,
-                      starredCount: (next[touchedConvId] ?? []).filter((m) => m.starred)
-                        .length,
+                      starredCount: (next[touchedConvId] ?? []).filter((m) => m.starred).length,
                     }
                   : c,
               )
@@ -2309,10 +2402,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       });
       const ext = readExtendedSettings();
       notify({
-        message:
-          ext.locale === 'fa'
-            ? 'متن پیام ویرایش و ذخیره شد.'
-            : 'Message edited and saved.',
+        message: ext.locale === 'fa' ? 'متن پیام ویرایش و ذخیره شد.' : 'Message edited and saved.',
         tone: 'success',
         category: 'chat',
         dedupeKey: 'msg-edited',

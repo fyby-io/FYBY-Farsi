@@ -7,6 +7,7 @@ export interface ActiveStreamState {
   firstTokenAt: number | null;
   chunkCount: number;
   charCount: number;
+  persianChars: number;
   estTokensPerSec: number;
 }
 
@@ -29,15 +30,8 @@ export interface StreamStore {
   isStreaming: (conversationId: string | null) => boolean;
 }
 
-/**
- * Persian-weighted token estimator tuned for Qwen/Gemma/Llama BPE vocabularies:
- * Arabic/Persian script characters (\u0600-\u06FF, presentation forms, ZWNJ)
- * average ~1.9 characters/token while Latin/code/digits average ~3.6 chars/token.
- */
-export function estimateTokenCount(text: string): number {
-  if (!text) return 0;
+function countPersianChars(text: string): number {
   let persianChars = 0;
-  let otherChars = 0;
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
     if (
@@ -48,24 +42,39 @@ export function estimateTokenCount(text: string): number {
       code === 0x200c
     ) {
       persianChars += 1;
-    } else {
-      otherChars += 1;
     }
   }
+  return persianChars;
+}
+
+function estimateTokensFromCounts(charCount: number, persianChars: number): number {
+  if (charCount <= 0) return 0;
+  const otherChars = charCount - persianChars;
   return Math.max(1, Math.ceil(persianChars / 1.9 + otherChars / 3.6));
 }
 
+/**
+ * Persian-weighted token estimator tuned for Qwen/Gemma/Llama BPE vocabularies:
+ * Arabic/Persian script characters (\u0600-\u06FF, presentation forms, ZWNJ)
+ * average ~1.9 characters/token while Latin/code/digits average ~3.6 chars/token.
+ */
+export function estimateTokenCount(text: string): number {
+  if (!text) return 0;
+  return estimateTokensFromCounts(text.length, countPersianChars(text));
+}
+
 function computeEstTokensPerSec(
-  text: string,
+  charCount: number,
+  persianChars: number,
   startedAt: number,
   firstTokenAt: number | null,
   now: number,
 ): number {
-  if (!text) return 0;
+  if (charCount <= 0) return 0;
   const anchor = firstTokenAt ?? startedAt;
   const elapsedMs = now - anchor;
   if (elapsedMs < 100) return 0;
-  const estTokens = estimateTokenCount(text);
+  const estTokens = estimateTokensFromCounts(charCount, persianChars);
   return Math.round((estTokens / (elapsedMs / 1000)) * 10) / 10;
 }
 
@@ -82,9 +91,8 @@ function isTestEnvironment(): boolean {
   } catch {
     // ignore
   }
-  const maybeProcess = (
-    globalThis as { process?: { env?: Record<string, string | undefined> } }
-  ).process;
+  const maybeProcess = (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process;
   if (maybeProcess?.env?.VITEST) {
     return true;
   }
@@ -163,10 +171,12 @@ export const useStreamStore = create<StreamStore>((set, get) => {
         if (!pending.delta) continue;
         changed = true;
         const existing = nextStreams[convId];
+        const deltaPersianChars = countPersianChars(pending.delta);
 
         if (!existing || existing.messageId !== pending.messageId) {
           const startedAt = pending.firstArrivalAt;
           const charCount = pending.delta.length;
+          const persianChars = deltaPersianChars;
           nextStreams[convId] = {
             messageId: pending.messageId,
             text: pending.delta,
@@ -174,8 +184,10 @@ export const useStreamStore = create<StreamStore>((set, get) => {
             firstTokenAt: pending.firstArrivalAt,
             chunkCount: pending.chunkCount,
             charCount,
+            persianChars,
             estTokensPerSec: computeEstTokensPerSec(
-              pending.delta,
+              charCount,
+              persianChars,
               startedAt,
               pending.firstArrivalAt,
               now,
@@ -183,7 +195,8 @@ export const useStreamStore = create<StreamStore>((set, get) => {
           };
         } else {
           const text = existing.text + pending.delta;
-          const charCount = text.length;
+          const charCount = existing.charCount + pending.delta.length;
+          const persianChars = existing.persianChars + deltaPersianChars;
           const firstTokenAt = existing.firstTokenAt ?? pending.firstArrivalAt;
           nextStreams[convId] = {
             ...existing,
@@ -191,8 +204,10 @@ export const useStreamStore = create<StreamStore>((set, get) => {
             firstTokenAt,
             chunkCount: existing.chunkCount + pending.chunkCount,
             charCount,
+            persianChars,
             estTokensPerSec: computeEstTokensPerSec(
-              text,
+              charCount,
+              persianChars,
               existing.startedAt,
               firstTokenAt,
               now,
@@ -231,6 +246,7 @@ export const useStreamStore = create<StreamStore>((set, get) => {
             firstTokenAt: null,
             chunkCount: 0,
             charCount: 0,
+            persianChars: 0,
             estTokensPerSec: 0,
           },
         },
@@ -294,8 +310,7 @@ export const useStreamStore = create<StreamStore>((set, get) => {
       return committed + pending;
     },
 
-    isStreaming: (conversationId) =>
-      conversationId != null && conversationId in get().streams,
+    isStreaming: (conversationId) => conversationId != null && conversationId in get().streams,
   };
 });
 

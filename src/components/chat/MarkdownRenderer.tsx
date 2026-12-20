@@ -1,16 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  CheckIcon,
-  ChevronIcon,
-  CopyIcon,
-  PlayPreviewIcon,
-} from '@/components/icons/PersianIcons';
+import { CheckIcon, ChevronIcon, CopyIcon, PlayPreviewIcon } from '@/components/icons/PersianIcons';
 import { WoolSurface } from '@/components/materials/WoolSurface';
-import {
-  detectArtifactKind,
-  inferArtifactTitle,
-} from '@/lib/artifactRenderer';
+import { detectArtifactKind, inferArtifactTitle } from '@/lib/artifactRenderer';
 import { getDict } from '@/lib/i18n';
 import {
   extractThinkingSegments,
@@ -47,6 +39,7 @@ const ProseSegment = memo(function ProseSegment({
     () => renderProseHtml(content, { cacheable, singleDollarMath }),
     [content, cacheable, singleDollarMath],
   );
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: HTML is sanitized by DOMPurify inside renderProseHtml
   return <div dir="auto" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
@@ -102,10 +95,7 @@ const ThinkingBlock = memo(function ThinkingBlock({
         }}
         className="relative"
       >
-        <summary
-          dir={isRtl ? 'rtl' : 'ltr'}
-          className="fyby-thinking-summary justify-between"
-        >
+        <summary dir={isRtl ? 'rtl' : 'ltr'} className="fyby-thinking-summary justify-between">
           <span className="flex min-w-0 items-center gap-2">
             {activelyThinking ? (
               <span
@@ -158,15 +148,15 @@ const ThinkingBlock = memo(function ThinkingBlock({
 });
 
 const LINK_REF_DEF_RE = /^\s*\[[^\]]+\]:\s/m;
-const STRUCTURED_CONTINUATION_RE =
-  /^\s*(?:[-*+]|\d+[.)]|>|\|)|^(?: {2,}|\t)/;
+const STRUCTURED_CONTINUATION_RE = /^\s*(?:[-*+]|\d+[.)]|>|\|)|^(?: {2,}|\t)/;
+const HAS_STRUCTURED_LINE_RE = /^\s*(?:[-*+]|\d+[.)]|>|\|)|^(?: {2,}|\t)/m;
 
 /**
  * Splits a prose segment into stable paragraph blocks separated by blank lines
  * while keeping lists, blockquotes, tables, display math (`$$` / `\[`), and
  * link-reference documents intact so Markdown semantics are 100% preserved.
  */
-function splitStableProseBlocks(prose: string): string[] {
+export function splitStableProseBlocks(prose: string): string[] {
   if (!prose.includes('\n\n')) return [prose];
   if (LINK_REF_DEF_RE.test(prose)) return [prose];
 
@@ -176,23 +166,27 @@ function splitStableProseBlocks(prose: string): string[] {
   const blocks: string[] = [];
   let inDisplayDollarMath = false;
   let inDisplayBracketMath = false;
+  let prevChunkWasStructured = false;
 
   for (const chunk of rawChunks) {
     if (!chunk.trim()) continue;
 
     const prevBlock = blocks.length > 0 ? blocks[blocks.length - 1] : null;
+    const mergedViaMath = inDisplayDollarMath || inDisplayBracketMath;
+    const chunkStartsStructured = STRUCTURED_CONTINUATION_RE.test(chunk);
     const mustMergeWithPrev =
-      prevBlock !== null &&
-      (inDisplayDollarMath ||
-        inDisplayBracketMath ||
-        STRUCTURED_CONTINUATION_RE.test(chunk) ||
-        STRUCTURED_CONTINUATION_RE.test(prevBlock));
+      prevBlock !== null && (mergedViaMath || (prevChunkWasStructured && chunkStartsStructured));
 
     if (mustMergeWithPrev) {
       blocks[blocks.length - 1] = `${prevBlock}\n\n${chunk}`;
     } else {
       blocks.push(chunk);
     }
+
+    const chunkHasStructured = chunkStartsStructured || HAS_STRUCTURED_LINE_RE.test(chunk);
+    prevChunkWasStructured = mergedViaMath
+      ? prevChunkWasStructured || chunkHasStructured
+      : chunkHasStructured;
 
     // Track unclosed display math delimiters across blank lines
     const dollarMatches = chunk.match(/\$\$/g);
@@ -217,11 +211,7 @@ interface CodeBlockProps {
   closed: boolean;
 }
 
-const CodeBlock = memo(function CodeBlock({
-  code,
-  language,
-  closed,
-}: CodeBlockProps) {
+const CodeBlock = memo(function CodeBlock({ code, language, closed }: CodeBlockProps) {
   const locale = useSettingsStore((s) => s.locale);
   const dict = getDict(locale);
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
@@ -246,11 +236,9 @@ const CodeBlock = memo(function CodeBlock({
     let cancelled = false;
     const timer = window.setTimeout(
       () => {
-        void highlightCodeWithShiki(code, language, { cacheable: closed }).then(
-          (html) => {
-            if (!cancelled) setHighlightedHtml(html);
-          },
-        );
+        void highlightCodeWithShiki(code, language, { cacheable: closed }).then((html) => {
+          if (!cancelled) setHighlightedHtml(html);
+        });
       },
       closed ? 0 : STREAMING_SHIKI_THROTTLE_MS,
     );
@@ -260,10 +248,7 @@ const CodeBlock = memo(function CodeBlock({
     };
   }, [code, language, closed, skipStreamingShiki]);
 
-  const artifactKind = useMemo(
-    () => detectArtifactKind(language, code),
-    [language, code],
-  );
+  const artifactKind = useMemo(() => detectArtifactKind(language, code), [language, code]);
 
   return (
     <div className="fyby-code-card" dir="ltr">
@@ -338,6 +323,7 @@ const CodeBlock = memo(function CodeBlock({
           dir="ltr"
           style={{ direction: 'ltr', textAlign: 'left', unicodeBidi: 'isolate' }}
           className="bidi-ltr-isolate"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: HTML is generated from escaped code by Shiki
           dangerouslySetInnerHTML={{ __html: highlightedHtml }}
         />
       ) : (
@@ -456,7 +442,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       {isStreaming && (
         <span
           className="fb-stream-dot ms-1 inline-block h-2.5 w-2.5 rounded-full bg-turquoise-bright align-middle"
-          aria-label="streaming"
+          aria-hidden="true"
         />
       )}
     </div>

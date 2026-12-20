@@ -60,9 +60,7 @@ export function ThemeMenu() {
     };
 
     const outsideEvent =
-      typeof window !== 'undefined' && 'PointerEvent' in window
-        ? 'pointerdown'
-        : 'mousedown';
+      typeof window !== 'undefined' && 'PointerEvent' in window ? 'pointerdown' : 'mousedown';
 
     window.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener(outsideEvent, handleOutsideClick);
@@ -196,9 +194,7 @@ export function ThemeMenu() {
 
                     <span className="theme-menu__copy">
                       <span className="theme-menu__name">{THEME_NAMES[mode][locale]}</span>
-                      <span className="theme-menu__desc">
-                        {THEME_DESCRIPTIONS[mode][locale]}
-                      </span>
+                      <span className="theme-menu__desc">{THEME_DESCRIPTIONS[mode][locale]}</span>
                     </span>
 
                     <span className="theme-menu__check" aria-hidden="true">

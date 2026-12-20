@@ -30,10 +30,7 @@ export function TtsControlBar() {
       !playback.isPaused);
 
   const shouldShow =
-    playback.isPlaying ||
-    playback.isPaused ||
-    playback.queuedCount > 0 ||
-    isSynthesizingGap;
+    playback.isPlaying || playback.isPaused || playback.queuedCount > 0 || isSynthesizingGap;
 
   if (!shouldShow) return null;
 
@@ -85,8 +82,7 @@ export function TtsControlBar() {
             </span>
             {playback.queuedCount > 0 && (
               <span className="fyby-tabular-nums text-ink-secondary">
-                · {formatDigits(playback.queuedCount, displayNumerals)}{' '}
-                {copy('در صف', 'queued')}
+                · {formatDigits(playback.queuedCount, displayNumerals)} {copy('در صف', 'queued')}
               </span>
             )}
           </div>

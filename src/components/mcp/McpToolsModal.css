@@ -69,7 +69,9 @@
   padding: 0.38rem 0.75rem;
   font-size: 0.74rem;
   font-weight: 600;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .fyby-mcp-btn:hover:not(:disabled) {
@@ -129,7 +131,7 @@ html:not(.plain) .fyby-app-shell .fyby-mcp-approval-card.wool-host {
   padding: 0.95rem 1.1rem;
 }
 
-html.plain[data-theme='plain'] .fyby-app-shell .fyby-mcp-approval-card {
+html.plain[data-theme="plain"] .fyby-app-shell .fyby-mcp-approval-card {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--plain-surface);
   box-shadow: var(--plain-shadow-float);
@@ -219,12 +221,12 @@ html.light:not(.plain) .fyby-app-shell .fyby-dialog .fyby-mcp-btn.is-danger {
 }
 
 /* Plain Dark Theme overrides */
-html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-mcp-card {
+html.plain[data-theme="plain"] .fyby-app-shell .fyby-dialog .fyby-mcp-card {
   border-color: rgba(255, 255, 255, 0.1);
   background: #1a1c24;
 }
 
-html.plain[data-theme='plain'] .fyby-app-shell .fyby-dialog .fyby-mcp-input {
+html.plain[data-theme="plain"] .fyby-app-shell .fyby-dialog .fyby-mcp-input {
   border-color: rgba(255, 255, 255, 0.12);
   background: #13151c;
 }

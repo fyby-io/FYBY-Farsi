@@ -46,13 +46,22 @@ export const DEFAULT_MATERIALS: StudioMaterials = {
 };
 
 export type MaterialSample = 'A' | 'B';
-export type MaterialStudy = { active: MaterialSample; samples: Record<MaterialSample, StudioMaterials> };
+export type MaterialStudy = {
+  active: MaterialSample;
+  samples: Record<MaterialSample, StudioMaterials>;
+};
 
 export const DEFAULT_MATERIAL_STUDY: MaterialStudy = {
   active: 'A',
   samples: {
     A: DEFAULT_MATERIALS,
-    B: { tray: 'black-chrome', pile: 'silk', detail: 'lacquer', trim: 'engraved', control: 'mounted' },
+    B: {
+      tray: 'black-chrome',
+      pile: 'silk',
+      detail: 'lacquer',
+      trim: 'engraved',
+      control: 'mounted',
+    },
   },
 };
 
@@ -75,23 +84,45 @@ export function resolveMaterials(input: unknown, fallback = DEFAULT_MATERIALS): 
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fallback;
   const values = input as Record<string, unknown>;
   return {
-    tray: values.tray === 'blackened-copper' || values.tray === 'smoked-chrome' || values.tray === 'black-chrome' || values.tray === 'carpet'
-      ? values.tray : fallback.tray,
+    tray:
+      values.tray === 'blackened-copper' ||
+      values.tray === 'smoked-chrome' ||
+      values.tray === 'black-chrome' ||
+      values.tray === 'carpet'
+        ? values.tray
+        : fallback.tray,
     pile: values.pile === 'silk' || values.pile === 'woven' ? values.pile : fallback.pile,
-    detail: values.detail === 'lacquer' || values.detail === 'enamel' ? values.detail : fallback.detail,
-    trim: values.trim === 'plain' || values.trim === 'engraved' || values.trim === 'stitched' ? values.trim : fallback.trim,
-    control: values.control === 'flat' || values.control === 'mounted' || values.control === 'plush' ? values.control : fallback.control,
+    detail:
+      values.detail === 'lacquer' || values.detail === 'enamel' ? values.detail : fallback.detail,
+    trim:
+      values.trim === 'plain' || values.trim === 'engraved' || values.trim === 'stitched'
+        ? values.trim
+        : fallback.trim,
+    control:
+      values.control === 'flat' || values.control === 'mounted' || values.control === 'plush'
+        ? values.control
+        : fallback.control,
   };
 }
 
 export function resolveMaterialStudy(input: unknown, fallback?: MaterialStudy): MaterialStudy {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return fallback ?? DEFAULT_MATERIAL_STUDY;
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return fallback ?? DEFAULT_MATERIAL_STUDY;
   const record = input as Record<string, unknown>;
-  const defaults = fallback ?? (record.version === MATERIAL_PREFERENCE_VERSION ? SAVED_STUDY_DEFAULTS : LEGACY_STUDY);
-  const hasAxes = 'tray' in record || 'pile' in record || 'detail' in record || 'trim' in record || 'control' in record;
+  const defaults =
+    fallback ??
+    (record.version === MATERIAL_PREFERENCE_VERSION ? SAVED_STUDY_DEFAULTS : LEGACY_STUDY);
+  const hasAxes =
+    'tray' in record ||
+    'pile' in record ||
+    'detail' in record ||
+    'trim' in record ||
+    'control' in record;
   if ('samples' in record || (!hasAxes && 'active' in record)) {
-    const samples = record.samples && typeof record.samples === 'object' && !Array.isArray(record.samples)
-      ? record.samples as Record<string, unknown> : {};
+    const samples =
+      record.samples && typeof record.samples === 'object' && !Array.isArray(record.samples)
+        ? (record.samples as Record<string, unknown>)
+        : {};
     return {
       active: record.active === 'A' || record.active === 'B' ? record.active : defaults.active,
       samples: {
@@ -102,7 +133,10 @@ export function resolveMaterialStudy(input: unknown, fallback?: MaterialStudy): 
   }
   // Early single-composition preferences become sample A.
   if (hasAxes) {
-    return { active: 'A', samples: { A: resolveMaterials(record, defaults.samples.A), B: defaults.samples.B } };
+    return {
+      active: 'A',
+      samples: { A: resolveMaterials(record, defaults.samples.A), B: defaults.samples.B },
+    };
   }
   return defaults;
 }

@@ -1,12 +1,10 @@
 use std::path::PathBuf;
 
 use tauri::{ipc::Channel, State};
-use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
 use crate::models::downloader::{
-    download_file_resumable_with_options, lock_download_slot, DownloadOptions,
-    DownloadProgressEvent,
+    download_file_resumable_with_options, DownloadOptions, DownloadProgressEvent,
 };
 use crate::state::AppState;
 use crate::stt::{
@@ -44,44 +42,41 @@ pub async fn install_whisper_engine(
 
     #[cfg(target_os = "windows")]
     {
-        let download_id = "whisper-engine-win-x64".to_string();
-        let cancel = CancellationToken::new();
-        {
-            let mut active = state.active_downloads.lock().await;
-            if let Some(prev) = active.insert(download_id.clone(), cancel.clone()) {
-                prev.cancel();
-            }
-        }
-
+        let download_id = "whisper-engine-win-x64";
         let target_dir = state.paths.whisper_dir();
         let zip_dest = target_dir.join("whisper-bin-x64.zip");
+        let http = &state.http;
 
-        let res = download_file_resumable_with_options(
-            &state.http,
-            &download_id,
-            WHISPER_WIN_X64_ZIP_URL,
-            &zip_dest,
-            DownloadOptions::default(),
-            cancel,
-            |ev| {
-                let _ = on_progress.send(ev);
-            },
-        )
-        .await;
+        state
+            .run_managed_download(download_id, |cancel| {
+                let zip_dest = zip_dest.clone();
+                let target_dir = target_dir.clone();
+                async move {
+                    download_file_resumable_with_options(
+                        http,
+                        download_id,
+                        WHISPER_WIN_X64_ZIP_URL,
+                        &zip_dest,
+                        DownloadOptions::default(),
+                        cancel,
+                        |ev| {
+                            let _ = on_progress.send(ev);
+                        },
+                    )
+                    .await?;
 
-        {
-            let mut active = state.active_downloads.lock().await;
-            active.remove(&download_id);
-        }
-
-        res?;
-
-        let zip_clone = zip_dest.clone();
-        let dir_clone = target_dir.clone();
-        tokio::task::spawn_blocking(move || extract_whisper_zip_to_dir(&zip_clone, &dir_clone))
-            .await
-            .map_err(|e| AppError::Io(format!("Extract task failed: {e}")))??;
-        let _ = std::fs::remove_file(&zip_dest);
+                    let zip_clone = zip_dest.clone();
+                    let dir_clone = target_dir.clone();
+                    tokio::task::spawn_blocking(move || {
+                        extract_whisper_zip_to_dir(&zip_clone, &dir_clone)
+                    })
+                    .await
+                    .map_err(|e| AppError::Io(format!("Extract task failed: {e}")))??;
+                    let _ = std::fs::remove_file(&zip_dest);
+                    Ok(())
+                }
+            })
+            .await?;
 
         Ok(inspect_stt_runtime(&state.paths, None))
     }
@@ -103,50 +98,34 @@ pub async fn download_stt_model(
 
     let dest = state.paths.stt_models_dir().join(&spec.filename);
     let download_id = format!("stt-model-{}", spec.id);
-    let cancel = CancellationToken::new();
-    {
-        let mut active = state.active_downloads.lock().await;
-        if let Some(prev) = active.insert(download_id.clone(), cancel.clone()) {
-            prev.cancel();
-        }
-    }
-
-    let _slot_guard = lock_download_slot(&download_id).await;
-    if cancel.is_cancelled() {
-        return Err(AppError::Cancelled);
-    }
-
-    let opts = DownloadOptions {
-        expected_size_bytes: Some(spec.approx_size_bytes),
-        hf_token: hf_token.filter(|s| !s.trim().is_empty()),
-        hf_mirror: hf_mirror.filter(|s| !s.trim().is_empty()),
-        ..Default::default()
-    };
-
-    let res = download_file_resumable_with_options(
-        &state.http,
-        &download_id,
-        &spec.download_url,
-        &dest,
-        opts,
-        cancel.clone(),
-        |ev| {
-            let _ = on_progress.send(ev);
-        },
-    )
-    .await;
-
-    {
-        let mut active = state.active_downloads.lock().await;
-        if active
-            .get(&download_id)
-            .is_some_and(|tok| tok.is_cancelled() == cancel.is_cancelled())
-        {
-            active.remove(&download_id);
-        }
-    }
-
-    res?;
+    let http = &state.http;
+    state
+        .run_managed_download(download_id.clone(), |cancel| {
+            let download_id = &download_id;
+            let download_url = &spec.download_url;
+            let dest = &dest;
+            let opts = DownloadOptions {
+                expected_size_bytes: Some(spec.approx_size_bytes),
+                hf_token: hf_token.filter(|s| !s.trim().is_empty()),
+                hf_mirror: hf_mirror.filter(|s| !s.trim().is_empty()),
+                ..Default::default()
+            };
+            async move {
+                download_file_resumable_with_options(
+                    http,
+                    download_id,
+                    download_url,
+                    dest,
+                    opts,
+                    cancel,
+                    |ev| {
+                        let _ = on_progress.send(ev);
+                    },
+                )
+                .await
+            }
+        })
+        .await?;
 
     let updated = whisper_model_catalog(&state.paths)
         .into_iter()
@@ -167,7 +146,10 @@ pub fn remove_stt_model(state: State<'_, AppState>, model_id: String) -> Result<
     if path.is_file() {
         std::fs::remove_file(&path)?;
     }
-    let part = state.paths.stt_models_dir().join(format!("{}.part", spec.filename));
+    let part = state
+        .paths
+        .stt_models_dir()
+        .join(format!("{}.part", spec.filename));
     let meta = state
         .paths
         .stt_models_dir()

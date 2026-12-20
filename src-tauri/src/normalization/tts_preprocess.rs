@@ -140,7 +140,9 @@ pub fn preprocess_for_tts(markdown: &str, opts: &TtsPreprocessOptions) -> String
         }
 
         // Handle display math blocks ($$)
-        if trimmed == "$$" || (trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 2) {
+        if trimmed == "$$"
+            || (trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 2)
+        {
             if trimmed == "$$" {
                 in_math_block = !in_math_block;
                 if in_math_block {
@@ -238,7 +240,9 @@ fn strip_inline_markdown(input: &str) -> String {
             }
             if end < len {
                 let inner: String = chars[start..end].iter().collect();
-                let has_persian = inner.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+                let has_persian = inner
+                    .chars()
+                    .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
                 if has_persian {
                     out.push(' ');
                     out.push_str(&inner);
@@ -314,7 +318,10 @@ fn strip_inline_markdown(input: &str) -> String {
             continue;
         }
         if chars[i] == '_'
-            && (i == 0 || chars[i - 1].is_whitespace() || i + 1 == len || chars[i + 1].is_whitespace())
+            && (i == 0
+                || chars[i - 1].is_whitespace()
+                || i + 1 == len
+                || chars[i + 1].is_whitespace())
         {
             i += 1;
             continue;
@@ -418,17 +425,13 @@ fn expand_persian_symbols_and_abbrevs(input: &str, expand_numbers: bool) -> Stri
         .replace("°C", " درجه سانتی‌گراد ")
         .replace("°c", " درجه سانتی‌گراد ")
         .replace("°F", " درجه فارنهایت ")
-        .replace('%', " درصد ")
-        .replace('٪', " درصد ")
+        .replace(['%', '٪'], " درصد ")
         .replace("ه.ش", " هجری شمسی ")
         .replace("هـ.ش", " هجری شمسی ")
         .replace("...", "، ")
         .replace('…', "، ")
-        .replace('«', " ")
-        .replace('»', " ")
-        .replace('"', " ")
-        .replace('(', "، ")
-        .replace(')', "، ");
+        .replace(['«', '»', '"'], " ")
+        .replace(['(', ')'], "، ");
 
     s = replace_word_abbrev(&s, "د. ", "دکتر ");
     s = replace_word_abbrev(&s, "م. ", "مهندس ");
@@ -461,7 +464,9 @@ fn expand_persian_symbols_and_abbrevs(input: &str, expand_numbers: bool) -> Stri
                     i += 1;
                 }
                 let frac_str: String = chars[frac_start..i].iter().collect();
-                if let (Ok(int_val), Ok(frac_val)) = (int_str.parse::<u64>(), frac_str.parse::<u64>()) {
+                if let (Ok(int_val), Ok(frac_val)) =
+                    (int_str.parse::<u64>(), frac_str.parse::<u64>())
+                {
                     result.push(' ');
                     result.push_str(&number_to_persian_words(int_val));
                     result.push_str(" ممیز ");
@@ -513,7 +518,16 @@ pub fn number_to_persian_words(n: u64) -> String {
         "نوزده",
     ];
     const TENS: [&str; 10] = [
-        "", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود",
+        "",
+        "",
+        "بیست",
+        "سی",
+        "چهل",
+        "پنجاه",
+        "شصت",
+        "هفتاد",
+        "هشتاد",
+        "نود",
     ];
     const HUNDREDS: [&str; 10] = [
         "",
@@ -536,7 +550,7 @@ pub fn number_to_persian_words(n: u64) -> String {
         if h > 0 {
             parts.push(HUNDREDS[h]);
         }
-        if rem >= 10 && rem < 20 {
+        if (10..20).contains(&rem) {
             parts.push(TEENS[(rem - 10) as usize]);
         } else {
             let t = (rem / 10) as usize;
@@ -761,11 +775,13 @@ mod tests {
 
     #[test]
     fn strips_thinking_blocks_in_tts_and_chunker_without_touching_code() {
-        let with_think = "<think>این یک تحلیل داخلی محرمانه است.</think>\nپاسخ نهایی برای کاربر اینجا است.";
+        let with_think =
+            "<think>این یک تحلیل داخلی محرمانه است.</think>\nپاسخ نهایی برای کاربر اینجا است.";
         let stripped = strip_thinking_blocks(with_think);
         assert_eq!(stripped, "پاسخ نهایی برای کاربر اینجا است.");
 
-        let with_code = "پاسخ:\n```xml\n<think>keep in code</think>\n```\n<thought>drop me</thought>\nپایان.";
+        let with_code =
+            "پاسخ:\n```xml\n<think>keep in code</think>\n```\n<thought>drop me</thought>\nپایان.";
         let stripped_code = strip_thinking_blocks(with_code);
         assert!(stripped_code.contains("<think>keep in code</think>"));
         assert!(!stripped_code.contains("drop me"));
@@ -791,12 +807,21 @@ mod tests {
     fn currency_dollar_signs_are_not_swallowed_as_math() {
         let currency = "قیمت این محصول از $100 تا $200 دلار است.";
         let out = preprocess_for_tts(currency, &TtsPreprocessOptions::default());
-        assert!(!out.contains("مقدار ریاضی"), "unexpected math replacement: {out}");
+        assert!(
+            !out.contains("مقدار ریاضی"),
+            "unexpected math replacement: {out}"
+        );
         assert!(out.contains("صد"), "expected 100 spoken in Persian: {out}");
-        assert!(out.contains("دویست"), "expected 200 spoken in Persian: {out}");
+        assert!(
+            out.contains("دویست"),
+            "expected 200 spoken in Persian: {out}"
+        );
 
         let genuine_math = "رابطه $x^2 + y^2 = z^2$ معروف است.";
         let out_math = preprocess_for_tts(genuine_math, &TtsPreprocessOptions::default());
-        assert!(out_math.contains("مقدار ریاضی"), "expected math cue: {out_math}");
+        assert!(
+            out_math.contains("مقدار ریاضی"),
+            "expected math cue: {out_math}"
+        );
     }
 }

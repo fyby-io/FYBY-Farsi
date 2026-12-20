@@ -1,8 +1,7 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useState } from 'react';
-
-import { PackSelect, PackSummary } from '@/components/dialogs/PackFormControls';
 import { SwitchField } from '@/components/brand/SwitchField';
 import { desktopActionAvailable } from '@/components/dialogs/desktopAction';
+import { PackSelect, PackSummary } from '@/components/dialogs/PackFormControls';
 import { useDialogCopy } from '@/components/dialogs/useDialogCopy';
 import { CheckIcon, FolderIcon, RefreshIcon } from '@/components/icons/PersianIcons';
 import { formatDigits } from '@/lib/persian';
@@ -10,10 +9,7 @@ import { isImeComposing } from '@/lib/shortcuts';
 import { api, isTauriRuntime, pickGgufFile } from '@/lib/tauri';
 import type { GgufInspection, ModelProfile } from '@/lib/types';
 import { useModelStore } from '@/stores/modelStore';
-import {
-  isStockSystemPrompt,
-  useSettingsStore,
-} from '@/stores/settingsStore';
+import { isStockSystemPrompt, useSettingsStore } from '@/stores/settingsStore';
 
 interface CustomProfileFormProps {
   existing?: ModelProfile | null;
@@ -58,12 +54,8 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
 
   const trimmedPath = filePath.trim();
   const isPathMissing = touchedPath && !trimmedPath;
-  const hasNonGgufExt = Boolean(
-    trimmedPath && !trimmedPath.toLowerCase().endsWith('.gguf'),
-  );
-  const isValidGgufPath = Boolean(
-    trimmedPath && trimmedPath.toLowerCase().endsWith('.gguf'),
-  );
+  const hasNonGgufExt = Boolean(trimmedPath && !trimmedPath.toLowerCase().endsWith('.gguf'));
+  const isValidGgufPath = Boolean(trimmedPath && trimmedPath.toLowerCase().endsWith('.gguf'));
 
   const inspectPickedGguf = (pickedPath: string) => {
     if (!isTauriRuntime() || !pickedPath.toLowerCase().endsWith('.gguf')) {
@@ -89,7 +81,11 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
         setTouchedPath(true);
         inspectPickedGguf(picked);
         if (!displayNameFa) {
-          const base = picked.split(/[\\/]/).pop()?.replace(/\.gguf$/i, '') ?? '';
+          const base =
+            picked
+              .split(/[\\/]/)
+              .pop()
+              ?.replace(/\.gguf$/i, '') ?? '';
           setDisplayNameFa(base);
           setName(base);
         }
@@ -201,11 +197,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
                 onChange={(e) => setFilePath(e.target.value)}
                 placeholder="C:\Models\my-farsi-model-Q4_K_M.gguf"
                 className={`fyby-inset-well bidi-ltr-isolate flex-1 rounded-xl px-3.5 py-2.5 font-mono text-xs text-ink-primary placeholder:text-ink-muted/70 focus:outline-none ${
-                  isPathMissing
-                    ? 'border-ruby-bright'
-                    : hasNonGgufExt
-                      ? 'border-gold-active'
-                      : ''
+                  isPathMissing ? 'border-ruby-bright' : hasNonGgufExt ? 'border-gold-active' : ''
                 }`}
               />
               <button
@@ -293,10 +285,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
           </div>
 
           <div>
-            <label
-              htmlFor="fyby-model-slug"
-              className="mb-1.5 block font-medium text-ink-primary"
-            >
+            <label htmlFor="fyby-model-slug" className="mb-1.5 block font-medium text-ink-primary">
               {copy('شناسه مدل (لاتین)', 'Model ID (Latin)')}
             </label>
             <input
@@ -318,10 +307,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
         className="fyby-card space-y-3.5 rounded-2xl border-gold-hairline/80 p-4.5"
       >
         <PackSummary className="cursor-pointer py-1 font-bold text-gold">
-          {copy(
-            'آداپتور LoRA اختصاصی و بینایی mmproj (اختیاری)',
-            'Adapters and vision',
-          )}
+          {copy('آداپتور LoRA اختصاصی و بینایی mmproj (اختیاری)', 'Adapters and vision')}
         </PackSummary>
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
@@ -414,10 +400,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
       </details>
 
       {/* Section 3: System Prompt & Chat Template */}
-      <details
-        open={Boolean(existing)}
-        className="fyby-card space-y-3.5 rounded-2xl p-4.5"
-      >
+      <details open={Boolean(existing)} className="fyby-card space-y-3.5 rounded-2xl p-4.5">
         <PackSummary className="cursor-pointer py-1 font-bold text-gold">
           {copy(
             'دستور سیستمی و قالب گفتگو (System Prompt & Template)',
@@ -427,10 +410,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
 
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <label
-              htmlFor="fyby-system-prompt"
-              className="font-medium text-ink-primary"
-            >
+            <label htmlFor="fyby-system-prompt" className="font-medium text-ink-primary">
               {copy(
                 'دستور سیستمی (System Prompt — در حالت پیش‌فرض از زبان فعال برنامه پیروی می‌کند)',
                 'System prompt (default follows active EN/FA language)',
@@ -462,10 +442,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
         </div>
 
         <div>
-          <label
-            htmlFor="fyby-chat-template"
-            className="mb-1.5 block font-medium text-ink-primary"
-          >
+          <label htmlFor="fyby-chat-template" className="mb-1.5 block font-medium text-ink-primary">
             {copy(
               'قالب گفتگو (ChatML / Jinja Override — خالی برای تشخیص خودکار از GGUF)',
               'Chat template (leave blank to use the GGUF template)',
@@ -486,10 +463,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
       {/* Section 4: Hardware & Sampling Overrides */}
       <details open className="fyby-card space-y-3.5 rounded-2xl p-4.5">
         <PackSummary className="cursor-pointer py-1 font-bold text-gold">
-          {copy(
-            'تنظیمات سخت‌افزار و نمونه‌برداری (Inference & Sampling)',
-            'Hardware and sampling',
-          )}
+          {copy('تنظیمات سخت‌افزار و نمونه‌برداری (Inference & Sampling)', 'Hardware and sampling')}
         </PackSummary>
 
         {!existing && (
@@ -576,9 +550,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
                   <option value="q8_0">
                     {copy('q8_0 (پیشنهادی — مصرف VRAM کمتر)', 'q8_0 (recommended)')}
                   </option>
-                  <option value="f16">
-                    {copy('f16 (دقت کامل)', 'f16 (full precision)')}
-                  </option>
+                  <option value="f16">{copy('f16 (دقت کامل)', 'f16 (full precision)')}</option>
                   <option value="q4_0">
                     {copy('q4_0 (فوق‌فشرده برای VRAM محدود)', 'q4_0 (lower VRAM)')}
                   </option>
@@ -641,10 +613,7 @@ export function CustomProfileForm({ existing, onDone }: CustomProfileFormProps) 
               />
             </div>
             <div>
-              <label
-                htmlFor="fyby-repeat-penalty"
-                className="mb-1.5 block text-ink-secondary"
-              >
+              <label htmlFor="fyby-repeat-penalty" className="mb-1.5 block text-ink-secondary">
                 Repeat Penalty
               </label>
               <input

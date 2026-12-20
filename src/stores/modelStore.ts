@@ -5,8 +5,12 @@ import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
 import type {
   CatalogModel,
   CleanupPartialDownloadsResult,
+  DownloadHfModelRequest,
   DownloadProgressEvent,
   ErrorPayload,
+  HfModelSummary,
+  HfRepoInspection,
+  HfSortOption,
   ModelProfile,
   PartialDownloadInfo,
   SidecarStatus,
@@ -45,9 +49,7 @@ function readModelSettings(): ExtendedModelSettings {
   return {
     locale: s.locale === 'en' ? 'en' : 'fa',
     autoLoadLastModel:
-      typeof s.autoLoadLastModel === 'boolean'
-        ? s.autoLoadLastModel
-        : localAutoLoad === true,
+      typeof s.autoLoadLastModel === 'boolean' ? s.autoLoadLastModel : localAutoLoad === true,
     lastLoadedModelProfileId:
       typeof s.lastLoadedModelProfileId === 'string'
         ? s.lastLoadedModelProfileId
@@ -57,9 +59,7 @@ function readModelSettings(): ExtendedModelSettings {
             ? localLastId
             : null,
     notifyOnDownloadComplete:
-      typeof s.notifyOnDownloadComplete === 'boolean'
-        ? s.notifyOnDownloadComplete
-        : true,
+      typeof s.notifyOnDownloadComplete === 'boolean' ? s.notifyOnDownloadComplete : true,
     noMmap: typeof s.noMmap === 'boolean' ? s.noMmap : false,
     preferredGpuIndex:
       typeof s.preferredGpuIndex === 'number' && Number.isInteger(s.preferredGpuIndex)
@@ -93,6 +93,7 @@ export interface ModelStore {
   catalog: CatalogModel[];
   profiles: ModelProfile[];
   sidecar: SidecarStatus | null;
+  hydrated: boolean;
   loadingModelId: string | null;
   downloads: Record<string, DownloadProgressEvent>;
   partialDownloads: PartialDownloadInfo[];
@@ -111,6 +112,13 @@ export interface ModelStore {
   ) => Promise<CleanupPartialDownloadsResult | null>;
   autoLoadSavedModel: () => Promise<boolean>;
   downloadCatalogModel: (catalogId: string) => Promise<void>;
+  searchHfModels: (options?: {
+    query?: string | null;
+    sort?: HfSortOption;
+    limit?: number;
+  }) => Promise<HfModelSummary[]>;
+  inspectHfRepo: (repoInput: string) => Promise<HfRepoInspection>;
+  downloadHfModel: (request: DownloadHfModelRequest) => Promise<ModelProfile | null>;
   cancelDownload: (downloadId: string) => Promise<void>;
   importCustomModel: (
     request: Parameters<typeof api.importCustomModel>[0],
@@ -128,6 +136,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
   catalog: [],
   profiles: [],
   sidecar: null,
+  hydrated: false,
   loadingModelId: null,
   downloads: {},
   partialDownloads: [],
@@ -158,6 +167,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
             tags: ['پیشنهادی', 'فارسی قوی', 'کدنویسی'],
           },
         ],
+        hydrated: true,
       });
       return;
     }
@@ -170,9 +180,9 @@ export const useModelStore = create<ModelStore>((set, get) => ({
         api.getSidecarStatus(binaryOverride),
         api.listPartialDownloads().catch(() => [] as PartialDownloadInfo[]),
       ]);
-      set({ catalog, profiles, sidecar, partialDownloads });
+      set({ catalog, profiles, sidecar, partialDownloads, hydrated: true });
     } catch {
-      // keep empty state
+      set({ hydrated: true });
     }
   },
 
@@ -296,10 +306,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
       const currentPrefs = readModelSettings();
       const shouldNotifyDownload = currentPrefs.notifyOnDownloadComplete ?? true;
       notify({
-        title:
-          currentPrefs.locale === 'fa'
-            ? 'دانلود مدل تکمیل شد'
-            : 'Model Download Complete',
+        title: currentPrefs.locale === 'fa' ? 'دانلود مدل تکمیل شد' : 'Model Download Complete',
         message:
           currentPrefs.locale === 'fa'
             ? `مدل «${profile.displayNameFa}» آماده اجراست.`
@@ -327,8 +334,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
       const payload = extractErrorPayload(err);
       if (payload.code !== 'CANCELLED') {
         notifyErrorPayload(payload, {
-          title:
-            ext.locale === 'fa' ? 'خطا در دانلود مدل' : 'Model Download Failed',
+          title: ext.locale === 'fa' ? 'خطا در دانلود مدل' : 'Model Download Failed',
           category: 'download',
           playSound: true,
           dedupeKey: `download-model-${catalogId}`,
@@ -353,6 +359,132 @@ export const useModelStore = create<ModelStore>((set, get) => ({
           dedupeKey: `download-model-${catalogId}`,
         });
       }
+    }
+  },
+
+  searchHfModels: async (options) => {
+    if (!isTauriRuntime()) return [];
+    const ext = readModelSettings();
+    return api.searchHfModels({
+      query: options?.query ?? null,
+      sort: options?.sort ?? 'downloads',
+      limit: options?.limit ?? 20,
+      hfToken: ext.hfToken?.trim() || null,
+      hfMirror: ext.hfMirror?.trim() || null,
+    });
+  },
+
+  inspectHfRepo: async (repoInput) => {
+    const ext = readModelSettings();
+    return api.inspectHfRepo(repoInput, {
+      hfToken: ext.hfToken?.trim() || null,
+      hfMirror: ext.hfMirror?.trim() || null,
+    });
+  },
+
+  downloadHfModel: async (request) => {
+    if (!isTauriRuntime()) return null;
+    const ext = readModelSettings();
+    const dict = getDict(ext.locale);
+    const dlId = request.downloadId;
+
+    set((s) => ({
+      downloads: {
+        ...s.downloads,
+        [dlId]: {
+          downloadId: dlId,
+          filename: request.rfilename.split('/').pop() ?? request.rfilename,
+          stage: 'downloading',
+          downloadedBytes: 0,
+          totalBytes: request.sizeBytes ?? null,
+          percent: 0,
+          speedBytesPerSec: 0,
+          etaSeconds: null,
+        },
+      },
+    }));
+
+    try {
+      const profile = await api.downloadHfModel(
+        request,
+        (ev) => {
+          set((s) => ({
+            downloads: { ...s.downloads, [dlId]: ev },
+          }));
+        },
+        {
+          hfToken: ext.hfToken?.trim() || null,
+          hfMirror: ext.hfMirror?.trim() || null,
+        },
+      );
+      set((s) => {
+        const next = { ...s.downloads };
+        delete next[dlId];
+        return {
+          downloads: next,
+          profiles: [profile, ...s.profiles.filter((p) => p.id !== profile.id)],
+        };
+      });
+      void get().refreshPartialDownloads();
+
+      const currentPrefs = readModelSettings();
+      const shouldNotifyDownload = currentPrefs.notifyOnDownloadComplete ?? true;
+      notify({
+        title: currentPrefs.locale === 'fa' ? 'دانلود مدل تکمیل شد' : 'Model Download Complete',
+        message:
+          currentPrefs.locale === 'fa'
+            ? `مدل «${profile.displayNameFa}» آماده اجراست.`
+            : `Model “${profile.name}” is downloaded and ready to load.`,
+        tone: 'success',
+        category: 'download',
+        playSound: shouldNotifyDownload,
+        desktopNotify: shouldNotifyDownload,
+        dedupeKey: `download-model-${dlId}`,
+        action: {
+          label: currentPrefs.locale === 'fa' ? 'بارگذاری مدل' : 'Load Model',
+          onClick: () => {
+            void get().loadModel(profile.id);
+          },
+        },
+      });
+      return profile;
+    } catch (err) {
+      set((s) => {
+        const next = { ...s.downloads };
+        delete next[dlId];
+        return { downloads: next };
+      });
+      void get().refreshPartialDownloads();
+
+      const payload = extractErrorPayload(err);
+      if (payload.code !== 'CANCELLED') {
+        notifyErrorPayload(payload, {
+          title: ext.locale === 'fa' ? 'خطا در دانلود مدل' : 'Model Download Failed',
+          category: 'download',
+          playSound: true,
+          dedupeKey: `download-model-${dlId}`,
+          action:
+            payload.code === 'INSUFFICIENT_DISK_SPACE'
+              ? undefined
+              : {
+                  label: dict.retry,
+                  onClick: () => {
+                    void get().downloadHfModel(request);
+                  },
+                },
+        });
+      } else {
+        notify({
+          message:
+            ext.locale === 'fa'
+              ? 'دانلود متوقف شد؛ فایل نیمه‌تمام برای ادامه بعدی حفظ شده است.'
+              : 'Download cancelled; partial file kept for resume.',
+          tone: 'info',
+          category: 'download',
+          dedupeKey: `download-model-${dlId}`,
+        });
+      }
+      return null;
     }
   },
 
@@ -403,9 +535,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
       }));
       notify({
         message:
-          ext.locale === 'fa'
-            ? 'تنظیمات پروفایل مدل ذخیره شد.'
-            : 'Model profile settings saved.',
+          ext.locale === 'fa' ? 'تنظیمات پروفایل مدل ذخیره شد.' : 'Model profile settings saved.',
         tone: 'success',
         category: 'model',
         dedupeKey: `profile-saved-${saved.id}`,
@@ -429,7 +559,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
       if (ext.lastLoadedModelProfileId === profileId) {
         recordLastLoadedProfileId(null);
       }
-      // Refresh sidecar so deleting the currently-loaded profile immediately updates status (#66 #7)
+      // Refresh sidecar so deleting the currently-loaded profile immediately updates status
       if (wasLoaded) {
         await get().refreshSidecar();
       }
@@ -453,8 +583,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
     try {
       const sidecar = await api.loadLocalModel({
         profileId,
-        backendOverride:
-          settings.backendPreference === 'auto' ? null : settings.backendPreference,
+        backendOverride: settings.backendPreference === 'auto' ? null : settings.backendPreference,
         binaryOverride: settings.llamaBinaryOverride || null,
         noMmap: ext.noMmap ?? false,
         gpuDeviceIndex: ext.preferredGpuIndex ?? null,
@@ -486,7 +615,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
         .catch(() => null);
       set({ loadingModelId: null, sidecar: status ?? get().sidecar });
       if (payload.code === 'VRAM_OOM') {
-        // Never hardcode 16/4096 here — preserve backend stepped-down suggestion or null (#66 #14)
+        // Never hardcode 16/4096 here — preserve backend stepped-down suggestion or null
         set({
           oomAlert: {
             profileId,
@@ -552,7 +681,7 @@ export const useModelStore = create<ModelStore>((set, get) => ({
     set({ loadingModelId: targetId });
     try {
       // Pass null for ngl/ctx so backend computes iterative step-down from persisted profile,
-      // while preserving the user's backendPreference & llamaBinaryOverride (#66 #14).
+      // while preserving the user's backendPreference & llamaBinaryOverride.
       const sidecar = await api.recoverFromVramOom(
         targetId,
         null,

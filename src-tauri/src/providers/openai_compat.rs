@@ -2,7 +2,6 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -11,10 +10,12 @@ use url::Url;
 
 use crate::error::{detect_context_exceeded, extract_provider_error_detail, AppError};
 
-use super::llama_cpp::{parse_openai_sse_stream, DEFAULT_SSE_IDLE_TIMEOUT};
+use super::llama_cpp::{parse_openai_sse_stream_with_started, DEFAULT_SSE_IDLE_TIMEOUT};
+use super::sse::{drive_sse_stream_with_started, SseState};
 use super::{
-    serialize_openai_messages, ChatCompletionRequest, ChatImagePart, ChatMessagePayload,
-    CompletionStats, InferenceProvider, ProviderHealth, ProviderModelInfo, StreamDelta,
+    parse_embeddings_list, parse_models_list, serialize_openai_messages, ChatCompletionRequest,
+    ChatImagePart, ChatMessagePayload, CompletionStats, InferenceProvider, ProviderHealth,
+    ProviderModelInfo, StreamDelta,
 };
 
 const REMOTE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -298,24 +299,38 @@ impl RemoteHttpProvider {
         let err_body = resp.text().await.unwrap_or_default();
         Err(AppError::from_http_status(status.as_u16(), &err_body))
     }
+
+    async fn send_stream_request(
+        &self,
+        url: String,
+        payload: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<Option<reqwest::Response>, AppError> {
+        let req = self.apply_auth(self.http.post(url)).json(payload);
+
+        let resp = tokio::select! {
+            _ = cancel.cancelled() => return Ok(None),
+            r = req.send() => r?,
+        };
+
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AppError::from_http_status(status, &body));
+        }
+
+        Ok(Some(resp))
+    }
 }
 
-fn parse_models_list(body: &Value) -> Vec<ProviderModelInfo> {
-    body.get("data")
-        .and_then(|d| d.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let id = item.get("id")?.as_str()?.to_string();
-                    let owned_by = item
-                        .get("owned_by")
-                        .and_then(|v| v.as_str())
-                        .map(String::from);
-                    Some(ProviderModelInfo { id, owned_by })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+fn cancelled_completion_stats() -> CompletionStats {
+    CompletionStats {
+        total_tokens: 0,
+        tokens_per_sec: 0.0,
+        ttft_ms: None,
+        cancelled: true,
+        finish_reason: Some("cancelled".to_string()),
+    }
 }
 
 fn parse_ollama_tags(body: &Value) -> Vec<ProviderModelInfo> {
@@ -377,19 +392,7 @@ impl InferenceProvider for RemoteHttpProvider {
             return Err(AppError::from_http_status(status, &body));
         }
         let body: Value = resp.json().await?;
-        let mut out = Vec::new();
-        if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
-            for item in data {
-                if let Some(arr) = item.get("embedding").and_then(|e| e.as_array()) {
-                    out.push(
-                        arr.iter()
-                            .filter_map(|v| v.as_f64().map(|f| f as f32))
-                            .collect(),
-                    );
-                }
-            }
-        }
-        Ok(out)
+        Ok(parse_embeddings_list(&body))
     }
 
     async fn stream_chat(
@@ -419,29 +422,22 @@ impl InferenceProvider for RemoteHttpProvider {
                     payload["max_tokens"] = json!(max_tokens);
                 }
 
-                let req = self
-                    .apply_auth(self.http.post(format!("{base}/v1/chat/completions")))
-                    .json(&payload);
-
-                let resp = tokio::select! {
-                    _ = cancel.cancelled() => {
-                        return Ok(CompletionStats {
-                            total_tokens: 0,
-                            tokens_per_sec: 0.0,
-                            cancelled: true,
-                            finish_reason: Some("cancelled".to_string()),
-                        });
-                    }
-                    r = req.send() => r?,
+                let request_started = Instant::now();
+                let Some(resp) = self
+                    .send_stream_request(format!("{base}/v1/chat/completions"), &payload, &cancel)
+                    .await?
+                else {
+                    return Ok(cancelled_completion_stats());
                 };
 
-                if !resp.status().is_success() {
-                    let status = resp.status().as_u16();
-                    let body = resp.text().await.unwrap_or_default();
-                    return Err(AppError::from_http_status(status, &body));
-                }
-
-                parse_openai_sse_stream(resp, cancel, &mut *on_delta).await
+                parse_openai_sse_stream_with_started(
+                    resp,
+                    request_started,
+                    cancel,
+                    DEFAULT_SSE_IDLE_TIMEOUT,
+                    &mut *on_delta,
+                )
+                .await
             }
             RemoteApiFormat::AnthropicMessages => {
                 let system_prompt: String = request
@@ -466,29 +462,22 @@ impl InferenceProvider for RemoteHttpProvider {
                     payload["system"] = json!(system_prompt);
                 }
 
-                let req = self
-                    .apply_auth(self.http.post(format!("{base}/v1/messages")))
-                    .json(&payload);
-
-                let resp = tokio::select! {
-                    _ = cancel.cancelled() => {
-                        return Ok(CompletionStats {
-                            total_tokens: 0,
-                            tokens_per_sec: 0.0,
-                            cancelled: true,
-                            finish_reason: Some("cancelled".to_string()),
-                        });
-                    }
-                    r = req.send() => r?,
+                let request_started = Instant::now();
+                let Some(resp) = self
+                    .send_stream_request(format!("{base}/v1/messages"), &payload, &cancel)
+                    .await?
+                else {
+                    return Ok(cancelled_completion_stats());
                 };
 
-                if !resp.status().is_success() {
-                    let status = resp.status().as_u16();
-                    let body = resp.text().await.unwrap_or_default();
-                    return Err(AppError::from_http_status(status, &body));
-                }
-
-                parse_anthropic_sse_stream(resp, cancel, &mut *on_delta).await
+                parse_anthropic_sse_stream_with_started(
+                    resp,
+                    request_started,
+                    cancel,
+                    DEFAULT_SSE_IDLE_TIMEOUT,
+                    &mut *on_delta,
+                )
+                .await
             }
         }
     }
@@ -508,93 +497,33 @@ pub async fn parse_anthropic_sse_stream_with_timeout(
     idle_timeout: Duration,
     on_delta: &mut (dyn FnMut(StreamDelta) + Send),
 ) -> Result<CompletionStats, AppError> {
-    let started = Instant::now();
-    let mut byte_stream = resp.bytes_stream();
-    let mut raw_buf: Vec<u8> = Vec::with_capacity(4096);
-    let mut total_tokens = 0usize;
-    let mut finish_reason: Option<String> = None;
-    let mut in_thinking = false;
+    parse_anthropic_sse_stream_with_started(resp, Instant::now(), cancel, idle_timeout, on_delta)
+        .await
+}
 
-    loop {
-        let next_chunk = tokio::select! {
-            _ = cancel.cancelled() => {
-                let elapsed = started.elapsed().as_secs_f64().max(0.001);
-                return Ok(CompletionStats {
-                    total_tokens,
-                    tokens_per_sec: total_tokens as f64 / elapsed,
-                    cancelled: true,
-                    finish_reason: Some("cancelled".to_string()),
-                });
-            }
-            res = tokio::time::timeout(idle_timeout, byte_stream.next()) => {
-                match res {
-                    Ok(chunk_opt) => chunk_opt,
-                    Err(_) => return Err(AppError::StreamTimeout),
-                }
-            }
-        };
-
-        let Some(chunk_res) = next_chunk else {
-            break;
-        };
-        let chunk = chunk_res?;
-        raw_buf.extend_from_slice(&chunk);
-
-        while let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
-            let line_bytes: Vec<u8> = raw_buf.drain(..=pos).collect();
-            let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
-
-            if process_anthropic_sse_line(
-                &line,
-                &mut total_tokens,
-                &mut finish_reason,
-                &mut in_thinking,
-                on_delta,
-            )? {
-                let elapsed = started.elapsed().as_secs_f64().max(0.001);
-                return Ok(CompletionStats {
-                    total_tokens,
-                    tokens_per_sec: total_tokens as f64 / elapsed,
-                    cancelled: false,
-                    finish_reason: finish_reason.or_else(|| Some("stop".to_string())),
-                });
-            }
-        }
-    }
-
-    if !raw_buf.is_empty() {
-        let line = String::from_utf8_lossy(&raw_buf).trim().to_string();
-        let _ = process_anthropic_sse_line(
-            &line,
-            &mut total_tokens,
-            &mut finish_reason,
-            &mut in_thinking,
-            on_delta,
-        )?;
-    }
-
-    if in_thinking {
-        on_delta(StreamDelta {
-            text: "</think>\n".to_string(),
-            finish_reason: None,
-        });
-    }
-
-    let elapsed = started.elapsed().as_secs_f64().max(0.001);
-    Ok(CompletionStats {
-        total_tokens,
-        tokens_per_sec: total_tokens as f64 / elapsed,
-        cancelled: false,
-        finish_reason: finish_reason.or_else(|| Some("stop".to_string())),
-    })
+async fn parse_anthropic_sse_stream_with_started(
+    resp: reqwest::Response,
+    started: Instant,
+    cancel: CancellationToken,
+    idle_timeout: Duration,
+    on_delta: &mut (dyn FnMut(StreamDelta) + Send),
+) -> Result<CompletionStats, AppError> {
+    drive_sse_stream_with_started(
+        resp,
+        started,
+        cancel,
+        idle_timeout,
+        Some("stop"),
+        on_delta,
+        process_anthropic_sse_line,
+    )
+    .await
 }
 
 /// Processes a single Anthropic SSE line. Returns `Ok(true)` on `message_stop`.
 fn process_anthropic_sse_line(
     line: &str,
-    total_tokens: &mut usize,
-    finish_reason: &mut Option<String>,
-    in_thinking: &mut bool,
+    state: &mut SseState,
     on_delta: &mut (dyn FnMut(StreamDelta) + Send),
 ) -> Result<bool, AppError> {
     let Some(data) = line.strip_prefix("data:") else {
@@ -631,7 +560,9 @@ fn process_anthropic_sse_line(
                 return Err(AppError::Provider(format!("HTTP 429 rate_limit: {detail}")));
             }
             if err_type == "authentication_error" {
-                return Err(AppError::Provider(format!("HTTP 401 authentication: {detail}")));
+                return Err(AppError::Provider(format!(
+                    "HTTP 401 authentication: {detail}"
+                )));
             }
             return Err(AppError::Provider(format!("{err_type}: {detail}")));
         }
@@ -640,8 +571,8 @@ fn process_anthropic_sse_line(
                 .get("content_block")
                 .and_then(|b| b.get("type"))
                 .and_then(|t| t.as_str());
-            if block_type == Some("thinking") && !*in_thinking {
-                *in_thinking = true;
+            if block_type == Some("thinking") && !state.in_reasoning {
+                state.in_reasoning = true;
                 on_delta(StreamDelta {
                     text: "<think>".to_string(),
                     finish_reason: None,
@@ -655,16 +586,19 @@ fn process_anthropic_sse_line(
                 .and_then(|t| t.as_str())
                 .unwrap_or("");
             if delta_type == "thinking_delta" {
-                if let Some(thinking) = delta.and_then(|d| d.get("thinking")).and_then(|t| t.as_str())
+                if let Some(thinking) = delta
+                    .and_then(|d| d.get("thinking"))
+                    .and_then(|t| t.as_str())
                 {
                     if !thinking.is_empty() {
+                        state.record_token();
                         let mut out = String::new();
-                        if !*in_thinking {
+                        if !state.in_reasoning {
                             out.push_str("<think>");
-                            *in_thinking = true;
+                            state.in_reasoning = true;
                         }
                         out.push_str(thinking);
-                        *total_tokens += 1;
+                        state.total_tokens += 1;
                         on_delta(StreamDelta {
                             text: out,
                             finish_reason: None,
@@ -673,13 +607,14 @@ fn process_anthropic_sse_line(
                 }
             } else if let Some(text) = delta.and_then(|d| d.get("text")).and_then(|t| t.as_str()) {
                 if !text.is_empty() {
+                    state.record_token();
                     let mut out = String::new();
-                    if *in_thinking {
+                    if state.in_reasoning {
                         out.push_str("</think>\n");
-                        *in_thinking = false;
+                        state.in_reasoning = false;
                     }
                     out.push_str(text);
-                    *total_tokens += 1;
+                    state.total_tokens += 1;
                     on_delta(StreamDelta {
                         text: out,
                         finish_reason: None,
@@ -688,8 +623,8 @@ fn process_anthropic_sse_line(
             }
         }
         "content_block_stop" => {
-            if *in_thinking {
-                *in_thinking = false;
+            if state.in_reasoning {
+                state.in_reasoning = false;
                 on_delta(StreamDelta {
                     text: "</think>\n".to_string(),
                     finish_reason: None,
@@ -702,28 +637,19 @@ fn process_anthropic_sse_line(
                 .and_then(|d| d.get("stop_reason"))
                 .and_then(|s| s.as_str())
             {
-                *finish_reason = Some(sr.to_string());
+                state.finish_reason = Some(sr.to_string());
             }
             if let Some(out_tokens) = val
                 .get("usage")
                 .and_then(|u| u.get("output_tokens"))
                 .and_then(|n| n.as_u64())
             {
-                if (out_tokens as usize) > *total_tokens {
-                    *total_tokens = out_tokens as usize;
+                if (out_tokens as usize) > state.total_tokens {
+                    state.total_tokens = out_tokens as usize;
                 }
             }
         }
-        "message_stop" => {
-            if *in_thinking {
-                *in_thinking = false;
-                on_delta(StreamDelta {
-                    text: "</think>\n".to_string(),
-                    finish_reason: None,
-                });
-            }
-            return Ok(true);
-        }
+        "message_stop" => return Ok(true),
         _ => {}
     }
 
@@ -772,12 +698,36 @@ mod tests {
     #[test]
     fn sanitizes_anthropic_turn_alternation() {
         let msgs = vec![
-            ChatMessagePayload { role: "system".into(), content: "sys".into(), images: Vec::new() },
-            ChatMessagePayload { role: "assistant".into(), content: "orphan".into(), images: Vec::new() },
-            ChatMessagePayload { role: "user".into(), content: "سلام".into(), images: Vec::new() },
-            ChatMessagePayload { role: "user".into(), content: "ادامه سوال".into(), images: Vec::new() },
-            ChatMessagePayload { role: "assistant".into(), content: "   ".into(), images: Vec::new() },
-            ChatMessagePayload { role: "assistant".into(), content: "پاسخ".into(), images: Vec::new() },
+            ChatMessagePayload {
+                role: "system".into(),
+                content: "sys".into(),
+                images: Vec::new(),
+            },
+            ChatMessagePayload {
+                role: "assistant".into(),
+                content: "orphan".into(),
+                images: Vec::new(),
+            },
+            ChatMessagePayload {
+                role: "user".into(),
+                content: "سلام".into(),
+                images: Vec::new(),
+            },
+            ChatMessagePayload {
+                role: "user".into(),
+                content: "ادامه سوال".into(),
+                images: Vec::new(),
+            },
+            ChatMessagePayload {
+                role: "assistant".into(),
+                content: "   ".into(),
+                images: Vec::new(),
+            },
+            ChatMessagePayload {
+                role: "assistant".into(),
+                content: "پاسخ".into(),
+                images: Vec::new(),
+            },
         ];
         let sanitized = sanitize_anthropic_messages(&msgs);
         assert_eq!(sanitized.len(), 2);
@@ -803,7 +753,10 @@ mod tests {
         let openai_parts = openai[0]["content"].as_array().unwrap();
         assert_eq!(openai_parts.len(), 2);
         assert_eq!(openai_parts[0]["type"], "image_url");
-        assert_eq!(openai_parts[0]["image_url"]["url"], "data:image/png;base64,iVBORw0KGgo=");
+        assert_eq!(
+            openai_parts[0]["image_url"]["url"],
+            "data:image/png;base64,iVBORw0KGgo="
+        );
         assert_eq!(openai_parts[1]["type"], "text");
         assert_eq!(openai_parts[1]["text"], "این تصویر چیست؟");
 

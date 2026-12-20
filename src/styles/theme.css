@@ -4,16 +4,16 @@
 
 /* Compact UI labels use the document font scale and inherit their row's leading. */
 @theme {
-  --text-ui-9: .5625rem;
-  --text-ui-9-5: .59375rem;
-  --text-ui-10: .625rem;
-  --text-ui-10-5: .65625rem;
-  --text-ui-11: .6875rem;
-  --text-ui-11-5: .71875rem;
-  --text-ui-12: .75rem;
-  --text-ui-12-5: .78125rem;
-  --text-ui-13: .8125rem;
-  --text-ui-13-5: .84375rem;
+  --text-ui-9: 0.5625rem;
+  --text-ui-9-5: 0.59375rem;
+  --text-ui-10: 0.625rem;
+  --text-ui-10-5: 0.65625rem;
+  --text-ui-11: 0.6875rem;
+  --text-ui-11-5: 0.71875rem;
+  --text-ui-12: 0.75rem;
+  --text-ui-12-5: 0.78125rem;
+  --text-ui-13: 0.8125rem;
+  --text-ui-13-5: 0.84375rem;
 
   /* The photo lightbox is mounted on body and keeps a dark matte in every theme. */
   --color-lightbox-scrim: #000;
@@ -36,7 +36,8 @@
   --radius-popover: var(--fb-radius-popover);
   --radius-full: var(--fb-radius-pill);
   --font-sans: "Vazirmatn Variable", "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   --font-display: "Gulzar", "Vazirmatn Variable", serif;
 
   /* Elevation & Surface Ramp */
@@ -93,67 +94,62 @@ html.dark {
 
   /* Multi-Layered Obsidian Elevation Tiers */
   --fb-canvas-deep: #060505;
-  --fb-canvas: #0A0809;
+  --fb-canvas: #0a0809;
   --fb-inset-well: #070506;
-  --fb-chrome: #110D0F;
+  --fb-chrome: #110d0f;
   --fb-surface: #181214;
-  --fb-surface-elevated: #231A1D;
-  --fb-surface-hover: #2E2226;
-  --fb-surface-floating: #261C20;
+  --fb-surface-elevated: #231a1d;
+  --fb-surface-hover: #2e2226;
+  --fb-surface-floating: #261c20;
 
   /* Burgundy Velvet (Central Toranj Field) */
-  --fb-ruby-deep: #540A15;
-  --fb-ruby: #7F1222;
-  --fb-ruby-hover: #9E1A2D;
-  --fb-ruby-bright: #BF253C;
+  --fb-ruby-deep: #540a15;
+  --fb-ruby: #7f1222;
+  --fb-ruby-hover: #9e1a2d;
+  --fb-ruby-bright: #bf253c;
   --fb-ruby-soft: rgba(143, 22, 39, 0.28);
   --fb-ruby-glow: rgba(176, 34, 53, 0.36);
 
   /* Petrol Teal & Turquoise (Floral Bands Above/Below Toranj) */
-  --fb-turquoise-deep: #143E46;
-  --fb-turquoise: #25646F;
-  --fb-turquoise-bright: #54C2D0;
+  --fb-turquoise-deep: #143e46;
+  --fb-turquoise: #25646f;
+  --fb-turquoise-bright: #54c2d0;
   --fb-turquoise-soft: rgba(37, 100, 111, 0.24);
   --fb-turquoise-glow: rgba(84, 194, 208, 0.32);
 
   /* Burnished Antique Gold (Calligraphic Thread & Filigree Bevels) */
-  --fb-gold-bright: #F4D896;
-  --fb-gold: #DFBA70;
-  --fb-gold-bevel: #A9823C;
-  --fb-gold-hairline: rgba(226, 188, 114, 0.30);
+  --fb-gold-bright: #f4d896;
+  --fb-gold: #dfba70;
+  --fb-gold-bevel: #a9823c;
+  --fb-gold-hairline: rgba(226, 188, 114, 0.3);
   --fb-gold-active: rgba(244, 214, 150, 0.58);
   --fb-gold-glow: rgba(223, 186, 112, 0.14);
 
   /* High-Contrast Ivory Ink */
-  --fb-ink-primary: #FCF7EF;
-  --fb-ink-secondary: #D7CABB;
-  --fb-ink-muted: #BAAA9C;
-  --fb-ink-on-accent: #FCF7EF;
+  --fb-ink-primary: #fcf7ef;
+  --fb-ink-secondary: #d7cabb;
+  --fb-ink-muted: #baaa9c;
+  --fb-ink-on-accent: #fcf7ef;
 
   /* Borders & Top Specular Lighting */
   --fb-border-subtle: rgba(226, 188, 114, 0.19);
   --fb-border-strong: rgba(236, 202, 134, 0.36);
   --fb-specular-top: inset 0 1px 0 rgba(244, 214, 150, 0.12);
-  --fb-specular-strong: inset 0 1px 0 rgba(248, 224, 168, 0.20);
+  --fb-specular-strong: inset 0 1px 0 rgba(248, 224, 168, 0.2);
 
   /* Multi-Layer Elevation Shadows (Consistent Overhead Light Source) */
-  --fb-shadow-sm:
-    0 1px 2px rgba(4, 2, 2, 0.58),
-    0 4px 12px -2px rgba(4, 2, 2, 0.48);
+  --fb-shadow-sm: 0 1px 2px rgba(4, 2, 2, 0.58), 0 4px 12px -2px rgba(4, 2, 2, 0.48);
   --fb-shadow-card:
-    0 1px 2px rgba(4, 2, 2, 0.66),
-    0 10px 26px -6px rgba(3, 1, 2, 0.74),
+    0 1px 2px rgba(4, 2, 2, 0.66), 0 10px 26px -6px rgba(3, 1, 2, 0.74),
     0 22px 44px -14px rgba(3, 1, 2, 0.62);
   --fb-shadow-floating:
-    0 2px 6px rgba(4, 2, 2, 0.72),
-    0 20px 48px -10px rgba(2, 1, 2, 0.86),
+    0 2px 6px rgba(4, 2, 2, 0.72), 0 20px 48px -10px rgba(2, 1, 2, 0.86),
     0 40px 88px -16px rgba(2, 1, 2, 0.92);
   --fb-shadow-inset:
-    inset 0 2px 6px rgba(2, 1, 1, 0.78),
-    inset 0 1px 1px rgba(2, 1, 1, 0.88),
+    inset 0 2px 6px rgba(2, 1, 1, 0.78), inset 0 1px 1px rgba(2, 1, 1, 0.88),
     0 1px 0 rgba(244, 214, 150, 0.08);
   --fb-shadow-velvet:
-    inset 0 1px 0 rgba(254, 226, 174, 0.30),
+    inset 0 1px 0 rgba(254, 226, 174, 0.3),
     inset 0 -1px 0 rgba(36, 3, 8, 0.58),
     0 2px 6px rgba(4, 1, 2, 0.68),
     0 10px 24px -6px rgba(127, 18, 34, 0.56);
@@ -169,23 +165,23 @@ html.dark {
     0 10px 22px -6px rgba(20, 62, 70, 0.52);
 
   /* Code Card Chrome (Dark code panel) */
-  --fb-code-bg: #0C090A;
+  --fb-code-bg: #0c090a;
   --fb-code-header: #181214;
   --fb-code-border: rgba(226, 188, 114, 0.25);
 
   /* Surface Gradients */
-  --fb-card-bg: linear-gradient(180deg, #1E1619 0%, #161012 100%);
-  --fb-card-hover-bg: linear-gradient(180deg, #281E21 0%, #1D1518 100%);
-  --fb-chrome-bg: linear-gradient(180deg, #161113 0%, #100C0E 100%);
-  --fb-sidebar-bg: linear-gradient(180deg, #151012 0%, #0E0A0C 100%);
-  --fb-modal-bg: linear-gradient(180deg, #271D20 0%, #1A1316 100%);
-  --fb-user-bubble-bg: linear-gradient(155deg, #43131D 0%, #2B0D14 55%, #210A10 100%);
-  --fb-assistant-bubble-bg: linear-gradient(180deg, #1C1517 0%, #140F11 100%);
+  --fb-card-bg: linear-gradient(180deg, #1e1619 0%, #161012 100%);
+  --fb-card-hover-bg: linear-gradient(180deg, #281e21 0%, #1d1518 100%);
+  --fb-chrome-bg: linear-gradient(180deg, #161113 0%, #100c0e 100%);
+  --fb-sidebar-bg: linear-gradient(180deg, #151012 0%, #0e0a0c 100%);
+  --fb-modal-bg: linear-gradient(180deg, #271d20 0%, #1a1316 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #43131d 0%, #2b0d14 55%, #210a10 100%);
+  --fb-assistant-bubble-bg: linear-gradient(180deg, #1c1517 0%, #140f11 100%);
   --fb-backdrop-bg: rgba(5, 3, 4, 0.78);
 }
 
 /* Text and controls sit directly on the naturally uneven black wool. */
-html[data-theme=dark] .transcript-scroll {
+html[data-theme="dark"] .transcript-scroll {
   --fb-ink-primary: #fff4de;
   --fb-ink-secondary: #e5d8c3;
   --fb-ink-muted: #cfbca5;
@@ -205,65 +201,60 @@ html.light {
   color-scheme: light;
 
   /* Warm Illuminated Parchment & Ivory-Vellum Elevation Tiers */
-  --fb-canvas-deep: #E5D8C3;
-  --fb-canvas: #F3EAD9;
-  --fb-inset-well: #E8DCC7;
-  --fb-chrome: #F8F1E3;
-  --fb-surface: #FBF6EC;
-  --fb-surface-elevated: #FFFDF8;
-  --fb-surface-hover: #F1E5CF;
-  --fb-surface-floating: #FFFDF9;
+  --fb-canvas-deep: #e5d8c3;
+  --fb-canvas: #f3ead9;
+  --fb-inset-well: #e8dcc7;
+  --fb-chrome: #f8f1e3;
+  --fb-surface: #fbf6ec;
+  --fb-surface-elevated: #fffdf8;
+  --fb-surface-hover: #f1e5cf;
+  --fb-surface-floating: #fffdf9;
 
   /* Deep Persian Ruby Velvet */
-  --fb-ruby-deep: #5A0B17;
+  --fb-ruby-deep: #5a0b17;
   --fb-ruby: #801222;
-  --fb-ruby-hover: #9C1B2E;
-  --fb-ruby-bright: #B8243A;
+  --fb-ruby-hover: #9c1b2e;
+  --fb-ruby-bright: #b8243a;
   --fb-ruby-soft: rgba(128, 18, 34, 0.11);
   --fb-ruby-glow: rgba(128, 18, 34, 0.22);
 
   /* Deep Petrol Teal (High Contrast on Parchment) */
-  --fb-turquoise-deep: #103A42;
-  --fb-turquoise: #1A5761;
+  --fb-turquoise-deep: #103a42;
+  --fb-turquoise: #1a5761;
   --fb-turquoise-bright: #156470;
   --fb-turquoise-soft: rgba(26, 87, 97, 0.13);
   --fb-turquoise-glow: rgba(26, 87, 97, 0.24);
 
   /* Burnished Antique Bronze-Gold (WCAG AA+ on Ivory) */
   --fb-gold-bright: #775015;
-  --fb-gold: #70490E;
-  --fb-gold-bevel: #6B4710;
+  --fb-gold: #70490e;
+  --fb-gold-bevel: #6b4710;
   --fb-gold-hairline: rgba(138, 94, 25, 0.32);
   --fb-gold-active: rgba(138, 94, 25, 0.65);
   --fb-gold-glow: rgba(158, 114, 38, 0.11);
 
   /* Razor-Sharp Sepia-Obsidian Ink */
   --fb-ink-primary: #181110;
-  --fb-ink-secondary: #4C3D34;
-  --fb-ink-muted: #705E53;
-  --fb-ink-on-accent: #FCF7EF;
+  --fb-ink-secondary: #4c3d34;
+  --fb-ink-muted: #705e53;
+  --fb-ink-on-accent: #fcf7ef;
 
   /* Warm Architectural Borders & Sunlight Specular Highlights */
   --fb-border-subtle: rgba(130, 92, 34, 0.22);
-  --fb-border-strong: rgba(130, 92, 34, 0.40);
+  --fb-border-strong: rgba(130, 92, 34, 0.4);
   --fb-specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.88);
   --fb-specular-strong: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 
   /* Warm Sepia-Umbra Multi-Layer Shadows (Crisp Lift Over Full-Window Carpet) */
-  --fb-shadow-sm:
-    0 1px 2px rgba(24, 13, 8, 0.14),
-    0 6px 16px -3px rgba(20, 10, 6, 0.18);
+  --fb-shadow-sm: 0 1px 2px rgba(24, 13, 8, 0.14), 0 6px 16px -3px rgba(20, 10, 6, 0.18);
   --fb-shadow-card:
-    0 1px 3px rgba(24, 13, 8, 0.16),
-    0 12px 28px -6px rgba(18, 9, 5, 0.26),
-    0 24px 48px -14px rgba(18, 9, 5, 0.20);
+    0 1px 3px rgba(24, 13, 8, 0.16), 0 12px 28px -6px rgba(18, 9, 5, 0.26),
+    0 24px 48px -14px rgba(18, 9, 5, 0.2);
   --fb-shadow-floating:
-    0 4px 12px rgba(20, 10, 6, 0.18),
-    0 22px 48px -10px rgba(16, 8, 4, 0.30),
+    0 4px 12px rgba(20, 10, 6, 0.18), 0 22px 48px -10px rgba(16, 8, 4, 0.3),
     0 42px 84px -20px rgba(16, 8, 4, 0.24);
   --fb-shadow-inset:
-    inset 0 2px 5px rgba(56, 36, 20, 0.13),
-    inset 0 1px 1px rgba(56, 36, 20, 0.11),
+    inset 0 2px 5px rgba(56, 36, 20, 0.13), inset 0 1px 1px rgba(56, 36, 20, 0.11),
     0 1px 0 rgba(255, 255, 255, 0.78);
   --fb-shadow-velvet:
     inset 0 1px 0 rgba(255, 228, 186, 0.34),
@@ -276,24 +267,24 @@ html.light {
     0 4px 10px rgba(42, 14, 18, 0.26),
     0 12px 24px -6px rgba(156, 27, 46, 0.42);
   --fb-shadow-teal:
-    inset 0 1px 0 rgba(176, 236, 244, 0.30),
-    inset 0 -1px 0 rgba(10, 36, 40, 0.40),
+    inset 0 1px 0 rgba(176, 236, 244, 0.3),
+    inset 0 -1px 0 rgba(10, 36, 40, 0.4),
     0 2px 6px rgba(14, 38, 42, 0.18),
     0 8px 18px -6px rgba(26, 87, 97, 0.32);
 
   /* Code Card (Inlaid Obsidian Jewelry Box on Warm Parchment for Shiki vitesse-dark) */
   --fb-code-bg: #141011;
-  --fb-code-header: #21191C;
+  --fb-code-header: #21191c;
   --fb-code-border: rgba(138, 94, 25, 0.38);
 
   /* Surface Gradients */
-  --fb-card-bg: linear-gradient(180deg, #FFFDF9 0%, #FAF3E6 100%);
-  --fb-card-hover-bg: linear-gradient(180deg, #FFFFFF 0%, #FCF6EC 100%);
-  --fb-chrome-bg: linear-gradient(180deg, #FBF6EB 0%, #F4EBDC 100%);
-  --fb-sidebar-bg: linear-gradient(180deg, #F9F2E5 0%, #EFE4D1 100%);
-  --fb-modal-bg: linear-gradient(180deg, #FFFDF9 0%, #F8F0E2 100%);
-  --fb-user-bubble-bg: linear-gradient(155deg, #FAF0EE 0%, #F2DFDC 100%);
-  --fb-assistant-bubble-bg: linear-gradient(180deg, #FFFDF8 0%, #FAF4E8 100%);
+  --fb-card-bg: linear-gradient(180deg, #fffdf9 0%, #faf3e6 100%);
+  --fb-card-hover-bg: linear-gradient(180deg, #ffffff 0%, #fcf6ec 100%);
+  --fb-chrome-bg: linear-gradient(180deg, #fbf6eb 0%, #f4ebdc 100%);
+  --fb-sidebar-bg: linear-gradient(180deg, #f9f2e5 0%, #efe4d1 100%);
+  --fb-modal-bg: linear-gradient(180deg, #fffdf9 0%, #f8f0e2 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #faf0ee 0%, #f2dfdc 100%);
+  --fb-assistant-bubble-bg: linear-gradient(180deg, #fffdf8 0%, #faf4e8 100%);
   --fb-backdrop-bg: rgba(24, 16, 13, 0.56);
 }
 
@@ -303,91 +294,91 @@ html.light {
 
 /* 03 Shadow Khatam — Ebony, walnut marquetry, rosewood & antique brass-ivory */
 html:not(.light)[data-icon-pack="03-shadow-khatam"] {
-  --fb-ruby-deep: #4F1B12;
-  --fb-ruby: #7C2D1E;
+  --fb-ruby-deep: #4f1b12;
+  --fb-ruby: #7c2d1e;
   --fb-ruby-hover: #993927;
-  --fb-ruby-bright: #B64833;
+  --fb-ruby-bright: #b64833;
   --fb-ruby-soft: rgba(124, 45, 30, 0.28);
-  --fb-gold-bright: #F0D9AB;
-  --fb-gold: #D9BA82;
-  --fb-gold-bevel: #9F7E4B;
-  --fb-turquoise: #28615B;
-  --fb-turquoise-bright: #53B6AC;
-  --fb-user-bubble-bg: linear-gradient(155deg, #3D1C15 0%, #27120E 60%, #1D0D0A 100%);
+  --fb-gold-bright: #f0d9ab;
+  --fb-gold: #d9ba82;
+  --fb-gold-bevel: #9f7e4b;
+  --fb-turquoise: #28615b;
+  --fb-turquoise-bright: #53b6ac;
+  --fb-user-bubble-bg: linear-gradient(155deg, #3d1c15 0%, #27120e 60%, #1d0d0a 100%);
 }
 html.light[data-icon-pack="03-shadow-khatam"] {
-  --fb-ruby-deep: #521D13;
-  --fb-ruby: #7E2F20;
-  --fb-ruby-hover: #9A3B29;
-  --fb-ruby-bright: #B54934;
+  --fb-ruby-deep: #521d13;
+  --fb-ruby: #7e2f20;
+  --fb-ruby-hover: #9a3b29;
+  --fb-ruby-bright: #b54934;
   --fb-ruby-soft: rgba(126, 47, 32, 0.11);
-  --fb-gold: #845F24;
-  --fb-gold-bright: #A47830;
-  --fb-turquoise: #1D5852;
+  --fb-gold: #845f24;
+  --fb-gold-bright: #a47830;
+  --fb-turquoise: #1d5852;
   --fb-turquoise-bright: #196860;
-  --fb-user-bubble-bg: linear-gradient(155deg, #FAF1EB 0%, #F1E1D6 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #faf1eb 0%, #f1e1d6 100%);
 }
 
 /* 04 Carbon and Cinnabar — Plum-black paper, bold cinnabar woodcut & warm cream */
 html:not(.light)[data-icon-pack="04-carbon-and-cinnabar"] {
-  --fb-ruby-deep: #62140E;
-  --fb-ruby: #98241A;
-  --fb-ruby-hover: #B82E22;
-  --fb-ruby-bright: #D43C2E;
+  --fb-ruby-deep: #62140e;
+  --fb-ruby: #98241a;
+  --fb-ruby-hover: #b82e22;
+  --fb-ruby-bright: #d43c2e;
   --fb-ruby-soft: rgba(152, 36, 26, 0.28);
-  --fb-gold-bright: #F4E1C5;
-  --fb-gold: #E2C69E;
-  --fb-gold-bevel: #AC8A5E;
-  --fb-turquoise: #255D69;
-  --fb-turquoise-bright: #52B8CB;
-  --fb-user-bubble-bg: linear-gradient(155deg, #471612 0%, #2D0F0D 60%, #220B0A 100%);
+  --fb-gold-bright: #f4e1c5;
+  --fb-gold: #e2c69e;
+  --fb-gold-bevel: #ac8a5e;
+  --fb-turquoise: #255d69;
+  --fb-turquoise-bright: #52b8cb;
+  --fb-user-bubble-bg: linear-gradient(155deg, #471612 0%, #2d0f0d 60%, #220b0a 100%);
 }
 html.light[data-icon-pack="04-carbon-and-cinnabar"] {
   --fb-ruby-deep: #661610;
-  --fb-ruby: #98251B;
-  --fb-ruby-hover: #B62F23;
-  --fb-ruby-bright: #CE3B2E;
+  --fb-ruby: #98251b;
+  --fb-ruby-hover: #b62f23;
+  --fb-ruby-bright: #ce3b2e;
   --fb-ruby-soft: rgba(152, 37, 27, 0.11);
-  --fb-gold: #8B5724;
-  --fb-gold-bright: #AA6E32;
-  --fb-turquoise: #1B5561;
+  --fb-gold: #8b5724;
+  --fb-gold-bright: #aa6e32;
+  --fb-turquoise: #1b5561;
   --fb-turquoise-bright: #176270;
-  --fb-user-bubble-bg: linear-gradient(155deg, #FBF0EC 0%, #F3DFD8 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #fbf0ec 0%, #f3dfd8 100%);
 }
 
 /* 06 Midnight Brocade — Blackberry velvet, damson silk & dusty rose-silver */
 html:not(.light)[data-icon-pack="06-midnight-brocade"] {
-  --fb-ruby-deep: #46122B;
-  --fb-ruby: #6E1E44;
-  --fb-ruby-hover: #8A2857;
-  --fb-ruby-bright: #A9356D;
-  --fb-ruby-soft: rgba(110, 30, 68, 0.30);
-  --fb-gold-bright: #EED0DF;
-  --fb-gold: #D7AFC2;
-  --fb-gold-bevel: #9E7287;
-  --fb-gold-hairline: rgba(215, 175, 194, 0.30);
+  --fb-ruby-deep: #46122b;
+  --fb-ruby: #6e1e44;
+  --fb-ruby-hover: #8a2857;
+  --fb-ruby-bright: #a9356d;
+  --fb-ruby-soft: rgba(110, 30, 68, 0.3);
+  --fb-gold-bright: #eed0df;
+  --fb-gold: #d7afc2;
+  --fb-gold-bevel: #9e7287;
+  --fb-gold-hairline: rgba(215, 175, 194, 0.3);
   --fb-gold-active: rgba(238, 208, 223, 0.56);
   --fb-gold-glow: rgba(215, 175, 194, 0.14);
   --fb-border-subtle: rgba(215, 175, 194, 0.19);
   --fb-border-strong: rgba(226, 188, 206, 0.36);
-  --fb-turquoise: #235D66;
-  --fb-turquoise-bright: #58C0CB;
-  --fb-user-bubble-bg: linear-gradient(155deg, #3C1429 0%, #260D1B 60%, #1C0A14 100%);
+  --fb-turquoise: #235d66;
+  --fb-turquoise-bright: #58c0cb;
+  --fb-user-bubble-bg: linear-gradient(155deg, #3c1429 0%, #260d1b 60%, #1c0a14 100%);
 }
 html.light[data-icon-pack="06-midnight-brocade"] {
-  --fb-ruby-deep: #4B142E;
-  --fb-ruby: #721F47;
-  --fb-ruby-hover: #8E2A5A;
-  --fb-ruby-bright: #AA366E;
+  --fb-ruby-deep: #4b142e;
+  --fb-ruby: #721f47;
+  --fb-ruby-hover: #8e2a5a;
+  --fb-ruby-bright: #aa366e;
   --fb-ruby-soft: rgba(114, 31, 71, 0.11);
-  --fb-gold: #7C3D5C;
-  --fb-gold-bright: #994D72;
-  --fb-gold-hairline: rgba(124, 61, 92, 0.30);
+  --fb-gold: #7c3d5c;
+  --fb-gold-bright: #994d72;
+  --fb-gold-hairline: rgba(124, 61, 92, 0.3);
   --fb-gold-active: rgba(124, 61, 92, 0.62);
-  --fb-gold-glow: rgba(124, 61, 92, 0.10);
-  --fb-border-subtle: rgba(124, 61, 92, 0.20);
+  --fb-gold-glow: rgba(124, 61, 92, 0.1);
+  --fb-border-subtle: rgba(124, 61, 92, 0.2);
   --fb-border-strong: rgba(124, 61, 92, 0.38);
-  --fb-user-bubble-bg: linear-gradient(155deg, #FAF0F5 0%, #F1DFEA 100%);
+  --fb-user-bubble-bg: linear-gradient(155deg, #faf0f5 0%, #f1dfea 100%);
 }
 
 /* ==========================================================================
@@ -406,7 +397,10 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     overflow: hidden;
     text-rendering: optimizeLegibility;
     font-optical-sizing: auto;
-    font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+    font-feature-settings:
+      "kern" 1,
+      "liga" 1,
+      "calt" 1;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -421,7 +415,6 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     outline: var(--fb-focus-width) solid var(--fb-gold-active);
     outline-offset: var(--fb-focus-offset);
   }
-
 }
 
 /* ==========================================================================
@@ -533,12 +526,7 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     inset-block-start: 0;
     height: 1px;
     pointer-events: none;
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      var(--fb-gold-active) 50%,
-      transparent 100%
-    );
+    background: linear-gradient(90deg, transparent 0%, var(--fb-gold-active) 50%, transparent 100%);
     opacity: 0;
     transition: opacity 180ms ease;
   }
@@ -655,11 +643,7 @@ html.light[data-icon-pack="06-midnight-brocade"] {
   /* 8. Petrol Teal Secondary Jewel Button */
   .fyby-teal-btn {
     position: relative;
-    background: linear-gradient(
-      180deg,
-      var(--fb-turquoise) 0%,
-      var(--fb-turquoise-deep) 100%
-    );
+    background: linear-gradient(180deg, var(--fb-turquoise) 0%, var(--fb-turquoise-deep) 100%);
     color: var(--fb-ink-on-accent);
     border: 1px solid rgba(114, 212, 224, 0.36);
     box-shadow: var(--fb-shadow-teal);
@@ -696,7 +680,7 @@ html.light[data-icon-pack="06-midnight-brocade"] {
       box-shadow 180ms ease;
   }
   html.light .fyby-teal-pill {
-    border-color: rgba(21, 100, 112, 0.30);
+    border-color: rgba(21, 100, 112, 0.3);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   }
   .fyby-teal-pill[data-active="true"] {
@@ -758,28 +742,16 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     height: 1px;
     flex: 1;
     border: 0;
-    background: linear-gradient(
-      90deg,
-      var(--fb-gold-hairline) 0%,
-      transparent 100%
-    );
+    background: linear-gradient(90deg, var(--fb-gold-hairline) 0%, transparent 100%);
   }
   html[dir="rtl"] .fyby-gold-rule-start {
-    background: linear-gradient(
-      270deg,
-      var(--fb-gold-hairline) 0%,
-      transparent 100%
-    );
+    background: linear-gradient(270deg, var(--fb-gold-hairline) 0%, transparent 100%);
   }
 
   /* 13. Floating Composer Cockpit Console */
   .fyby-composer-deck {
     position: relative;
-    background: linear-gradient(
-      180deg,
-      var(--fb-surface-elevated) 0%,
-      var(--fb-surface) 100%
-    );
+    background: linear-gradient(180deg, var(--fb-surface-elevated) 0%, var(--fb-surface) 100%);
     border: 1px solid var(--fb-gold-hairline);
     box-shadow: var(--fb-specular-strong), var(--fb-shadow-card);
     transition:
@@ -857,7 +829,10 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     border: 1px solid var(--fb-border-strong);
     color: var(--fb-ink-primary);
     font-size: 0.75rem;
-    box-shadow: var(--fb-specular-top), 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.22);
+    box-shadow:
+      var(--fb-specular-top),
+      0 12px 32px rgba(0, 0, 0, 0.42),
+      0 2px 6px rgba(0, 0, 0, 0.22);
     animation: fybyToastEnter 220ms var(--fb-ease-out) both;
   }
 
@@ -927,18 +902,14 @@ html.light[data-icon-pack="06-midnight-brocade"] {
   /* 20. High-Contrast Crimson Warning / OOM Recovery Strip */
   .fyby-danger-card {
     position: relative;
-    background: linear-gradient(
-      155deg,
-      rgba(127, 18, 34, 0.34) 0%,
-      rgba(68, 9, 18, 0.48) 100%
-    );
+    background: linear-gradient(155deg, rgba(127, 18, 34, 0.34) 0%, rgba(68, 9, 18, 0.48) 100%);
     border: 1px solid rgba(191, 37, 60, 0.56);
     box-shadow:
       inset 0 1px 0 rgba(254, 214, 174, 0.16),
       var(--fb-shadow-card);
   }
   html.light .fyby-danger-card {
-    background: linear-gradient(155deg, #FDF2F0 0%, #F8E1DE 100%);
+    background: linear-gradient(155deg, #fdf2f0 0%, #f8e1de 100%);
     border-color: rgba(156, 27, 46, 0.42);
     box-shadow:
       var(--fb-specular-top),
@@ -1020,19 +991,11 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     padding-block: 0.45rem;
     border-inline-start: 3px solid var(--fb-gold);
     color: var(--fb-ink-secondary);
-    background: linear-gradient(
-      90deg,
-      var(--fb-gold-glow) 0%,
-      transparent 100%
-    );
+    background: linear-gradient(90deg, var(--fb-gold-glow) 0%, transparent 100%);
     border-radius: var(--fb-radius-control);
   }
   html[dir="rtl"] .fyby-prose blockquote {
-    background: linear-gradient(
-      270deg,
-      var(--fb-gold-glow) 0%,
-      transparent 100%
-    );
+    background: linear-gradient(270deg, var(--fb-gold-glow) 0%, transparent 100%);
   }
 
   .fyby-prose a {
@@ -1040,7 +1003,9 @@ html.light[data-icon-pack="06-midnight-brocade"] {
     text-decoration: underline;
     text-decoration-color: rgba(84, 194, 208, 0.45);
     text-underline-offset: 4px;
-    transition: color 150ms ease, text-decoration-color 150ms ease;
+    transition:
+      color 150ms ease,
+      text-decoration-color 150ms ease;
   }
   .fyby-prose a:hover {
     color: var(--fb-gold-bright);
@@ -1174,11 +1139,7 @@ html.light[data-icon-pack="06-midnight-brocade"] {
         rgba(223, 186, 112, 0.06) 44%,
         transparent 76%
       ),
-      radial-gradient(
-        ellipse 48% 36% at 50% 78%,
-        rgba(37, 100, 111, 0.10) 0%,
-        transparent 72%
-      ),
+      radial-gradient(ellipse 48% 36% at 50% 78%, rgba(37, 100, 111, 0.1) 0%, transparent 72%),
       var(--fb-canvas);
   }
   html.light .toranj-ambient {
@@ -1189,11 +1150,7 @@ html.light[data-icon-pack="06-midnight-brocade"] {
         rgba(128, 18, 34, 0.05) 48%,
         transparent 78%
       ),
-      radial-gradient(
-        ellipse 50% 34% at 50% 82%,
-        rgba(26, 87, 97, 0.07) 0%,
-        transparent 74%
-      ),
+      radial-gradient(ellipse 50% 34% at 50% 82%, rgba(26, 87, 97, 0.07) 0%, transparent 74%),
       var(--fb-canvas);
   }
 
@@ -1201,18 +1158,33 @@ html.light[data-icon-pack="06-midnight-brocade"] {
   .fyby-enter {
     animation: fybyRiseIn 220ms var(--fb-ease-out) both;
   }
-  .fyby-stagger-1 { animation-delay: 0ms; }
-  .fyby-stagger-2 { animation-delay: 40ms; }
-  .fyby-stagger-3 { animation-delay: 80ms; }
-  .fyby-stagger-4 { animation-delay: 120ms; }
+  .fyby-stagger-1 {
+    animation-delay: 0ms;
+  }
+  .fyby-stagger-2 {
+    animation-delay: 40ms;
+  }
+  .fyby-stagger-3 {
+    animation-delay: 80ms;
+  }
+  .fyby-stagger-4 {
+    animation-delay: 120ms;
+  }
 }
 
 /* ==========================================================================
    KEYFRAMES & REDUCED MOTION ACCESSIBILITY
    ========================================================================== */
 @keyframes fbPulse {
-  0%, 100% { opacity: 0.4; transform: scale(0.92); }
-  50% { opacity: 1; transform: scale(1.06); }
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
 }
 
 .fb-stream-dot {
@@ -1220,8 +1192,12 @@ html.light[data-icon-pack="06-midnight-brocade"] {
 }
 
 @keyframes fybyFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes fybyModalEnter {

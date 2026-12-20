@@ -237,6 +237,31 @@ export interface KnowledgeImportSummary {
   failed: string[];
 }
 
+export interface ChatDocumentAttachmentResult {
+  mode: 'inline' | 'retrieval';
+  fileName: string;
+  fileKind: 'pdf' | 'docx' | string;
+  sizeBytes: number;
+  charCount: number;
+  lineCount: number;
+  sectionCount: number;
+  estimatedTokens: number;
+  tokenBudget: number;
+  text: string | null;
+  collectionId: string | null;
+  documentId: string | null;
+}
+
+export interface EphemeralChatDocument {
+  id: string;
+  collectionId: string;
+  fileName: string;
+  fileKind: 'pdf' | 'docx' | string;
+  sizeBytes: number;
+  charCount: number;
+  sectionCount: number;
+}
+
 export interface SearchHit {
   messageId: string;
   conversationId: string;
@@ -293,6 +318,60 @@ export interface CatalogModel {
   tags: string[];
 }
 
+export type HfSortOption = 'downloads' | 'likes' | 'lastModified';
+
+export interface HfModelSummary {
+  repoId: string;
+  author: string;
+  name: string;
+  downloads: number;
+  likes: number;
+  lastModified: string | null;
+  gated: boolean;
+  private: boolean;
+  tags: string[];
+  pipelineTag: string | null;
+}
+
+export interface HfGgufShardSpec {
+  rfilename: string;
+  filename: string;
+  sizeBytes: number;
+  sha256: string | null;
+}
+
+export interface HfGgufFileOption {
+  id: string;
+  filename: string;
+  rfilename: string;
+  displayName: string;
+  quantization: string;
+  sizeBytes: number;
+  minVramMb: number;
+  isMmproj: boolean;
+  shardCount: number;
+  shards: HfGgufShardSpec[];
+  sha256: string | null;
+}
+
+export interface HfRepoInspection {
+  repoId: string;
+  files: HfGgufFileOption[];
+}
+
+export interface DownloadHfModelRequest {
+  downloadId: string;
+  repoId: string;
+  rfilename: string;
+  displayName?: string | null;
+  sizeBytes?: number | null;
+  sha256?: string | null;
+  shards?: HfGgufShardSpec[];
+  mmprojRfilename?: string | null;
+  mmprojSizeBytes?: number | null;
+  mmprojSha256?: string | null;
+}
+
 export interface GgufInspection {
   valid: boolean;
   version: number;
@@ -304,6 +383,11 @@ export interface GgufInspection {
   blockCount?: number | null;
   contextLength?: number | null;
   hasRecurrentState?: boolean;
+  attentionHeadCount?: number | null;
+  attentionHeadCountKv?: number | null;
+  attentionKeyLength?: number | null;
+  attentionValueLength?: number | null;
+  embeddingLength?: number | null;
 }
 
 export type InferenceBackend = 'cuda' | 'vulkan' | 'metal' | 'cpu';
@@ -464,6 +548,22 @@ export interface RemoteProviderConfig {
   baseUrl: string;
   apiKey: string | null;
   defaultModel: string;
+  format: 'open_ai_compatible' | 'anthropic_messages';
+}
+
+export interface RemoteProviderProfile extends RemoteProviderConfig {
+  presetId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SaveRemoteProviderRequest {
+  id?: string | null;
+  label: string;
+  presetId?: string | null;
+  baseUrl: string;
+  apiKey?: string | null;
+  defaultModel?: string;
   format: 'open_ai_compatible' | 'anthropic_messages';
 }
 

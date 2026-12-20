@@ -26,8 +26,8 @@ import {
   StopIcon,
   TrashIcon,
 } from '@/components/icons/PersianIcons';
-import { McpApprovalBanner } from '@/components/mcp/McpToolsModal';
 import { WoolSurface } from '@/components/materials/WoolSurface';
+import { McpApprovalBanner } from '@/components/mcp/McpToolsModal';
 import { getDict } from '@/lib/i18n';
 import { formatDigits } from '@/lib/persian';
 import {
@@ -38,6 +38,8 @@ import {
   searchPrompts,
 } from '@/lib/prompts';
 import { isImeComposing } from '@/lib/shortcuts';
+import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
+import type { EphemeralChatDocument } from '@/lib/types';
 import { useAssistantStore } from '@/stores/assistantStore';
 import {
   MAX_PENDING_IMAGES,
@@ -48,7 +50,6 @@ import {
 import { useKnowledgeStore } from '@/stores/knowledgeStore';
 import { useMcpStore } from '@/stores/mcpStore';
 import { useModelStore } from '@/stores/modelStore';
-import { useSttStore } from '@/stores/sttStore';
 import { notify } from '@/stores/notificationStore';
 import {
   getDefaultSystemPrompt,
@@ -60,14 +61,22 @@ import {
   selectIsConversationStreaming,
   useStreamStore,
 } from '@/stores/streamStore';
+import { useSttStore } from '@/stores/sttStore';
 
 const MAX_ATTACHMENT_BYTES = 512 * 1024;
+const MAX_DOCUMENT_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES = 12 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 2048;
 const MAX_ATTACHMENTS = 6;
 const LARGE_PASTE_BYTES = 8 * 1024;
 const LARGE_PASTE_LINES = 150;
 const VISION_TOKENS_PER_IMAGE = 512;
+
+const ALLOWED_DOCUMENT_EXTENSIONS = new Set(['pdf', 'docx']);
+const ALLOWED_DOCUMENT_MIME_TYPES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/png',
@@ -138,6 +147,8 @@ const ALLOWED_EXTENSIONS = new Set([
   'graphql',
   'gql',
   'dockerfile',
+  'pdf',
+  'docx',
 ]);
 
 const EXTENSION_TO_LANG: Record<string, string> = {
@@ -184,6 +195,8 @@ interface AttachedContextFile {
   language: string;
   content: string;
   isPastedText?: boolean;
+  mode?: 'inline' | 'retrieval';
+  fileKind?: string;
 }
 
 function getFileExtension(name: string): string {
@@ -214,17 +227,13 @@ function inferImageMime(file: File): string {
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () =>
-      resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () =>
-      reject(reader.error ?? new Error('Failed to read image'));
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image'));
     reader.readAsDataURL(file);
   });
 }
 
-async function prepareImageForVision(
-  file: File,
-): Promise<Omit<PendingImageAttachment, 'id'>> {
+async function prepareImageForVision(file: File): Promise<Omit<PendingImageAttachment, 'id'>> {
   const mimeType = inferImageMime(file);
   const rawDataUrl = await readFileAsDataUrl(file);
   const fallbackName =
@@ -232,11 +241,7 @@ async function prepareImageForVision(
     `pasted-image-${Date.now()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png'}`;
 
   // Inspect dimensions and gently downscale oversized >2048px images in real browsers
-  if (
-    typeof Image === 'undefined' ||
-    typeof document === 'undefined' ||
-    mimeType === 'image/gif'
-  ) {
+  if (typeof Image === 'undefined' || typeof document === 'undefined' || mimeType === 'image/gif') {
     return {
       fileName: fallbackName,
       mimeType,
@@ -253,9 +258,7 @@ async function prepareImageForVision(
       const natW = img.naturalWidth || 0;
       const natH = img.naturalHeight || 0;
       const needsResize =
-        natW > MAX_IMAGE_DIMENSION ||
-        natH > MAX_IMAGE_DIMENSION ||
-        file.size > 4 * 1024 * 1024;
+        natW > MAX_IMAGE_DIMENSION || natH > MAX_IMAGE_DIMENSION || file.size > 4 * 1024 * 1024;
 
       if (!needsResize || natW === 0 || natH === 0) {
         resolve({
@@ -270,10 +273,7 @@ async function prepareImageForVision(
       }
 
       try {
-        const scale = Math.min(
-          1,
-          MAX_IMAGE_DIMENSION / Math.max(natW, natH),
-        );
+        const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(natW, natH));
         const targetW = Math.max(1, Math.round(natW * scale));
         const targetH = Math.max(1, Math.round(natH * scale));
         const canvas = document.createElement('canvas');
@@ -293,9 +293,7 @@ async function prepareImageForVision(
         }
         ctx.drawImage(img, 0, 0, targetW, targetH);
         const outMime =
-          mimeType === 'image/png' && file.size <= 4 * 1024 * 1024
-            ? 'image/png'
-            : 'image/jpeg';
+          mimeType === 'image/png' && file.size <= 4 * 1024 * 1024 ? 'image/png' : 'image/jpeg';
         const resizedUrl = canvas.toDataURL(outMime, 0.9);
         resolve({
           fileName: fallbackName,
@@ -330,23 +328,51 @@ async function prepareImageForVision(
   });
 }
 
+function isSupportedDocumentFile(file: File): boolean {
+  const ext = getFileExtension(file.name);
+  if (ALLOWED_DOCUMENT_EXTENSIONS.has(ext)) return true;
+  const mime = (file.type || '').toLowerCase();
+  return ALLOWED_DOCUMENT_MIME_TYPES.has(mime);
+}
+
 function isSupportedTextFile(file: File): boolean {
   const ext = getFileExtension(file.name);
   if (ALLOWED_EXTENSIONS.has(ext)) return true;
   if (file.type) {
-    if (file.type.startsWith('text/')) return true;
+    const mime = file.type.toLowerCase();
+    if (ALLOWED_DOCUMENT_MIME_TYPES.has(mime)) return true;
+    if (mime.startsWith('text/')) return true;
     if (
-      file.type === 'application/json' ||
-      file.type === 'application/xml' ||
-      file.type === 'application/javascript' ||
-      file.type === 'application/x-javascript' ||
-      file.type === 'application/x-yaml' ||
-      file.type === 'text/yaml'
+      mime === 'application/json' ||
+      mime === 'application/xml' ||
+      mime === 'application/javascript' ||
+      mime === 'application/x-javascript' ||
+      mime === 'application/x-yaml' ||
+      mime === 'text/yaml'
     ) {
       return true;
     }
   }
   return false;
+}
+
+function formatDocumentExtractionError(
+  err: unknown,
+  fileName: string,
+  dict: ReturnType<typeof getDict>,
+): string {
+  const payload = extractErrorPayload(err);
+  const combined = `${payload.message} ${payload.messageFa}`;
+  if (combined.includes('PDF_SCANNED_OR_EMPTY')) {
+    return `${fileName}: ${dict.pdfScannedError}`;
+  }
+  if (combined.includes('PDF_ENCRYPTED')) {
+    return `${fileName}: ${dict.pdfEncryptedError}`;
+  }
+  if (combined.includes('DOCUMENT_TOO_LARGE')) {
+    return `${fileName}: ${dict.documentTooLarge}`;
+  }
+  return `${fileName}: ${dict.documentExtractFailed}`;
 }
 
 function readFileAsUtf8(file: File): Promise<string> {
@@ -355,22 +381,15 @@ function readFileAsUtf8(file: File): Promise<string> {
   }
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () =>
-      resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () =>
-      reject(reader.error ?? new Error('Failed to read file'));
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
     reader.readAsText(file, 'utf-8');
   });
 }
 
-function formatCompactCount(
-  count: number,
-  numerals: 'persian' | 'latin',
-): string {
+function formatCompactCount(count: number, numerals: 'persian' | 'latin'): string {
   if (count >= 1000) {
-    const k = (count / 1000)
-      .toFixed(count >= 10_000 ? 0 : 1)
-      .replace(/\.0$/, '');
+    const k = (count / 1000).toFixed(count >= 10_000 ? 0 : 1).replace(/\.0$/, '');
     return formatDigits(`${k}k`, numerals);
   }
   return formatDigits(count, numerals);
@@ -382,18 +401,14 @@ function formatAttachmentSize(
   numerals: 'persian' | 'latin',
 ): string {
   if (bytes < 1024) {
-    return formatDigits(
-      locale === 'fa' ? `${bytes} بایت` : `${bytes} B`,
-      numerals,
-    );
+    return formatDigits(locale === 'fa' ? `${bytes} بایت` : `${bytes} B`, numerals);
   }
-  const kb = (bytes / 1024)
-    .toFixed(bytes >= 10_240 ? 0 : 1)
-    .replace(/\.0$/, '');
-  return formatDigits(
-    locale === 'fa' ? `${kb} کیلوبایت` : `${kb} KB`,
-    numerals,
-  );
+  if (bytes >= 1024 * 1024) {
+    const mb = (bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '');
+    return formatDigits(locale === 'fa' ? `${mb} مگابایت` : `${mb} MB`, numerals);
+  }
+  const kb = (bytes / 1024).toFixed(bytes >= 10_240 ? 0 : 1).replace(/\.0$/, '');
+  return formatDigits(locale === 'fa' ? `${kb} کیلوبایت` : `${kb} KB`, numerals);
 }
 
 function buildAttachedBlocks(files: readonly AttachedContextFile[]): string {
@@ -405,9 +420,7 @@ function buildAttachedBlocks(files: readonly AttachedContextFile[]): string {
     .join('\n\n');
 }
 
-function extractTrailingSlashToken(
-  value: string,
-): { prefix: string; query: string } | null {
+function extractTrailingSlashToken(value: string): { prefix: string; query: string } | null {
   const lastNewline = value.lastIndexOf('\n');
   const currentLine = lastNewline === -1 ? value : value.slice(lastNewline + 1);
   if (!currentLine.startsWith('/')) return null;
@@ -423,12 +436,16 @@ const EMPTY_MESSAGES: readonly {
   content: string;
   tokenCount: number;
 }[] = [];
+const EMPTY_EPHEMERAL_DOCS: readonly EphemeralChatDocument[] = [];
 
 export function Composer() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const templatesContainerRef = useRef<HTMLDivElement | null>(null);
   const templatesSearchRef = useRef<HTMLInputElement | null>(null);
+  const templateTitleInputRef = useCallback((el: HTMLInputElement | null) => {
+    el?.focus();
+  }, []);
   const dragDepthRef = useRef(0);
   const slashTriggeredRef = useRef(false);
   const lastSentPromptRef = useRef('');
@@ -464,9 +481,15 @@ export function Composer() {
   const setConversationKnowledgeCollection = useChatStore(
     (s) => s.setConversationKnowledgeCollection,
   );
-  const pendingKnowledgeCollectionId = useChatStore(
-    (s) => s.pendingKnowledgeCollectionId,
+  const pendingKnowledgeCollectionId = useChatStore((s) => s.pendingKnowledgeCollectionId);
+  const ephemeralDocs = useChatStore((s) =>
+    s.activeConversationId
+      ? (s.ephemeralDocsByConv[s.activeConversationId] ?? EMPTY_EPHEMERAL_DOCS)
+      : s.pendingEphemeralDocs,
   );
+  const pendingEphemeralCollectionId = useChatStore((s) => s.pendingEphemeralCollectionId);
+  const addEphemeralDocument = useChatStore((s) => s.addEphemeralDocument);
+  const removeEphemeralDocument = useChatStore((s) => s.removeEphemeralDocument);
   const setActiveModal = useSettingsStore((s) => s.setActiveModal);
 
   const sttRecording = useSttStore((s) => s.recording);
@@ -488,15 +511,12 @@ export function Composer() {
   const setMcpEnabledInChat = useMcpStore((s) => s.setMcpEnabledInChat);
 
   const activeAssistant = useMemo(
-    () => (activeAssistantId ? assistants.find((a) => a.id === activeAssistantId) ?? null : null),
+    () => (activeAssistantId ? (assistants.find((a) => a.id === activeAssistantId) ?? null) : null),
     [assistants, activeAssistantId],
   );
   const connectedMcpToolCount = useMemo(
     () =>
-      Object.values(mcpRuntimes).reduce(
-        (sum, rt) => sum + (rt.connected ? rt.tools.length : 0),
-        0,
-      ),
+      Object.values(mcpRuntimes).reduce((sum, rt) => sum + (rt.connected ? rt.tools.length : 0), 0),
     [mcpRuntimes],
   );
 
@@ -513,21 +533,29 @@ export function Composer() {
     pendingKnowledgeCollectionId,
   ]);
 
-  const isStreaming = useStreamStore(
-    selectIsConversationStreaming(activeConversationId),
-  );
+  const isStreaming = useStreamStore(selectIsConversationStreaming(activeConversationId));
 
   const sidecar = useModelStore((s) => s.sidecar);
   const profiles = useModelStore((s) => s.profiles);
 
   const [attachments, setAttachments] = useState<AttachedContextFile[]>([]);
+  const [extractingFiles, setExtractingFiles] = useState<string[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+  const activeConversationIdRef = useRef<string | null>(activeConversationId);
+  const draftSessionRef = useRef(0);
+
+  useEffect(() => {
+    if (activeConversationIdRef.current !== activeConversationId) {
+      activeConversationIdRef.current = activeConversationId;
+      draftSessionRef.current += 1;
+      setAttachments([]);
+      setExtractingFiles([]);
+    }
+  }, [activeConversationId]);
 
   // Prompt Templates popover state
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [templatesList, setTemplatesList] = useState<PromptTemplate[]>(() =>
-    getAllPrompts(),
-  );
+  const [templatesList, setTemplatesList] = useState<PromptTemplate[]>(() => getAllPrompts());
   const [templateQuery, setTemplateQuery] = useState('');
   const [selectedTemplateIdx, setSelectedTemplateIdx] = useState(0);
   const [showSaveTemplateForm, setShowSaveTemplateForm] = useState(false);
@@ -632,9 +660,7 @@ export function Composer() {
       }
     };
     const eventName =
-      typeof window !== 'undefined' && 'PointerEvent' in window
-        ? 'pointerdown'
-        : 'mousedown';
+      typeof window !== 'undefined' && 'PointerEvent' in window ? 'pointerdown' : 'mousedown';
     window.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener(eventName, handleOutside);
     return () => {
@@ -689,8 +715,7 @@ export function Composer() {
   const conversationTokens = useMemo(() => {
     let total = 0;
     for (const msg of activeMessages) {
-      total +=
-        msg.tokenCount > 0 ? msg.tokenCount : estimateTokenCount(msg.content);
+      total += msg.tokenCount > 0 ? msg.tokenCount : estimateTokenCount(msg.content);
     }
     return total;
   }, [activeMessages]);
@@ -706,24 +731,20 @@ export function Composer() {
         ? `${attachmentPayload}\n\n${text}`
         : attachmentPayload
       : text;
-    return (
-      estimateTokenCount(combined) +
-      pendingImages.length * VISION_TOKENS_PER_IMAGE
-    );
+    return estimateTokenCount(combined) + pendingImages.length * VISION_TOKENS_PER_IMAGE;
   }, [attachmentPayload, pendingImages.length, text]);
 
   const activeProfileCtx = activeProfile?.ctxSize ?? null;
 
   const ctxLimit = useRemoteProvider
-    ? 8192
+    ? 16384
     : sidecar?.ctxSize && sidecar.ctxSize > 0
       ? sidecar.ctxSize
       : activeProfileCtx && activeProfileCtx > 0
         ? activeProfileCtx
         : 4096;
 
-  const totalEstimatedTokens =
-    systemPromptTokens + conversationTokens + draftTokens;
+  const totalEstimatedTokens = systemPromptTokens + conversationTokens + draftTokens;
   const contextRatio = ctxLimit > 0 ? totalEstimatedTokens / ctxLimit : 0;
   const isContextCritical = contextRatio >= 0.95;
   const isContextWarning = contextRatio >= 0.85;
@@ -742,10 +763,7 @@ export function Composer() {
         }
         slashTriggeredRef.current = false;
       }
-      const next =
-        base.trim().length > 0
-          ? `${base.trimEnd()}\n\n${tpl.content}`
-          : tpl.content;
+      const next = base.trim().length > 0 ? `${base.trimEnd()}\n\n${tpl.content}` : tpl.content;
       setText(next);
       setTemplatesOpen(false);
       setTemplateQuery('');
@@ -755,8 +773,7 @@ export function Composer() {
   );
 
   const handleSaveCurrentAsTemplate = () => {
-    const cleanDraft =
-      slashTriggeredRef.current && text === '/' ? '' : text.trim();
+    const cleanDraft = slashTriggeredRef.current && text === '/' ? '' : text.trim();
     const title = newTemplateTitle.trim();
     if (!title || !cleanDraft) return;
     try {
@@ -768,9 +785,7 @@ export function Composer() {
       window.setTimeout(() => setSavedTemplateFlash(false), 1800);
       notify({
         message:
-          locale === 'fa'
-            ? `الگوی «${title}» ذخیره شد.`
-            : `Saved custom template “${title}”.`,
+          locale === 'fa' ? `الگوی «${title}» ذخیره شد.` : `Saved custom template “${title}”.`,
         tone: 'success',
         category: 'chat',
         dedupeKey: 'template-saved',
@@ -787,8 +802,7 @@ export function Composer() {
 
   const handlePasteInlineAttachment = (file: AttachedContextFile) => {
     setAttachments((prev) => prev.filter((a) => a.id !== file.id));
-    const next =
-      text.trim().length > 0 ? `${text}\n\n${file.content}` : file.content;
+    const next = text.trim().length > 0 ? `${text}\n\n${file.content}` : file.content;
     setText(next);
     focusComposerEnd();
   };
@@ -798,12 +812,17 @@ export function Composer() {
       const incoming = Array.from(fileList);
       if (incoming.length === 0) return;
 
+      const targetConvId = activeConversationId;
+      const startSession = draftSessionRef.current;
       const added: AttachedContextFile[] = [];
-      let remainingSlots = Math.max(0, MAX_ATTACHMENTS - attachments.length);
+      let cumulativeInlineTokens = attachmentPayload ? estimateTokenCount(attachmentPayload) : 0;
+      let remainingSlots = Math.max(0, MAX_ATTACHMENTS - attachments.length - ephemeralDocs.length);
       let remainingImageSlots = Math.max(
         0,
         MAX_PENDING_IMAGES - useChatStore.getState().pendingImages.length,
       );
+      let activeEphemeralColId =
+        ephemeralDocs[0]?.collectionId ?? (targetConvId ? null : pendingEphemeralCollectionId);
 
       for (const file of incoming) {
         if (isSupportedImageFile(file)) {
@@ -862,6 +881,141 @@ export function Composer() {
           break;
         }
 
+        if (isSupportedDocumentFile(file)) {
+          if (file.size > MAX_DOCUMENT_ATTACHMENT_BYTES) {
+            notify({
+              message: `${file.name}: ${dict.documentTooLarge}`,
+              tone: 'warning',
+              category: 'chat',
+              dedupeKey: 'attach-doc-too-large',
+            });
+            continue;
+          }
+
+          setExtractingFiles((prev) => [...prev, file.name]);
+          try {
+            const dataUrl = await readFileAsDataUrl(file);
+            const commaIdx = dataUrl.indexOf(',');
+            const bytesBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+
+            let result: Awaited<ReturnType<typeof api.extractChatDocument>>;
+            try {
+              result = await api.extractChatDocument({
+                fileName: file.name,
+                bytesBase64,
+                conversationId: targetConvId,
+                ephemeralCollectionId: activeEphemeralColId,
+                ctxLimit,
+                existingInlineTokens: cumulativeInlineTokens,
+              });
+            } catch (invokeErr) {
+              if (!isTauriRuntime()) {
+                const msg = invokeErr instanceof Error ? invokeErr.message : String(invokeErr);
+                const isMissingTauriBridge =
+                  msg.includes('__TAURI_INTERNALS__') || msg.includes('invoke');
+                if (isMissingTauriBridge) {
+                  const ext = getFileExtension(file.name);
+                  const isLarge = file.size > 120 * 1024;
+                  result = isLarge
+                    ? {
+                        mode: 'retrieval' as const,
+                        fileName: file.name,
+                        fileKind: ext,
+                        sizeBytes: file.size,
+                        charCount: Math.max(12000, Math.round(file.size / 2)),
+                        lineCount: 240,
+                        sectionCount: Math.max(8, Math.round(file.size / 15000)),
+                        estimatedTokens: 6000,
+                        tokenBudget: Math.min(
+                          10000,
+                          Math.max(1600, Math.floor((ctxLimit * 30) / 100)),
+                        ),
+                        text: null,
+                        collectionId: activeEphemeralColId ?? `preview-eph-${Date.now()}`,
+                        documentId: `preview-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      }
+                    : {
+                        mode: 'inline' as const,
+                        fileName: file.name,
+                        fileKind: ext,
+                        sizeBytes: file.size,
+                        charCount: 160,
+                        lineCount: 4,
+                        sectionCount: 1,
+                        estimatedTokens: 64,
+                        tokenBudget: Math.min(
+                          10000,
+                          Math.max(1600, Math.floor((ctxLimit * 30) / 100)),
+                        ),
+                        text: `### Page 1\nExtracted preview text from ${file.name}.`,
+                        collectionId: null,
+                        documentId: null,
+                      };
+                } else {
+                  throw invokeErr;
+                }
+              } else {
+                throw invokeErr;
+              }
+            }
+
+            const stillActiveDraft =
+              draftSessionRef.current === startSession &&
+              activeConversationIdRef.current === targetConvId;
+
+            if (result.mode === 'inline' && result.text !== null) {
+              if (stillActiveDraft) {
+                added.push({
+                  id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  name: result.fileName,
+                  sizeBytes: result.sizeBytes || file.size,
+                  lineCount:
+                    result.lineCount ||
+                    (result.text.length === 0 ? 0 : result.text.split(/\r?\n/).length),
+                  language: 'markdown',
+                  content: result.text,
+                  mode: 'inline',
+                  fileKind: result.fileKind,
+                });
+                cumulativeInlineTokens += result.estimatedTokens || estimateTokenCount(result.text);
+                remainingSlots -= 1;
+              }
+            } else if (result.mode === 'retrieval' && result.collectionId && result.documentId) {
+              if (targetConvId !== null || stillActiveDraft) {
+                activeEphemeralColId = result.collectionId;
+                addEphemeralDocument(targetConvId, {
+                  id: result.documentId,
+                  collectionId: result.collectionId,
+                  fileName: result.fileName,
+                  fileKind: result.fileKind,
+                  sizeBytes: result.sizeBytes || file.size,
+                  charCount: result.charCount,
+                  sectionCount: result.sectionCount,
+                });
+                remainingSlots -= 1;
+              } else if (isTauriRuntime()) {
+                // Unbound New Chat draft was abandoned mid-extraction -> discard orphan
+                void api.removeChatDocument(result.documentId).catch(() => {});
+              }
+            }
+          } catch (err) {
+            notify({
+              message: formatDocumentExtractionError(err, file.name, dict),
+              tone: 'error',
+              category: 'chat',
+            });
+          } finally {
+            setExtractingFiles((prev) => {
+              const idx = prev.indexOf(file.name);
+              if (idx === -1) return prev;
+              const next = [...prev];
+              next.splice(idx, 1);
+              return next;
+            });
+          }
+          continue;
+        }
+
         if (!isSupportedTextFile(file)) {
           notify({
             message: `${file.name}: ${dict.unsupportedFileType}`,
@@ -895,8 +1049,7 @@ export function Composer() {
           }
 
           const ext = getFileExtension(file.name);
-          const lineCount =
-            content.length === 0 ? 0 : content.split(/\r?\n/).length;
+          const lineCount = content.length === 0 ? 0 : content.split(/\r?\n/).length;
           added.push({
             id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             name: file.name,
@@ -905,6 +1058,7 @@ export function Composer() {
             language: EXTENSION_TO_LANG[ext] ?? '',
             content,
           });
+          cumulativeInlineTokens += estimateTokenCount(content);
           remainingSlots -= 1;
         } catch {
           notify({
@@ -918,17 +1072,26 @@ export function Composer() {
         }
       }
 
-      if (added.length > 0) {
+      if (
+        added.length > 0 &&
+        draftSessionRef.current === startSession &&
+        activeConversationIdRef.current === targetConvId
+      ) {
         setAttachments((prev) => [...prev, ...added]);
       }
     },
     [
+      activeConversationId,
+      addEphemeralDocument,
+      attachmentPayload,
       attachments.length,
-      dict.fileTooLarge,
-      dict.unsupportedFileType,
+      ctxLimit,
+      dict,
       enqueuePendingImage,
+      ephemeralDocs,
       locale,
       numerals,
+      pendingEphemeralCollectionId,
     ],
   );
 
@@ -1060,6 +1223,7 @@ export function Composer() {
     if (trimmed) {
       lastSentPromptRef.current = trimmed;
     }
+    draftSessionRef.current += 1;
     setAttachments([]);
     clearPendingImages();
     setTemplatesOpen(false);
@@ -1071,8 +1235,7 @@ export function Composer() {
 
   const handleTextChange = (nextValue: string) => {
     const wasSlashBoundary = text === '' || text.endsWith('\n');
-    const isNowSlashTrigger =
-      nextValue === '/' || (wasSlashBoundary && nextValue.endsWith('\n/'));
+    const isNowSlashTrigger = nextValue === '/' || (wasSlashBoundary && nextValue.endsWith('\n/'));
     setText(nextValue);
 
     if (isNowSlashTrigger) {
@@ -1093,10 +1256,7 @@ export function Composer() {
         setTemplateQuery(token.query);
         setSelectedTemplateIdx(0);
         // Auto-dismiss unobtrusively if user types a path/word with zero template matches
-        if (
-          token.query.length >= 2 &&
-          searchPrompts(token.query, templatesList).length === 0
-        ) {
+        if (token.query.length >= 2 && searchPrompts(token.query, templatesList).length === 0) {
           setTemplatesOpen(false);
           slashTriggeredRef.current = false;
           setTemplateQuery('');
@@ -1118,8 +1278,7 @@ export function Composer() {
       if (e.key === 'ArrowUp' && filteredTemplates.length > 0) {
         e.preventDefault();
         setSelectedTemplateIdx(
-          (prev) =>
-            (prev - 1 + filteredTemplates.length) % filteredTemplates.length,
+          (prev) => (prev - 1 + filteredTemplates.length) % filteredTemplates.length,
         );
         return;
       }
@@ -1202,8 +1361,7 @@ export function Composer() {
     } else if (e.key === 'ArrowUp' && filteredTemplates.length > 0) {
       e.preventDefault();
       setSelectedTemplateIdx(
-        (prev) =>
-          (prev - 1 + filteredTemplates.length) % filteredTemplates.length,
+        (prev) => (prev - 1 + filteredTemplates.length) % filteredTemplates.length,
       );
     } else if (e.key === 'Enter' && filteredTemplates[selectedTemplateIdx]) {
       e.preventDefault();
@@ -1224,9 +1382,8 @@ export function Composer() {
     await startSttRecording();
   };
 
-  const canSend =
-    text.trim().length > 0 || attachments.length > 0 || pendingImages.length > 0;
-  const totalAttachmentCount = attachments.length + pendingImages.length;
+  const canSend = text.trim().length > 0 || attachments.length > 0 || pendingImages.length > 0;
+  const totalAttachmentCount = attachments.length + pendingImages.length + ephemeralDocs.length;
   const showLocalVisionWarning =
     pendingImages.length > 0 &&
     !useRemoteProvider &&
@@ -1280,11 +1437,7 @@ export function Composer() {
                 onClick={() => setShowSaveTemplateForm((v) => !v)}
                 className="fyby-gold-pill inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-ui-10-5 font-semibold"
               >
-                {savedTemplateFlash ? (
-                  <CheckIcon size={12} />
-                ) : (
-                  <PlusIcon size={12} />
-                )}
+                {savedTemplateFlash ? <CheckIcon size={12} /> : <PlusIcon size={12} />}
                 <span>{dict.saveAsTemplate}</span>
               </button>
             )}
@@ -1306,9 +1459,9 @@ export function Composer() {
           {showSaveTemplateForm && (
             <div className="fyby-tpl-save-bar relative flex items-center gap-2 border-b border-border-subtle bg-inset-well/65 px-4 py-2.5">
               <input
+                ref={templateTitleInputRef}
                 type="text"
                 dir="auto"
-                autoFocus
                 value={newTemplateTitle}
                 onChange={(e) => setNewTemplateTitle(e.target.value)}
                 onKeyDown={(e) => {
@@ -1345,6 +1498,7 @@ export function Composer() {
                   const title = isRtl ? tpl.titleFa : tpl.titleEn;
                   const desc = isRtl ? tpl.descriptionFa : tpl.descriptionEn;
                   return (
+                    // biome-ignore lint/a11y/noStaticElementInteractions: pointer hover syncs active template highlight; interactive buttons live inside
                     <div
                       key={tpl.id}
                       data-active={isSelected ? 'true' : undefined}
@@ -1361,9 +1515,7 @@ export function Composer() {
                         className="min-w-0 flex-1 text-start focus-visible:outline-none"
                       >
                         <div className="flex items-center gap-2">
-                          <span className="truncate font-semibold text-ink-primary">
-                            {title}
-                          </span>
+                          <span className="truncate font-semibold text-ink-primary">{title}</span>
                           {!tpl.builtIn && (
                             <span className="fyby-gold-pill shrink-0 rounded-full px-1.5 py-0.5 text-ui-9-5 font-semibold">
                               {dict.customTemplateBadge}
@@ -1371,9 +1523,7 @@ export function Composer() {
                           )}
                         </div>
                         {desc && (
-                          <p className="mt-0.5 truncate text-ui-11 text-ink-muted">
-                            {desc}
-                          </p>
+                          <p className="mt-0.5 truncate text-ui-11 text-ink-muted">{desc}</p>
                         )}
                       </button>
 
@@ -1464,11 +1614,10 @@ export function Composer() {
         (mcpEnabledInChat && connectedMcpToolCount > 0) ||
         attachedKnowledge ||
         pendingImages.length > 0 ||
-        attachments.length > 0) && (
-        <div
-          data-attachments-bar=""
-          className="mb-2 flex flex-wrap items-center gap-2 px-1"
-        >
+        attachments.length > 0 ||
+        ephemeralDocs.length > 0 ||
+        extractingFiles.length > 0) && (
+        <div data-attachments-bar="" className="mb-2 flex flex-wrap items-center gap-2 px-1">
           {activeAssistant && (
             <span
               data-assistant-pill={activeAssistant.id}
@@ -1555,9 +1704,7 @@ export function Composer() {
                 title={isRtl ? 'مدیریت دانش محلی متصل‌شده' : 'Manage attached local knowledge'}
               >
                 <KnowledgeBookIcon size={13} className="shrink-0" />
-                <span className="max-w-[165px] truncate">
-                  {attachedKnowledge.name}
-                </span>
+                <span className="max-w-[165px] truncate">{attachedKnowledge.name}</span>
                 <span className="fyby-tabular-nums text-ui-10 opacity-80">
                   · {formatDigits(attachedKnowledge.documentCount, numerals)}{' '}
                   {isRtl ? 'سند' : 'docs'}
@@ -1565,13 +1712,9 @@ export function Composer() {
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  void setConversationKnowledgeCollection(activeConversationId, null)
-                }
+                onClick={() => void setConversationKnowledgeCollection(activeConversationId, null)}
                 aria-label={
-                  isRtl
-                    ? `قطع اتصال ${attachedKnowledge.name}`
-                    : `Detach ${attachedKnowledge.name}`
+                  isRtl ? `قطع اتصال ${attachedKnowledge.name}` : `Detach ${attachedKnowledge.name}`
                 }
                 title={isRtl ? 'قطع اتصال اسناد محلی' : 'Detach knowledge collection'}
                 className="fyby-ghost-btn ms-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-80 hover:opacity-100"
@@ -1619,10 +1762,72 @@ export function Composer() {
             </span>
           ))}
 
+          {extractingFiles.map((fileName, idx) => (
+            <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: concurrent extractions may share a basename
+              key={`extracting-${fileName}-${idx}`}
+              data-extracting-chip={fileName}
+              role="status"
+              aria-live="polite"
+              className="fyby-inset-well inline-flex max-w-full items-center gap-1.5 rounded-xl border border-gold-hairline/55 px-2.5 py-1 text-ui-11 text-ink-secondary"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-gold border-t-transparent"
+              />
+              <span
+                dir="ltr"
+                className="bidi-ltr-isolate max-w-[150px] truncate font-mono font-semibold text-ink-primary"
+                title={fileName}
+              >
+                {fileName}
+              </span>
+              <span className="text-ui-10 text-ink-muted">{dict.extractingDocument}</span>
+            </span>
+          ))}
+
+          {ephemeralDocs.map((doc) => (
+            <span
+              key={doc.id}
+              data-retrieval-chip={doc.fileName}
+              data-doc-mode="retrieval"
+              className="fyby-teal-pill inline-flex max-w-full items-center gap-1.5 rounded-xl px-2.5 py-1 text-ui-11 font-semibold"
+            >
+              <KnowledgeBookIcon size={13} className="shrink-0" />
+              <span
+                dir="ltr"
+                className="bidi-ltr-isolate max-w-[155px] truncate font-mono font-semibold"
+                title={doc.fileName}
+              >
+                {doc.fileName}
+              </span>
+              <span
+                data-doc-mode-badge="retrieval"
+                className="rounded-md bg-turquoise/20 px-1.5 py-0.5 text-ui-9-5 font-semibold"
+              >
+                {dict.documentModeRetrieval}
+              </span>
+              <span className="fyby-tabular-nums text-ui-10 opacity-80">
+                {formatAttachmentSize(doc.sizeBytes, locale, numerals)} ·{' '}
+                {formatDigits(doc.sectionCount, numerals)} {dict.sectionsUnit}
+              </span>
+              <button
+                type="button"
+                onClick={() => void removeEphemeralDocument(activeConversationId, doc.id)}
+                aria-label={`${dict.removeAttachment}: ${doc.fileName}`}
+                title={dict.removeAttachment}
+                className="fyby-ghost-btn ms-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-80 hover:opacity-100"
+              >
+                <CloseIcon size={11} />
+              </button>
+            </span>
+          ))}
+
           {attachments.map((file) => (
             <span
               key={file.id}
               data-attachment-chip={file.name}
+              data-doc-mode={file.mode}
               data-pasted-chip={file.isPastedText ? 'true' : undefined}
               className="fyby-inset-well inline-flex max-w-full items-center gap-1.5 rounded-xl border border-gold-hairline/55 px-2.5 py-1 text-ui-11 text-ink-primary"
             >
@@ -1634,6 +1839,14 @@ export function Composer() {
               >
                 {file.name}
               </span>
+              {file.mode === 'inline' && (
+                <span
+                  data-doc-mode-badge="inline"
+                  className="rounded-md border border-gold-hairline/60 bg-gold-glow px-1.5 py-0.5 text-ui-9-5 font-semibold text-gold"
+                >
+                  {dict.documentModeFullText}
+                </span>
+              )}
               <span className="fyby-tabular-nums text-ui-10 text-ink-muted">
                 {formatAttachmentSize(file.sizeBytes, locale, numerals)} ·{' '}
                 {formatDigits(file.lineCount, numerals)} {dict.linesUnit}
@@ -1649,9 +1862,7 @@ export function Composer() {
               )}
               <button
                 type="button"
-                onClick={() =>
-                  setAttachments((prev) => prev.filter((a) => a.id !== file.id))
-                }
+                onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== file.id))}
                 aria-label={`${dict.removeAttachment}: ${file.name}`}
                 title={dict.removeAttachment}
                 className="fyby-ghost-btn ms-0.5 inline-flex h-4 w-4 items-center justify-center rounded text-ink-muted hover:text-ink-primary"
@@ -1683,18 +1894,19 @@ export function Composer() {
         </div>
       )}
 
-      {/* Hidden File Picker for Images + Text / Code / Markdown / JSON / CSV */}
+      {/* Hidden File Picker for Images + PDF / DOCX + Text / Code / Markdown / JSON / CSV */}
       <input
         ref={fileInputRef}
         id="fyby-attach-input"
         type="file"
         multiple
-        accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,.markdown,.json,.jsonl,.csv,.tsv,.yaml,.yml,.toml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cpp,.hpp,.cs,.sh,.ps1,.sql,.log,text/*"
+        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.txt,.md,.markdown,.json,.jsonl,.csv,.tsv,.yaml,.yml,.toml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cpp,.hpp,.cs,.sh,.ps1,.sql,.log,text/*"
         onChange={handleFileInputChange}
         className="hidden"
       />
 
       {/* Astra Stitched Carpet Composer Deck + Drag-and-Drop Support */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: drag-and-drop dropzone wrapper; keyboard upload uses the attach button */}
       <div
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
@@ -1740,10 +1952,7 @@ export function Composer() {
         </span>
 
         {/* Compact Unboxed Utility Controls & Context Meter */}
-        <div
-          data-composer-tools=""
-          className="flex shrink-0 items-center gap-0.5"
-        >
+        <div data-composer-tools="" className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             id="fyby-templates-btn"
@@ -1758,9 +1967,7 @@ export function Composer() {
             aria-label={dict.promptTemplates}
             title={`${dict.promptTemplates} (/)`}
             className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition-opacity ${
-              templatesOpen
-                ? 'text-gold opacity-100'
-                : 'opacity-90 hover:opacity-100'
+              templatesOpen ? 'text-gold opacity-100' : 'opacity-90 hover:opacity-100'
             }`}
           >
             <PackUiIcon name="prompt-template" size={18} />
@@ -1816,9 +2023,7 @@ export function Composer() {
                   : 'Custom Assistants & Personas (Ctrl+Shift+A)'
             }
             className={`relative inline-flex h-7 w-7 items-center justify-center rounded-lg transition-opacity ${
-              activeAssistant
-                ? 'text-gold opacity-100'
-                : 'opacity-90 hover:opacity-100'
+              activeAssistant ? 'text-gold opacity-100' : 'opacity-90 hover:opacity-100'
             }`}
           >
             <SparkPersonaIcon size={18} />
@@ -1866,11 +2071,7 @@ export function Composer() {
             onClick={() => setWebSearchEnabled(!webSearchEnabled)}
             aria-pressed={webSearchEnabled}
             data-active={webSearchEnabled ? 'true' : undefined}
-            aria-label={
-              isRtl
-                ? 'جستجوی وب حریم‌خصوصی‌محور (اختیاری)'
-                : 'Privacy Web Search (Opt-In)'
-            }
+            aria-label={isRtl ? 'جستجوی وب حریم‌خصوصی‌محور (اختیاری)' : 'Privacy Web Search (Opt-In)'}
             title={
               webSearchEnabled
                 ? isRtl
@@ -1907,9 +2108,7 @@ export function Composer() {
                 : `${dict.knowledgeBase} (Ctrl+Shift+K)`
             }
             className={`relative inline-flex h-7 w-7 items-center justify-center rounded-lg transition-opacity ${
-              attachedKnowledge
-                ? 'text-gold opacity-100'
-                : 'opacity-90 hover:opacity-100'
+              attachedKnowledge ? 'text-gold opacity-100' : 'opacity-90 hover:opacity-100'
             }`}
           >
             <KnowledgeBookIcon size={18} />
@@ -1968,9 +2167,7 @@ export function Composer() {
           id={isStreaming ? 'fyby-stop-btn' : 'fyby-send-btn'}
           aria-label={isStreaming ? dict.stop : dict.send}
           title={isStreaming ? dict.stop : dict.send}
-          onClick={
-            isStreaming ? () => void cancelGeneration() : () => void handleSubmit()
-          }
+          onClick={isStreaming ? () => void cancelGeneration() : () => void handleSubmit()}
           disabled={!isStreaming && !canSend}
         >
           {isStreaming ? (

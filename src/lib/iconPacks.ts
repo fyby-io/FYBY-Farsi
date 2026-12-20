@@ -49,7 +49,7 @@ export const UI_ICON_NAMES = [
   'voice',
   'image-studio',
   'knowledge',
-  ...Object.keys(additionalGlyphs) as (keyof typeof additionalGlyphs)[],
+  ...(Object.keys(additionalGlyphs) as (keyof typeof additionalGlyphs)[]),
 ] as const;
 
 export type UiIconName = (typeof UI_ICON_NAMES)[number];
@@ -100,18 +100,21 @@ export interface IconPackDefinition {
   artwork: Readonly<Record<ArtworkIconName, string>>;
 }
 
-const imageUrls = import.meta.glob<string>([
-  '../../design/icon-packs/*/ui/*.svg',
-  '../../design/icon-packs/*/ui/app-mark.webp',
-  '../../design/icon-packs/08-plush-kashan/ui/*.webp',
-  '../../design/icon-packs/08-plush-kashan/artwork/*.webp',
-  '!../../design/icon-packs/08-plush-kashan/ui/{github,mac,windows}.webp',
-  '!../../design/icon-packs/08-plush-kashan/artwork/{github,mac,windows}.webp',
-  '../assets/artwork/*/*.webp',
-], {
-  eager: true,
-  import: 'default',
-});
+const imageUrls = import.meta.glob<string>(
+  [
+    '../../design/icon-packs/*/ui/*.svg',
+    '../../design/icon-packs/*/ui/app-mark.webp',
+    '../../design/icon-packs/08-plush-kashan/ui/*.webp',
+    '../../design/icon-packs/08-plush-kashan/artwork/*.webp',
+    '!../../design/icon-packs/08-plush-kashan/ui/{github,mac,windows}.webp',
+    '!../../design/icon-packs/08-plush-kashan/artwork/{github,mac,windows}.webp',
+    '../assets/artwork/*/*.webp',
+  ],
+  {
+    eager: true,
+    import: 'default',
+  },
+);
 
 function iconUrls<T extends string>(names: readonly T[], directory: string, extension: string) {
   const map = {} as Record<T, string>;
@@ -125,11 +128,18 @@ function iconUrls<T extends string>(names: readonly T[], directory: string, exte
 }
 
 function buildUiMap(packId: IconPackId) {
-  return iconUrls(UI_ICON_NAMES, `../../design/icon-packs/${packId}/ui`, packId === '08-plush-kashan' ? 'webp' : 'svg');
+  return iconUrls(
+    UI_ICON_NAMES,
+    `../../design/icon-packs/${packId}/ui`,
+    packId === '08-plush-kashan' ? 'webp' : 'svg',
+  );
 }
 
 function buildArtworkMap(packId: IconPackId) {
-  const root = packId === '08-plush-kashan' ? `../../design/icon-packs/${packId}/artwork` : `../assets/artwork/${packId}`;
+  const root =
+    packId === '08-plush-kashan'
+      ? `../../design/icon-packs/${packId}/artwork`
+      : `../assets/artwork/${packId}`;
   return iconUrls(ARTWORK_ICON_NAMES, root, 'webp');
 }
 
@@ -143,7 +153,8 @@ export const ICON_PACKS = Object.freeze<Record<IconPackId, IconPackDefinition>>(
     subtitleFa: 'مخمل لاکی فرش، گل‌های مرجانی و نوار زرین',
     subtitleEn: 'Crimson carpet velvet, coral flowers and gold braid',
     materialFa: 'گلدوزی برجستهٔ مرجانی بر مخمل لاکی همرنگ زمینهٔ نشان فای بای، با لبه‌های زردوزی‌شده',
-    materialEn: 'Raised coral embroidery on crimson velvet matched to the FYBY wordmark, finished with gold thread.',
+    materialEn:
+      'Raised coral embroidery on crimson velvet matched to the FYBY wordmark, finished with gold thread.',
     swatches: {
       ground: '#13080a',
       primary: '#3b0407',
@@ -259,11 +270,13 @@ export const ICON_PACKS = Object.freeze<Record<IconPackId, IconPackDefinition>>(
   },
 });
 
-export const ICON_PACK_LIST = Object.freeze(ICON_PACK_IDS.map((id) => {
-  const pack = ICON_PACKS[id];
-  Object.freeze(pack.swatches);
-  return Object.freeze(pack);
-}));
+export const ICON_PACK_LIST = Object.freeze(
+  ICON_PACK_IDS.map((id) => {
+    const pack = ICON_PACKS[id];
+    Object.freeze(pack.swatches);
+    return Object.freeze(pack);
+  }),
+);
 
 export function isIconPackId(value: unknown): value is IconPackId {
   return typeof value === 'string' && (ICON_PACK_IDS as readonly string[]).includes(value);
@@ -281,8 +294,14 @@ export function getArtworkUrl(packId: IconPackId, name: ArtworkIconName): string
   return getIconPack(packId).artwork[name];
 }
 
-const opticalUrls = import.meta.glob<string>('../assets/brand/*/*.webp', { eager: true, import: 'default' });
-const touchIcons = import.meta.glob<string>('../../design/icon-packs/*/launcher/128x128@2x.png', { eager: true, import: 'default' });
+const opticalUrls = import.meta.glob<string>('../assets/brand/*/*.webp', {
+  eager: true,
+  import: 'default',
+});
+const touchIcons = import.meta.glob<string>('../../design/icon-packs/*/launcher/128x128@2x.png', {
+  eager: true,
+  import: 'default',
+});
 
 export function getTouchIcon(packId: IconPackId) {
   return touchIcons[`../../design/icon-packs/${packId}/launcher/128x128@2x.png`];
@@ -290,9 +309,10 @@ export function getTouchIcon(packId: IconPackId) {
 
 export function getBrandOptics(packId: IconPackId | 'plain') {
   return [32, 56, 96, 160].map((width) => {
-    const url = width === 96 && packId !== 'plain'
-      ? getUiIconUrl(packId, 'app-mark')
-      : opticalUrls[`../assets/brand/${packId}/${width}.webp`];
+    const url =
+      width === 96 && packId !== 'plain'
+        ? getUiIconUrl(packId, 'app-mark')
+        : opticalUrls[`../assets/brand/${packId}/${width}.webp`];
     if (!url) throw new Error(`Missing ${width}px FYBY mark for ${packId}`);
     return { width, url };
   });

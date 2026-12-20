@@ -85,6 +85,7 @@ struct StdioConnection {
     stdout: BufReader<ChildStdout>,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ActiveTransport {
     Stdio(StdioConnection),
     Http {
@@ -131,7 +132,9 @@ impl McpManager {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| {
-                        AppError::InvalidInput("دستور اجرایی سرور MCP (command) وارد نشده است.".into())
+                        AppError::InvalidInput(
+                            "دستور اجرایی سرور MCP (command) وارد نشده است.".into(),
+                        )
                     })?;
                 let (program, full_args) = resolve_stdio_command_invocation(cmd_str, &config.args);
                 let mut cmd = Command::new(&program);
@@ -144,17 +147,16 @@ impl McpManager {
                 let mut child = cmd.spawn().map_err(|e| {
                     AppError::Provider(format!("اجرای سرور MCP ({cmd_str}) ناموفق بود: {e}"))
                 })?;
-                let job_guard = JobGuard::new().ok().and_then(|guard| {
-                    guard.assign_child(&child).ok().map(|()| guard)
-                });
+                let job_guard = JobGuard::new()
+                    .ok()
+                    .and_then(|guard| guard.assign_child(&child).ok().map(|()| guard));
                 let stdin = child
                     .stdin
                     .take()
                     .ok_or_else(|| AppError::Provider("Failed to attach MCP stdio stdin".into()))?;
-                let stdout = child
-                    .stdout
-                    .take()
-                    .ok_or_else(|| AppError::Provider("Failed to attach MCP stdio stdout".into()))?;
+                let stdout = child.stdout.take().ok_or_else(|| {
+                    AppError::Provider("Failed to attach MCP stdio stdout".into())
+                })?;
                 ActiveTransport::Stdio(StdioConnection {
                     _job_guard: job_guard,
                     _child: child,
@@ -169,9 +171,7 @@ impl McpManager {
                     .map(str::trim)
                     .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
                     .ok_or_else(|| {
-                        AppError::InvalidInput(
-                            "نشانی HTTP/HTTPS سرور MCP معتبر نیست.".into(),
-                        )
+                        AppError::InvalidInput("نشانی HTTP/HTTPS سرور MCP معتبر نیست.".into())
                     })?
                     .to_string();
                 ActiveTransport::Http {
@@ -270,7 +270,10 @@ impl McpManager {
         self.clients.lock().await.clear();
     }
 
-    pub async fn runtime_states(&self, configured: &[McpServerConfig]) -> Vec<McpServerRuntimeState> {
+    pub async fn runtime_states(
+        &self,
+        configured: &[McpServerConfig],
+    ) -> Vec<McpServerRuntimeState> {
         let clients = self.clients.lock().await;
         let errors = self.last_errors.lock().await;
         configured
@@ -393,7 +396,8 @@ impl McpManager {
                 for (k, v) in headers.iter() {
                     req = req.header(k.as_str(), v.as_str());
                 }
-                let _ = tokio::time::timeout(Duration::from_secs(10), req.json(&payload).send()).await;
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(10), req.json(&payload).send()).await;
                 Ok(())
             }
         }
@@ -427,9 +431,7 @@ impl McpManager {
                         buf.clear();
                         let n = conn.stdout.read_line(&mut buf).await?;
                         if n == 0 {
-                            return Err(AppError::Provider(
-                                "اتصال سرور MCP بسته شد.".into(),
-                            ));
+                            return Err(AppError::Provider("اتصال سرور MCP بسته شد.".into()));
                         }
                         let trimmed = buf.trim();
                         if trimmed.is_empty() || !trimmed.starts_with('{') {
@@ -447,7 +449,9 @@ impl McpManager {
                 tokio::time::timeout(MCP_CALL_TIMEOUT, read_fut)
                     .await
                     .map_err(|_| {
-                        AppError::Provider(format!("پاسخ سرور MCP برای «{method}» با وقفه مواجه شد."))
+                        AppError::Provider(format!(
+                            "پاسخ سرور MCP برای «{method}» با وقفه مواجه شد."
+                        ))
                     })?
             }
             ActiveTransport::Http {
@@ -470,7 +474,9 @@ impl McpManager {
                 let resp = tokio::time::timeout(MCP_CALL_TIMEOUT, req.json(&payload).send())
                     .await
                     .map_err(|_| {
-                        AppError::Provider(format!("اتصال HTTP به سرور MCP برای «{method}» قطع شد."))
+                        AppError::Provider(format!(
+                            "اتصال HTTP به سرور MCP برای «{method}» قطع شد."
+                        ))
                     })?
                     .map_err(|e| AppError::Provider(format!("خطای شبکه MCP: {e}")))?;
 
@@ -604,7 +610,11 @@ pub fn slugify_server_name(name: &str) -> String {
     }
 }
 
-pub fn parse_mcp_tools_list(server_id: &str, server_name: &str, result: &Value) -> Vec<McpToolSpec> {
+pub fn parse_mcp_tools_list(
+    server_id: &str,
+    server_name: &str,
+    result: &Value,
+) -> Vec<McpToolSpec> {
     let Some(arr) = result.get("tools").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -792,18 +802,11 @@ pub fn extract_first_tool_call(text: &str) -> Option<ParsedLlmToolCall> {
     let end = rest.find(end_tag)?;
     let raw_json = rest[..end].trim();
     let val: Value = serde_json::from_str(raw_json).ok()?;
-    let qualified_name = val
-        .get("name")
-        .and_then(Value::as_str)?
-        .trim()
-        .to_string();
+    let qualified_name = val.get("name").and_then(Value::as_str)?.trim().to_string();
     if qualified_name.is_empty() {
         return None;
     }
-    let arguments = val
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let arguments = val.get("arguments").cloned().unwrap_or_else(|| json!({}));
     Some(ParsedLlmToolCall {
         qualified_name,
         arguments,
@@ -830,8 +833,12 @@ mod tests {
         }"#;
         let parsed = parse_claude_desktop_mcp_json(raw).unwrap();
         assert_eq!(parsed.len(), 2);
-        assert!(parsed.iter().any(|c| c.name == "filesystem" && c.transport == "stdio"));
-        assert!(parsed.iter().any(|c| c.name == "github-remote" && c.transport == "http"));
+        assert!(parsed
+            .iter()
+            .any(|c| c.name == "filesystem" && c.transport == "stdio"));
+        assert!(parsed
+            .iter()
+            .any(|c| c.name == "github-remote" && c.transport == "http"));
     }
 
     #[test]
@@ -873,7 +880,10 @@ mod tests {
         {
             let (prog, args) = resolve_stdio_command_invocation(
                 "npx",
-                &["-y".to_string(), "@modelcontextprotocol/server-memory".to_string()],
+                &[
+                    "-y".to_string(),
+                    "@modelcontextprotocol/server-memory".to_string(),
+                ],
             );
             assert_eq!(prog, "cmd.exe");
             assert_eq!(

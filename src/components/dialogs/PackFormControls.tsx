@@ -37,7 +37,10 @@ export function PackCheckbox({ className = '', ...props }: Omit<ComponentProps<'
   );
 }
 
-type SearchInputProps = Pick<ComponentProps<'input'>, 'id' | 'dir' | 'placeholder' | 'className'> & {
+type SearchInputProps = Pick<
+  ComponentProps<'input'>,
+  'id' | 'dir' | 'placeholder' | 'className'
+> & {
   value: string;
   onValueChange: (value: string) => void;
   clearLabel: string;
@@ -47,14 +50,24 @@ export function PackSearchInput({ value, onValueChange, clearLabel, ...props }: 
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <input {...props} ref={input} type="search" data-pack-search=""
-        value={value} onChange={(event) => onValueChange(event.target.value)} />
+      <input
+        {...props}
+        ref={input}
+        type="search"
+        data-pack-search=""
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+      />
       {value && (
-        <button type="button" className="pack-search-clear" aria-label={clearLabel}
+        <button
+          type="button"
+          className="pack-search-clear"
+          aria-label={clearLabel}
           onClick={() => {
             onValueChange('');
             input.current?.focus();
-          }}>
+          }}
+        >
           <CloseIcon size={13} />
         </button>
       )}

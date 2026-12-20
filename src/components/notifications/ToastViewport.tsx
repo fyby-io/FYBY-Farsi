@@ -2,10 +2,7 @@ import type { FocusEvent } from 'react';
 
 import { CloseIcon } from '@/components/icons/PersianIcons';
 import { WoolSurface } from '@/components/materials/WoolSurface';
-import {
-  type ActiveToast,
-  useNotificationStore,
-} from '@/stores/notificationStore';
+import { type ActiveToast, useNotificationStore } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import { NotificationToneIcon } from './NotificationToneIcon';
@@ -38,6 +35,7 @@ function ToastItem({
   };
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: hover/focus pauses auto-dismiss timer per WCAG 2.2.1
     <div
       role={isUrgent ? 'alert' : 'status'}
       aria-live={isUrgent ? 'assertive' : 'polite'}
@@ -146,6 +144,7 @@ export function ToastViewport() {
   return (
     <section
       id="fyby-toast-viewport"
+      // biome-ignore lint/a11y/noRedundantRoles: explicit region role preserved for assistive tech compatibility
       role="region"
       aria-label={locale === 'fa' ? 'اعلان‌ها' : 'Notifications'}
       aria-live="polite"

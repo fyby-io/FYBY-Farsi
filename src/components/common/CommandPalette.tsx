@@ -30,6 +30,7 @@ import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
 import { nextTheme, THEME_ICONS, THEME_MODES, THEME_NAMES } from '@/lib/themes';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
 import { useChatStore } from '@/stores/chatStore';
+import { notify } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTtsStore } from '@/stores/ttsStore';
 
@@ -105,7 +106,6 @@ export function CommandPalette() {
   const toggleSidebar = useSettingsStore((s) => s.toggleSidebar);
   const setActiveModal = useSettingsStore((s) => s.setActiveModal);
   const openSettingsTab = useSettingsStore((s) => s.openSettingsTab);
-  const pushToast = useSettingsStore((s) => s.pushToast);
 
   const conversations = useChatStore((s) => s.conversations);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
@@ -132,18 +132,23 @@ export function CommandPalette() {
 
   const handleOpenDataFolder = useCallback(() => {
     if (!isTauriRuntime()) {
-      pushToast(
-        isEn
+      notify({
+        message: isEn
           ? 'Opening the data folder is available in the desktop app.'
           : 'باز کردن پوشه داده‌ها در نسخه دسکتاپ فعال است.',
-        'info',
-      );
+        tone: 'info',
+        category: 'system',
+      });
       return;
     }
     void api.openDataDir(null).catch((err) => {
-      pushToast(extractErrorPayload(err).messageFa, 'error');
+      notify({
+        message: extractErrorPayload(err).messageFa,
+        tone: 'error',
+        category: 'system',
+      });
     });
-  }, [isEn, pushToast]);
+  }, [isEn]);
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const quickCommands: PaletteItem[] = [
@@ -183,9 +188,7 @@ export function CommandPalette() {
         return {
           id: `cmd:theme-${mode}`,
           group: 'commands',
-          title: isEn
-            ? `Theme: ${THEME_NAMES[mode].en}`
-            : `پوسته: ${THEME_NAMES[mode].fa}`,
+          title: isEn ? `Theme: ${THEME_NAMES[mode].en}` : `پوسته: ${THEME_NAMES[mode].fa}`,
           subtitle:
             mode === 'dark'
               ? isEn
@@ -315,8 +318,7 @@ export function CommandPalette() {
         subtitle: isEn
           ? 'Connect stdio/HTTP MCP servers, import mcpServers JSON & approve tool calls'
           : 'اتصال سرورهای ابزار MCP، ورود JSON کلود دسکتاپ و تأیید اجرای ابزارها',
-        keywords:
-          'mcp tools servers stdio http json claude codex protocol ابزار سرور پروتکل',
+        keywords: 'mcp tools servers stdio http json claude codex protocol ابزار سرور پروتکل',
         shortcut: 'Ctrl+Shift+T',
         badge: 'MCP',
         badgeTone: 'gold',
@@ -341,7 +343,9 @@ export function CommandPalette() {
       {
         id: 'cmd:open-local-api',
         group: 'commands',
-        title: isEn ? 'Local OpenAI API Server & Privacy Web Search' : 'سرور API محلی OpenAI و جستجوی وب',
+        title: isEn
+          ? 'Local OpenAI API Server & Privacy Web Search'
+          : 'سرور API محلی OpenAI و جستجوی وب',
         subtitle: isEn
           ? 'Expose loaded local model at 127.0.0.1:1234/v1 or configure opt-in search provider'
           : 'ارائه مدل محلی روی 127.0.0.1:1234/v1 برای ابزارهای خارجی و تنظیم جستجوی وب اختیاری',
@@ -380,7 +384,8 @@ export function CommandPalette() {
         subtitle: isEn
           ? 'Customize carpet pile, tray surface, trim & control finishes'
           : 'تنظیم پرز فرش، سطح سینی، نوار دوز و پرداخت کلیدها',
-        keywords: 'materials studio carpet wool pile tray finish copper silver استودیو بافت مصالح فرش سینی',
+        keywords:
+          'materials studio carpet wool pile tray finish copper silver استودیو بافت مصالح فرش سینی',
         icon: <GirihIcon size={17} />,
         onSelect: () => openSettingsTab('materials'),
       },
@@ -451,9 +456,7 @@ export function CommandPalette() {
       return {
         id: `pack:${pack.id}`,
         group: 'iconPacks',
-        title: isEn
-          ? `Icon Pack: ${pack.nameEn}`
-          : `پوسته نمادها: ${pack.nameFa}`,
+        title: isEn ? `Icon Pack: ${pack.nameEn}` : `پوسته نمادها: ${pack.nameFa}`,
         subtitle: isEn ? pack.subtitleEn : pack.subtitleFa,
         keywords: `icon pack skin theme ${pack.id} ${pack.nameEn} ${pack.nameFa} ${pack.materialEn} ${pack.materialFa} ${pack.studyCode} پوسته نماد آیکون`,
         badge: isActive ? (isEn ? 'Active' : 'فعال') : pack.studyCode,
@@ -631,6 +634,8 @@ export function CommandPalette() {
   let runningIdx = -1;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click dismisses palette; Escape is handled globally
+    // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard dismissal is handled by the window keydown listener
     <div
       id="fyby-command-palette-backdrop"
       className="fyby-modal-backdrop fixed inset-0 z-[55] flex items-start justify-center p-4 pt-[10vh]"
@@ -660,9 +665,7 @@ export function CommandPalette() {
                 role="combobox"
                 aria-expanded="true"
                 aria-controls="fyby-command-palette-list"
-                aria-activedescendant={
-                  activeItem ? `fyby-cmd-opt-${activeItem.id}` : undefined
-                }
+                aria-activedescendant={activeItem ? `fyby-cmd-opt-${activeItem.id}` : undefined}
                 aria-autocomplete="list"
                 value={query}
                 onChange={(e) => {
@@ -726,10 +729,7 @@ export function CommandPalette() {
                       <span className="text-ui-10-5 font-bold tracking-wide text-gold">
                         {section.label}
                       </span>
-                      <span
-                        className="fyby-gold-rule-start opacity-70"
-                        aria-hidden="true"
-                      />
+                      <span className="fyby-gold-rule-start opacity-70" aria-hidden="true" />
                       <span className="fyby-tabular-nums text-ui-10 text-ink-muted">
                         {formatDigits(section.items.length, numerals)}
                       </span>
@@ -782,13 +782,12 @@ export function CommandPalette() {
                               {item.badge && (
                                 <span
                                   className={`${
-                                    item.badgeTone === 'teal'
-                                      ? 'fyby-teal-pill'
-                                      : 'fyby-gold-pill'
+                                    item.badgeTone === 'teal' ? 'fyby-teal-pill' : 'fyby-gold-pill'
                                   } inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-ui-10 font-semibold`}
                                 >
-                                  {item.badgeTone === 'teal' &&
-                                    item.group === 'iconPacks' && <CheckIcon size={11} />}
+                                  {item.badgeTone === 'teal' && item.group === 'iconPacks' && (
+                                    <CheckIcon size={11} />
+                                  )}
                                   <span>{item.badge}</span>
                                 </span>
                               )}
@@ -844,8 +843,7 @@ export function CommandPalette() {
             </div>
 
             <span className="fyby-tabular-nums">
-              {formatDigits(flatItems.length, numerals)}{' '}
-              {isEn ? 'items' : 'مورد'}
+              {formatDigits(flatItems.length, numerals)} {isEn ? 'items' : 'مورد'}
             </span>
           </div>
         </div>

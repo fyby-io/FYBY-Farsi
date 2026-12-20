@@ -31,8 +31,9 @@ impl JobGuard {
         };
 
         unsafe {
-            let handle = CreateJobObjectW(None, None)
-                .map_err(|e| AppError::SidecarStartFailed(format!("CreateJobObjectW failed: {e}")))?;
+            let handle = CreateJobObjectW(None, None).map_err(|e| {
+                AppError::SidecarStartFailed(format!("CreateJobObjectW failed: {e}"))
+            })?;
 
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

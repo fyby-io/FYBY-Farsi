@@ -90,11 +90,7 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
-function scheduleChime(
-  ctx: AudioContext,
-  notes: readonly ChimeNote[],
-  masterVolume: number,
-): void {
+function scheduleChime(ctx: AudioContext, notes: readonly ChimeNote[], masterVolume: number): void {
   const baseTime = ctx.currentTime + 0.01;
 
   for (const note of notes) {
@@ -170,9 +166,7 @@ export function playNotificationChime(
   if (!ctx) return false;
 
   const rawVolume = options?.volume ?? 0.11;
-  const masterVolume = Number.isFinite(rawVolume)
-    ? Math.min(0.25, Math.max(0, rawVolume))
-    : 0.11;
+  const masterVolume = Number.isFinite(rawVolume) ? Math.min(0.25, Math.max(0, rawVolume)) : 0.11;
   if (masterVolume <= 0) return false;
 
   const notes = CHIME_PATTERNS[tone] ?? CHIME_PATTERNS.info;

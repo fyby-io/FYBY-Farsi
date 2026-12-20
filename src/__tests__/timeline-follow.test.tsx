@@ -16,11 +16,18 @@ it('follows late layout and viewport changes while preserving an intentional scr
   let resized = () => {};
   const observed: Element[] = [];
   const disconnect = vi.fn();
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) { resized = callback; }
-    observe(node: Element) { observed.push(node); }
-    disconnect = disconnect;
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe(node: Element) {
+        observed.push(node);
+      }
+      disconnect = disconnect;
+    },
+  );
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
@@ -33,7 +40,9 @@ it('follows late layout and viewport changes while preserving an intentional scr
       clientHeight: { get: () => viewportHeight },
       scrollHeight: { get: () => contentHeight },
     });
-    virtualizer.scrollToEnd.mockImplementation(() => { scroll.scrollTop = contentHeight - viewportHeight; });
+    virtualizer.scrollToEnd.mockImplementation(() => {
+      scroll.scrollTop = contentHeight - viewportHeight;
+    });
     scroll.scrollTop = 600;
 
     // A virtual measurement can decrease scrollTop before the extent grows.

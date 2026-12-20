@@ -148,11 +148,8 @@ where
     let est_needed_bytes = spec.approx_size_mb.max(100) * 2 * 1024 * 1024;
     ensure_disk_space(&cuda_dir, est_needed_bytes)?;
 
-    let mut archives: Vec<(&str, String, Option<String>)> = vec![(
-        "cudart",
-        spec.download_url.clone(),
-        spec.sha256.clone(),
-    )];
+    let mut archives: Vec<(&str, String, Option<String>)> =
+        vec![("cudart", spec.download_url.clone(), spec.sha256.clone())];
     if let Some(server_url) = spec
         .server_download_url
         .as_deref()

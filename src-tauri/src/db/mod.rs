@@ -3,7 +3,7 @@ pub mod export;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -18,9 +18,10 @@ use crate::knowledge::{
 };
 use crate::mcp::McpServerConfig;
 use crate::normalization::{
-    build_fts5_query, is_persian_diacritic, normalize_for_fts_index, normalize_persian_preserve_zwnj,
-    ZWNJ,
+    build_fts5_query, is_persian_diacritic, normalize_for_fts_index,
+    normalize_persian_preserve_zwnj, ZWNJ,
 };
+use crate::providers::openai_compat::RemoteApiFormat;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
@@ -132,6 +133,36 @@ struct BackupMessageRow {
     updated_at: String,
 }
 
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteProviderProfile {
+    pub id: String,
+    pub label: String,
+    pub preset_id: Option<String>,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub default_model: String,
+    pub format: RemoteApiFormat,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl std::fmt::Debug for RemoteProviderProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteProviderProfile")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .field("preset_id", &self.preset_id)
+            .field("base_url", &self.base_url)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("default_model", &self.default_model)
+            .field("format", &self.format)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FullBackupPayload {
@@ -141,6 +172,8 @@ struct FullBackupPayload {
     messages: Vec<BackupMessageRow>,
     #[serde(default)]
     model_profiles: Vec<ModelProfile>,
+    #[serde(default)]
+    remote_providers: Vec<RemoteProviderProfile>,
     #[serde(default)]
     settings: serde_json::Map<String, serde_json::Value>,
 }
@@ -350,6 +383,7 @@ impl Database {
                 "SQLite integrity check failed: {check}"
             )));
         }
+        Self::prepare_legacy_tables_for_schema(&conn)?;
         conn.execute_batch(SCHEMA_SQL)?;
         Self::run_migrations(&conn)?;
         Ok(conn)
@@ -382,6 +416,7 @@ impl Database {
     pub fn open_in_memory() -> Result<Self, AppError> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY;")?;
+        Self::prepare_legacy_tables_for_schema(&conn)?;
         conn.execute_batch(SCHEMA_SQL)?;
         Self::run_migrations(&conn)?;
         Ok(Self {
@@ -394,10 +429,105 @@ impl Database {
         self.recovered_from_corrupt.as_deref()
     }
 
+    /// Executes a synchronous database closure on Tokio's blocking thread pool so
+    /// async Tauri commands never stall Tokio worker threads on SQLite locks or I/O.
+    pub async fn run_blocking<F, T>(self: &Arc<Self>, f: F) -> Result<T, AppError>
+    where
+        F: FnOnce(&Database) -> Result<T, AppError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = Arc::clone(self);
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .map_err(|e| AppError::Database(format!("Blocking database task failed: {e}")))?
+    }
+
     fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, AppError> {
         self.conn
             .lock()
             .map_err(|_| AppError::Database("Database mutex was poisoned".into()))
+    }
+
+    /// Adds normalized text columns to an existing legacy `knowledge_sections` table
+    /// before `SCHEMA_SQL` executes, so `CREATE TRIGGER IF NOT EXISTS` statements
+    /// referencing those columns validate cleanly on pre-migration databases.
+    fn prepare_legacy_tables_for_schema(conn: &Connection) -> Result<(), AppError> {
+        Self::ensure_knowledge_section_norm_columns(conn)?;
+        Self::ensure_knowledge_collection_ephemeral_column(conn)
+    }
+
+    fn ensure_knowledge_collection_ephemeral_column(conn: &Connection) -> Result<(), AppError> {
+        let kb_cols: HashSet<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(knowledge_collections)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut set = HashSet::new();
+            for col in cols {
+                set.insert(col?);
+            }
+            set
+        };
+        if !kb_cols.is_empty() && !kb_cols.contains("ephemeral_conversation_id") {
+            conn.execute(
+                "ALTER TABLE knowledge_collections ADD COLUMN ephemeral_conversation_id TEXT",
+                [],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn ensure_knowledge_section_norm_columns(conn: &Connection) -> Result<(), AppError> {
+        let sec_cols: HashSet<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(knowledge_sections)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut set = HashSet::new();
+            for col in cols {
+                set.insert(col?);
+            }
+            set
+        };
+        if sec_cols.is_empty() {
+            return Ok(());
+        }
+        for col in ["file_name_norm", "heading_norm", "content_norm"] {
+            if !sec_cols.contains(col) {
+                conn.execute(
+                    &format!(
+                        "ALTER TABLE knowledge_sections ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
+                    ),
+                    [],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_external_content_fts5(
+        conn: &Connection,
+        table_name: &str,
+        content_table: &str,
+    ) -> Result<bool, AppError> {
+        let sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table_name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(sql) = sql else {
+            return Ok(false);
+        };
+        let compact: String = sql
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        let has_content = compact.contains(&format!("content='{content_table}'"))
+            || compact.contains(&format!("content=\"{content_table}\""))
+            || compact.contains(&format!("content={content_table}"));
+        let has_rowid = compact.contains("content_rowid='rowid'")
+            || compact.contains("content_rowid=\"rowid\"")
+            || compact.contains("content_rowid=rowid");
+        Ok(has_content && has_rowid)
     }
 
     /// Runs idempotent schema migrations so existing user databases upgrade
@@ -439,14 +569,417 @@ impl Database {
             conn.execute("ALTER TABLE messages ADD COLUMN citations_json TEXT", [])?;
         }
 
+        let kb_cols: HashSet<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(knowledge_collections)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut set = HashSet::new();
+            for col in cols {
+                set.insert(col?);
+            }
+            set
+        };
+        if !kb_cols.contains("ephemeral_conversation_id") {
+            conn.execute(
+                "ALTER TABLE knowledge_collections ADD COLUMN ephemeral_conversation_id TEXT",
+                [],
+            )?;
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_collections_ephemeral
+             ON knowledge_collections(ephemeral_conversation_id)",
+            [],
+        )?;
+
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_conversations_pinned_updated
              ON conversations(pinned DESC, updated_at DESC)",
             [],
         )?;
 
-        Self::seed_builtin_assistants(conn)?;
+        let messages_fts_is_ext = Self::is_external_content_fts5(conn, "messages_fts", "messages")?;
+        let knowledge_fts_is_ext =
+            Self::is_external_content_fts5(conn, "knowledge_sections_fts", "knowledge_sections")?;
 
+        if !messages_fts_is_ext || !knowledge_fts_is_ext {
+            let tx = conn.unchecked_transaction()?;
+
+            if !messages_fts_is_ext {
+                tx.execute_batch(
+                    "DROP TRIGGER IF EXISTS messages_ai;
+                     DROP TRIGGER IF EXISTS messages_ad;
+                     DROP TRIGGER IF EXISTS messages_au;
+                     DROP TABLE IF EXISTS messages_fts;
+
+                     CREATE VIRTUAL TABLE messages_fts USING fts5(
+                         normalized_content,
+                         content='messages',
+                         content_rowid='rowid',
+                         tokenize = 'unicode61 remove_diacritics 2'
+                     );
+
+                     CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+                         INSERT INTO messages_fts(rowid, normalized_content)
+                         VALUES (new.rowid, new.normalized_content);
+                     END;
+
+                     CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+                         INSERT INTO messages_fts(messages_fts, rowid, normalized_content)
+                         VALUES ('delete', old.rowid, old.normalized_content);
+                     END;
+
+                     CREATE TRIGGER messages_au AFTER UPDATE OF normalized_content ON messages BEGIN
+                         INSERT INTO messages_fts(messages_fts, rowid, normalized_content)
+                         VALUES ('delete', old.rowid, old.normalized_content);
+                         INSERT INTO messages_fts(rowid, normalized_content)
+                         VALUES (new.rowid, new.normalized_content);
+                     END;
+
+                     INSERT INTO messages_fts(messages_fts) VALUES('rebuild');",
+                )?;
+            }
+
+            if !knowledge_fts_is_ext {
+                tx.execute_batch(
+                    "DROP TRIGGER IF EXISTS knowledge_sections_ai;
+                     DROP TRIGGER IF EXISTS knowledge_sections_ad;
+                     DROP TRIGGER IF EXISTS knowledge_sections_au;
+                     DROP TABLE IF EXISTS knowledge_sections_fts;",
+                )?;
+
+                Self::ensure_knowledge_section_norm_columns(&tx)?;
+
+                let rows_to_backfill: Vec<(i64, String, String, String, String)> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT s.rowid,
+                                COALESCE(d.file_name, ''),
+                                COALESCE(d.relative_path, ''),
+                                s.heading,
+                                s.content
+                         FROM knowledge_sections s
+                         LEFT JOIN knowledge_documents d ON d.id = s.document_id",
+                    )?;
+                    let mapped = stmt.query_map([], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    })?;
+                    let mut out = Vec::new();
+                    for row in mapped {
+                        out.push(row?);
+                    }
+                    out
+                };
+
+                {
+                    let mut upd = tx.prepare(
+                        "UPDATE knowledge_sections
+                         SET file_name_norm = ?1, heading_norm = ?2, content_norm = ?3
+                         WHERE rowid = ?4",
+                    )?;
+                    for (rowid, file_name, relative_path, heading, content) in rows_to_backfill {
+                        let file_name_norm =
+                            normalize_for_fts_index(&format!("{file_name} {relative_path}"));
+                        let heading_norm = normalize_for_fts_index(&heading);
+                        let content_norm = normalize_for_fts_index(&content);
+                        upd.execute(params![file_name_norm, heading_norm, content_norm, rowid])?;
+                    }
+                }
+
+                tx.execute_batch(
+                    "CREATE VIRTUAL TABLE knowledge_sections_fts USING fts5(
+                         file_name_norm,
+                         heading_norm,
+                         content_norm,
+                         content='knowledge_sections',
+                         content_rowid='rowid',
+                         tokenize = 'unicode61 remove_diacritics 2'
+                     );
+
+                     CREATE TRIGGER knowledge_sections_ai AFTER INSERT ON knowledge_sections BEGIN
+                         INSERT INTO knowledge_sections_fts(rowid, file_name_norm, heading_norm, content_norm)
+                         VALUES (new.rowid, new.file_name_norm, new.heading_norm, new.content_norm);
+                     END;
+
+                     CREATE TRIGGER knowledge_sections_ad AFTER DELETE ON knowledge_sections BEGIN
+                         INSERT INTO knowledge_sections_fts(knowledge_sections_fts, rowid, file_name_norm, heading_norm, content_norm)
+                         VALUES ('delete', old.rowid, old.file_name_norm, old.heading_norm, old.content_norm);
+                     END;
+
+                     CREATE TRIGGER knowledge_sections_au AFTER UPDATE OF file_name_norm, heading_norm, content_norm ON knowledge_sections BEGIN
+                         INSERT INTO knowledge_sections_fts(knowledge_sections_fts, rowid, file_name_norm, heading_norm, content_norm)
+                         VALUES ('delete', old.rowid, old.file_name_norm, old.heading_norm, old.content_norm);
+                         INSERT INTO knowledge_sections_fts(rowid, file_name_norm, heading_norm, content_norm)
+                         VALUES (new.rowid, new.file_name_norm, new.heading_norm, new.content_norm);
+                     END;
+
+                     INSERT INTO knowledge_sections_fts(knowledge_sections_fts) VALUES('rebuild');",
+                )?;
+            }
+
+            tx.commit()?;
+        }
+
+        // Recover searchability for any streaming messages checkpointed right before a hard
+        // crash (`SIGKILL`/power loss) before final `update_message_content` populated FTS5.
+        let unindexed_messages: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT rowid, content
+                 FROM messages
+                 WHERE content != '' AND normalized_content = ''",
+            )?;
+            let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut out = Vec::new();
+            for row in mapped {
+                out.push(row?);
+            }
+            out
+        };
+
+        if !unindexed_messages.is_empty() {
+            let tx = conn.unchecked_transaction()?;
+            {
+                let mut upd =
+                    tx.prepare("UPDATE messages SET normalized_content = ?1 WHERE rowid = ?2")?;
+                for (rowid, content) in unindexed_messages {
+                    let norm = normalize_for_fts_index(&content);
+                    if !norm.is_empty() {
+                        upd.execute(params![norm, rowid])?;
+                    }
+                }
+            }
+            tx.commit()?;
+        }
+
+        // Purge orphaned unbound ephemeral chat collections (`pending:*`) left behind if
+        // a previous session closed before sending a message. Explicitly delete child rows
+        // first so external-content FTS5 `knowledge_sections_ad` triggers fire cleanly.
+        {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM knowledge_sections
+                 WHERE collection_id IN (
+                     SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id LIKE 'pending:%'
+                 )",
+                [],
+            )?;
+            tx.execute(
+                "DELETE FROM knowledge_documents
+                 WHERE collection_id IN (
+                     SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id LIKE 'pending:%'
+                 )",
+                [],
+            )?;
+            tx.execute(
+                "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id LIKE 'pending:%'",
+                [],
+            )?;
+            tx.commit()?;
+        }
+
+        Self::seed_builtin_assistants(conn)?;
+        Self::migrate_legacy_remote_provider(conn)?;
+
+        Ok(())
+    }
+
+    /// Extracts a normalized `(scheme, host, port)` origin key for HTTP(S) URLs
+    /// so redacted backup imports only preserve a saved API key when the target
+    /// endpoint matches the exact same origin.
+    fn normalized_http_origin(raw_url: &str) -> Option<String> {
+        let parsed = url::Url::parse(raw_url.trim()).ok()?;
+        let scheme = parsed.scheme();
+        if scheme != "http" && scheme != "https" {
+            return None;
+        }
+        let host = parsed.host_str()?.to_ascii_lowercase();
+        let port = parsed.port_or_known_default()?;
+        Some(format!("{scheme}://{host}:{port}"))
+    }
+
+    fn same_remote_origin(a: &str, b: &str) -> bool {
+        match (
+            Self::normalized_http_origin(a),
+            Self::normalized_http_origin(b),
+        ) {
+            (Some(oa), Some(ob)) => oa == ob,
+            _ => false,
+        }
+    }
+
+    fn infer_remote_preset_id(id: &str, base_url: &str) -> Option<String> {
+        let id_lower = id.trim().to_ascii_lowercase();
+        for preset in ["openai", "anthropic", "openrouter", "ollama", "lm-studio"] {
+            if id_lower == preset || id_lower == format!("remote-{preset}") {
+                return Some(preset.to_string());
+            }
+        }
+        let parsed = url::Url::parse(base_url.trim()).ok()?;
+        if parsed.scheme() != "http" && parsed.scheme() != "https" {
+            return None;
+        }
+        let host = parsed.host_str()?.to_ascii_lowercase();
+        let port = parsed.port();
+        if host == "api.openai.com" {
+            Some("openai".to_string())
+        } else if host == "api.anthropic.com" {
+            Some("anthropic".to_string())
+        } else if host == "openrouter.ai" || host.ends_with(".openrouter.ai") {
+            Some("openrouter".to_string())
+        } else if port == Some(11434) {
+            Some("ollama".to_string())
+        } else if port == Some(1234) {
+            Some("lm-studio".to_string())
+        } else {
+            None
+        }
+    }
+
+    /// Idempotent startup migration: copies any legacy single-slot `remoteProvider`
+    /// setting into the `remote_providers` table, sets `activeRemoteProviderId`,
+    /// scrubs plaintext `apiKey` from legacy `settings.remoteProvider`, and writes
+    /// `remoteProvidersMigrated = true` so deleting the last profile never resurrects it.
+    fn migrate_legacy_remote_provider(conn: &Connection) -> Result<(), AppError> {
+        let migrated_flag: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'remoteProvidersMigrated'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let already_migrated = migrated_flag
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if already_migrated {
+            return Ok(());
+        }
+
+        let existing_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM remote_providers", [], |r| r.get(0))?;
+
+        let legacy_raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'remoteProvider'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        if existing_count == 0 && legacy_raw.is_none() {
+            return Ok(());
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let tx = conn.unchecked_transaction()?;
+
+        if let Some(raw) = legacy_raw {
+            if let Ok(serde_json::Value::Object(mut obj)) =
+                serde_json::from_str::<serde_json::Value>(&raw)
+            {
+                if existing_count == 0 {
+                    let id = obj
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("remote-default")
+                        .to_string();
+                    let base_url = obj
+                        .get("baseUrl")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("http://127.0.0.1:11434")
+                        .to_string();
+                    let label = obj
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Remote Provider")
+                        .to_string();
+                    let preset_id = obj
+                        .get("presetId")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| Self::infer_remote_preset_id(&id, &base_url));
+                    let api_key = obj
+                        .get("apiKey")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let default_model = obj
+                        .get("defaultModel")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string();
+                    let format = match obj.get("format").and_then(|v| v.as_str()) {
+                        Some("anthropic_messages") => "anthropic_messages",
+                        _ => "open_ai_compatible",
+                    };
+
+                    tx.execute(
+                        "INSERT OR IGNORE INTO remote_providers
+                            (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![
+                            id,
+                            label,
+                            preset_id,
+                            base_url,
+                            api_key,
+                            default_model,
+                            format,
+                            now,
+                            now
+                        ],
+                    )?;
+
+                    let existing_active: Option<String> = tx
+                        .query_row(
+                            "SELECT value_json FROM settings WHERE key = 'activeRemoteProviderId'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let has_active = existing_active
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                        .and_then(|v| v.as_str().map(|s| !s.trim().is_empty()))
+                        .unwrap_or(false);
+                    if !has_active {
+                        let active_json = serde_json::to_string(&id)?;
+                        tx.execute(
+                            "INSERT INTO settings (key, value_json, updated_at) VALUES ('activeRemoteProviderId', ?1, ?2)
+                             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                            params![active_json, now],
+                        )?;
+                    }
+                }
+
+                // Scrub any plaintext API key from legacy `settings.remoteProvider`
+                if obj.contains_key("apiKey") {
+                    obj.insert("apiKey".to_string(), serde_json::Value::Null);
+                    let scrubbed_json = serde_json::to_string(&serde_json::Value::Object(obj))?;
+                    tx.execute(
+                        "INSERT INTO settings (key, value_json, updated_at) VALUES ('remoteProvider', ?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                        params![scrubbed_json, now],
+                    )?;
+                }
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO settings (key, value_json, updated_at) VALUES ('remoteProvidersMigrated', 'true', ?1)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+            params![now],
+        )?;
+
+        tx.commit()?;
         Ok(())
     }
 
@@ -516,7 +1049,10 @@ impl Database {
         })
     }
 
-    pub fn list_conversations(&self, include_archived: bool) -> Result<Vec<Conversation>, AppError> {
+    pub fn list_conversations(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<Conversation>, AppError> {
         let conn = self.lock_conn()?;
         let sql = if include_archived {
             "SELECT c.id, c.title, c.model_profile_id, c.system_prompt_override, c.active_leaf_id,
@@ -681,8 +1217,28 @@ impl Database {
     pub fn delete_conversation(&self, id: &str) -> Result<(), AppError> {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
+        // Explicitly delete child rows so `knowledge_sections_ad` and `messages_ad` fire
+        // (SQLite ON DELETE CASCADE skips triggers on external-content FTS5 tables).
         tx.execute(
-            "DELETE FROM messages_fts WHERE conversation_id = ?1",
+            "DELETE FROM knowledge_sections
+             WHERE collection_id IN (
+                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
+             )",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_documents
+             WHERE collection_id IN (
+                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
+             )",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id = ?1",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM messages WHERE conversation_id = ?1",
             params![id],
         )?;
         tx.execute("DELETE FROM conversations WHERE id = ?1", params![id])?;
@@ -695,7 +1251,21 @@ impl Database {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         tx.execute(
-            "DELETE FROM messages_fts WHERE conversation_id = ?1",
+            "DELETE FROM knowledge_sections
+             WHERE collection_id IN (
+                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
+             )",
+            params![conversation_id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_documents
+             WHERE collection_id IN (
+                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
+             )",
+            params![conversation_id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id = ?1",
             params![conversation_id],
         )?;
         tx.execute(
@@ -726,6 +1296,7 @@ impl Database {
     // Messages & Conversation Branching
     // -------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_message(
         &self,
         conversation_id: &str,
@@ -760,12 +1331,6 @@ impl Database {
                 now,
                 now
             ],
-        )?;
-
-        tx.execute(
-            "INSERT INTO messages_fts (message_id, conversation_id, content_norm)
-             VALUES (?1, ?2, ?3)",
-            params![id, conversation_id, normalized],
         )?;
 
         tx.execute(
@@ -855,16 +1420,6 @@ impl Database {
         )?;
 
         tx.execute(
-            "DELETE FROM messages_fts WHERE message_id = ?1",
-            params![message_id],
-        )?;
-        tx.execute(
-            "INSERT INTO messages_fts (message_id, conversation_id, content_norm)
-             VALUES (?1, ?2, ?3)",
-            params![message_id, conv_id, normalized],
-        )?;
-
-        tx.execute(
             "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
             params![now, conv_id],
         )?;
@@ -872,6 +1427,25 @@ impl Database {
         let msg = Self::get_message_locked(&tx, message_id, &conv_id, parent_id.as_deref())?;
         tx.commit()?;
         Ok(msg)
+    }
+
+    /// Persists raw streaming content for crash recovery without touching
+    /// `normalized_content`, so `messages_au` does not fire during active streaming.
+    pub fn checkpoint_message_content(
+        &self,
+        message_id: &str,
+        content: &str,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE messages
+             SET content = ?1,
+                 updated_at = ?2
+             WHERE id = ?3",
+            params![content, now, message_id],
+        )?;
+        Ok(())
     }
 
     pub fn toggle_star_message(&self, message_id: &str, starred: bool) -> Result<(), AppError> {
@@ -882,6 +1456,21 @@ impl Database {
             params![if starred { 1 } else { 0 }, now, message_id],
         )?;
         Ok(())
+    }
+
+    pub fn get_message_conversation_id(
+        &self,
+        message_id: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conn = self.lock_conn()?;
+        let conv_id: Option<String> = conn
+            .query_row(
+                "SELECT conversation_id FROM messages WHERE id = ?1",
+                params![message_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(conv_id)
     }
 
     /// Deletes a single message cleanly: removes its FTS5 entry, re-parents any
@@ -917,11 +1506,6 @@ impl Database {
         tx.execute(
             "UPDATE messages SET parent_id = ?1 WHERE parent_id = ?2",
             params![parent_id, message_id],
-        )?;
-
-        tx.execute(
-            "DELETE FROM messages_fts WHERE message_id = ?1",
-            params![message_id],
         )?;
 
         tx.execute("DELETE FROM messages WHERE id = ?1", params![message_id])?;
@@ -991,7 +1575,11 @@ impl Database {
     }
 
     /// Switches the active branch to a sibling message and descends to its latest leaf.
-    pub fn switch_branch(&self, conversation_id: &str, target_message_id: &str) -> Result<Vec<Message>, AppError> {
+    pub fn switch_branch(
+        &self,
+        conversation_id: &str,
+        target_message_id: &str,
+    ) -> Result<Vec<Message>, AppError> {
         {
             let conn = self.lock_conn()?;
             let mut current = target_message_id.to_string();
@@ -1021,7 +1609,10 @@ impl Database {
 
     /// Returns the ordered active branch from root to `active_leaf_id` with sibling metadata
     /// using a single query for all messages in the conversation (eliminates N+1 query loops).
-    pub fn get_active_branch_messages(&self, conversation_id: &str) -> Result<Vec<Message>, AppError> {
+    pub fn get_active_branch_messages(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<Message>, AppError> {
         let conn = self.lock_conn()?;
         let active_leaf: Option<String> = conn
             .query_row(
@@ -1096,10 +1687,14 @@ impl Database {
                  WHERE m.conversation_id = ?1
                  ORDER BY a.created_at ASC",
             )?;
-            let att_rows = att_stmt.query_map(params![conversation_id], Self::row_to_message_attachment)?;
+            let att_rows =
+                att_stmt.query_map(params![conversation_id], Self::row_to_message_attachment)?;
             for ar in att_rows {
                 let att = ar?;
-                att_by_msg.entry(att.message_id.clone()).or_default().push(att);
+                att_by_msg
+                    .entry(att.message_id.clone())
+                    .or_default()
+                    .push(att);
             }
         }
 
@@ -1232,7 +1827,11 @@ impl Database {
     // Persian-Normalized FTS5 + Conversation Title Search
     // -------------------------------------------------------------------------
 
-    pub fn search_messages(&self, raw_query: &str, limit: usize) -> Result<Vec<SearchHit>, AppError> {
+    pub fn search_messages(
+        &self,
+        raw_query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, AppError> {
         let trimmed = raw_query.trim();
         if trimmed.is_empty() || limit == 0 {
             return Ok(Vec::new());
@@ -1246,7 +1845,7 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT m.id, m.conversation_id, c.title, m.role, m.content, m.created_at
                  FROM messages_fts f
-                 JOIN messages m ON m.id = f.message_id
+                 JOIN messages m ON m.rowid = f.rowid
                  JOIN conversations c ON c.id = m.conversation_id
                  WHERE messages_fts MATCH ?1
                  ORDER BY bm25(messages_fts), m.created_at DESC
@@ -1493,7 +2092,11 @@ impl Database {
         Ok(id)
     }
 
-    pub fn search_embeddings(&self, query_vec: &[f32], top_k: usize) -> Result<Vec<VectorSearchHit>, AppError> {
+    pub fn search_embeddings(
+        &self,
+        query_vec: &[f32],
+        top_k: usize,
+    ) -> Result<Vec<VectorSearchHit>, AppError> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, source_type, source_id, chunk_text, embedding_blob FROM embeddings WHERE dim = ?1",
@@ -1577,7 +2180,112 @@ impl Database {
     pub fn reset_all_settings(&self) -> Result<(), AppError> {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM settings", [])?;
+        conn.execute("DELETE FROM remote_providers", [])?;
         Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Named Multi-Provider Remote API Profiles
+    // -------------------------------------------------------------------------
+
+    fn row_to_remote_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<RemoteProviderProfile> {
+        let format_str: String = row.get(6)?;
+        let format = match format_str.as_str() {
+            "anthropic_messages" => RemoteApiFormat::AnthropicMessages,
+            _ => RemoteApiFormat::OpenAiCompatible,
+        };
+        Ok(RemoteProviderProfile {
+            id: row.get(0)?,
+            label: row.get(1)?,
+            preset_id: row.get(2)?,
+            base_url: row.get(3)?,
+            api_key: row.get(4)?,
+            default_model: row.get(5)?,
+            format,
+            created_at: row.get(7)?,
+            updated_at: row.get(8)?,
+        })
+    }
+
+    fn remote_format_str(format: &RemoteApiFormat) -> &'static str {
+        match format {
+            RemoteApiFormat::OpenAiCompatible => "open_ai_compatible",
+            RemoteApiFormat::AnthropicMessages => "anthropic_messages",
+        }
+    }
+
+    pub fn list_remote_providers(&self) -> Result<Vec<RemoteProviderProfile>, AppError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at
+             FROM remote_providers
+             ORDER BY created_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([], Self::row_to_remote_provider)?;
+        let mut profiles = Vec::new();
+        for row in rows {
+            profiles.push(row?);
+        }
+        Ok(profiles)
+    }
+
+    pub fn get_remote_provider(&self, id: &str) -> Result<Option<RemoteProviderProfile>, AppError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at
+             FROM remote_providers
+             WHERE id = ?1",
+            params![id],
+            Self::row_to_remote_provider,
+        )
+        .optional()
+        .map_err(AppError::from)
+    }
+
+    pub fn upsert_remote_provider(
+        &self,
+        profile: &RemoteProviderProfile,
+    ) -> Result<RemoteProviderProfile, AppError> {
+        let conn = self.lock_conn()?;
+        let format_str = Self::remote_format_str(&profile.format);
+        conn.execute(
+            "INSERT INTO remote_providers
+                (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label,
+                preset_id = excluded.preset_id,
+                base_url = excluded.base_url,
+                api_key = excluded.api_key,
+                default_model = excluded.default_model,
+                format = excluded.format,
+                updated_at = excluded.updated_at",
+            params![
+                profile.id,
+                profile.label,
+                profile.preset_id,
+                profile.base_url,
+                profile.api_key,
+                profile.default_model,
+                format_str,
+                profile.created_at,
+                profile.updated_at,
+            ],
+        )?;
+        let saved = conn.query_row(
+            "SELECT id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at
+             FROM remote_providers
+             WHERE id = ?1",
+            params![profile.id],
+            Self::row_to_remote_provider,
+        )?;
+        Ok(saved)
+    }
+
+    pub fn delete_remote_provider(&self, id: &str) -> Result<bool, AppError> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute("DELETE FROM remote_providers WHERE id = ?1", params![id])?;
+        Ok(affected > 0)
     }
 
     // -------------------------------------------------------------------------
@@ -1607,6 +2315,20 @@ impl Database {
             }
         }
 
+        // `VACUUM INTO` may renumber implicit `rowid`s on tables with TEXT PRIMARY KEY;
+        // rebuild external-content FTS5 indexes in the backup file to prevent rowid drift.
+        {
+            let backup_conn = Connection::open(&tmp_path)?;
+            if let Err(err) = backup_conn.execute_batch(
+                "INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+                 INSERT INTO knowledge_sections_fts(knowledge_sections_fts) VALUES('rebuild');",
+            ) {
+                drop(backup_conn);
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err.into());
+            }
+        }
+
         rename_with_retry(&tmp_path, output_path)?;
         Ok(output_path.to_string_lossy().to_string())
     }
@@ -1617,7 +2339,7 @@ impl Database {
         &self,
         output_path: &Path,
     ) -> Result<FullBackupExportResult, AppError> {
-        let (conversations, messages, model_profiles, mut settings) = {
+        let (conversations, messages, model_profiles, mut remote_providers, mut settings) = {
             let conn = self.lock_conn()?;
 
             let mut conv_stmt = conn.prepare(
@@ -1684,10 +2406,19 @@ impl Database {
                 profs.push(r?);
             }
 
+            let mut rp_stmt = conn.prepare(
+                "SELECT id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at
+                 FROM remote_providers ORDER BY created_at ASC, id ASC",
+            )?;
+            let rp_rows = rp_stmt.query_map([], Self::row_to_remote_provider)?;
+            let mut rps = Vec::new();
+            for r in rp_rows {
+                rps.push(r?);
+            }
+
             let mut set_stmt = conn.prepare("SELECT key, value_json FROM settings")?;
-            let set_rows = set_stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?;
+            let set_rows =
+                set_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             let mut settings_map = serde_json::Map::new();
             for r in set_rows {
                 let (k, v) = r?;
@@ -1696,10 +2427,13 @@ impl Database {
                 }
             }
 
-            (convs, msgs, profs, settings_map)
+            (convs, msgs, profs, rps, settings_map)
         };
 
         // Never leak API keys or HF tokens into exported backups
+        for rp in &mut remote_providers {
+            rp.api_key = None;
+        }
         if let Some(serde_json::Value::Object(ref mut rp)) = settings.get_mut("remoteProvider") {
             rp.insert("apiKey".to_string(), serde_json::Value::Null);
         }
@@ -1719,6 +2453,7 @@ impl Database {
             conversations,
             messages,
             model_profiles,
+            remote_providers,
             settings,
         };
 
@@ -1827,47 +2562,241 @@ impl Database {
                 ],
             )?;
             if inserted > 0 {
-                tx.execute(
-                    "INSERT INTO messages_fts (message_id, conversation_id, content_norm)
-                     VALUES (?1, ?2, ?3)",
-                    params![msg.id, msg.conversation_id, normalized],
-                )?;
                 messages_imported += 1;
             }
         }
 
+        // Capture any unmigrated legacy `settings.remoteProvider` before overwriting `settings`
+        // so legacy-only backup restores can still preserve same-origin keys safely.
+        let existing_legacy_rp: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'remoteProvider'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| match v {
+                serde_json::Value::Object(obj) => {
+                    let url = obj
+                        .get("baseUrl")
+                        .and_then(|x| x.as_str())
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string();
+                    let key = obj
+                        .get("apiKey")
+                        .and_then(|x| x.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    Some((url, key))
+                }
+                _ => None,
+            });
+
+        // Import named remote provider profiles first, skipping blank IDs and preserving
+        // existing saved API keys ONLY when the normalized origin (scheme + host + port) matches.
+        let mut imported_remote_profiles_count = 0usize;
+        let mut first_imported_profile_id: Option<String> = None;
+        for profile in &payload.remote_providers {
+            let profile_id = profile.id.trim();
+            if profile_id.is_empty() {
+                continue;
+            }
+            let base_url = profile.base_url.trim();
+            let label = {
+                let trimmed = profile.label.trim();
+                if trimmed.is_empty() {
+                    "Custom Provider"
+                } else {
+                    trimmed
+                }
+            };
+            let preset_id = profile
+                .preset_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| Self::infer_remote_preset_id(profile_id, base_url));
+            let incoming_key = profile
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let resolved_key = if incoming_key.is_some() {
+                incoming_key
+            } else {
+                let existing_row: Option<(Option<String>, String)> = tx
+                    .query_row(
+                        "SELECT api_key, base_url FROM remote_providers WHERE id = ?1",
+                        params![profile_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                match existing_row {
+                    Some((existing_key, existing_base_url))
+                        if Self::same_remote_origin(&existing_base_url, base_url) =>
+                    {
+                        existing_key.filter(|s| !s.trim().is_empty())
+                    }
+                    _ => None,
+                }
+            };
+            let format_str = Self::remote_format_str(&profile.format);
+            let created_at = if profile.created_at.trim().is_empty() {
+                now.as_str()
+            } else {
+                profile.created_at.as_str()
+            };
+            tx.execute(
+                "INSERT INTO remote_providers
+                    (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                    label = excluded.label,
+                    preset_id = excluded.preset_id,
+                    base_url = excluded.base_url,
+                    api_key = excluded.api_key,
+                    default_model = excluded.default_model,
+                    format = excluded.format,
+                    updated_at = excluded.updated_at",
+                params![
+                    profile_id,
+                    label,
+                    preset_id,
+                    base_url,
+                    resolved_key,
+                    profile.default_model.trim(),
+                    format_str,
+                    created_at,
+                    now,
+                ],
+            )?;
+            if first_imported_profile_id.is_none() {
+                first_imported_profile_id = Some(profile_id.to_string());
+            }
+            imported_remote_profiles_count += 1;
+        }
+
         let mut settings_imported = 0usize;
         for (key, value) in &payload.settings {
-            if key == "hfToken" {
+            if key == "hfToken" || key == "remoteProvidersMigrated" {
                 continue;
             }
             let mut to_store = value.clone();
             if key == "remoteProvider" {
-                // Preserve any existing saved apiKey when backup has null/empty apiKey
                 if let serde_json::Value::Object(ref mut incoming) = to_store {
-                    let incoming_empty = incoming
-                        .get("apiKey")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.trim().is_empty())
-                        .unwrap_or(true);
-                    if incoming_empty {
-                        if let Ok(Some(existing_raw)) = tx
-                            .query_row(
-                                "SELECT value_json FROM settings WHERE key = 'remoteProvider'",
-                                [],
-                                |r| r.get::<_, String>(0),
-                            )
-                            .optional()
-                        {
-                            if let Ok(serde_json::Value::Object(existing_obj)) =
-                                serde_json::from_str::<serde_json::Value>(&existing_raw)
-                            {
-                                if let Some(existing_key) = existing_obj.get("apiKey") {
-                                    incoming.insert("apiKey".to_string(), existing_key.clone());
+                    // For legacy-only backups (no named `remote_providers` array), migrate
+                    // the legacy `remoteProvider` object directly into `remote_providers`
+                    // while enforcing normalized origin matching before preserving any saved key.
+                    if imported_remote_profiles_count == 0 {
+                        let legacy_id = incoming
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("remote-default")
+                            .to_string();
+                        let base_url = incoming
+                            .get("baseUrl")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("http://127.0.0.1:11434")
+                            .to_string();
+                        let label = incoming
+                            .get("label")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Remote Provider")
+                            .to_string();
+                        let preset_id = incoming
+                            .get("presetId")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .or_else(|| Self::infer_remote_preset_id(&legacy_id, &base_url));
+                        let default_model = incoming
+                            .get("defaultModel")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+                        let format_str = match incoming.get("format").and_then(|v| v.as_str()) {
+                            Some("anthropic_messages") => "anthropic_messages",
+                            _ => "open_ai_compatible",
+                        };
+                        let incoming_key = incoming
+                            .get("apiKey")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        let resolved_key = if incoming_key.is_some() {
+                            incoming_key
+                        } else {
+                            let existing_row: Option<(Option<String>, String)> = tx
+                                .query_row(
+                                    "SELECT api_key, base_url FROM remote_providers WHERE id = ?1",
+                                    params![legacy_id],
+                                    |r| Ok((r.get(0)?, r.get(1)?)),
+                                )
+                                .optional()?;
+                            match existing_row {
+                                Some((existing_key, existing_base_url))
+                                    if Self::same_remote_origin(&existing_base_url, &base_url) =>
+                                {
+                                    existing_key.filter(|s| !s.trim().is_empty())
                                 }
+                                Some(_) => None,
+                                None => match existing_legacy_rp.as_ref() {
+                                    Some((legacy_url, legacy_key))
+                                        if Self::same_remote_origin(legacy_url, &base_url) =>
+                                    {
+                                        legacy_key.clone()
+                                    }
+                                    _ => None,
+                                },
                             }
+                        };
+
+                        tx.execute(
+                            "INSERT INTO remote_providers
+                                (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                             ON CONFLICT(id) DO UPDATE SET
+                                label = excluded.label,
+                                preset_id = excluded.preset_id,
+                                base_url = excluded.base_url,
+                                api_key = excluded.api_key,
+                                default_model = excluded.default_model,
+                                format = excluded.format,
+                                updated_at = excluded.updated_at",
+                            params![
+                                legacy_id,
+                                label,
+                                preset_id,
+                                base_url,
+                                resolved_key,
+                                default_model,
+                                format_str,
+                                now,
+                                now,
+                            ],
+                        )?;
+                        if first_imported_profile_id.is_none() {
+                            first_imported_profile_id = Some(legacy_id);
                         }
+                        imported_remote_profiles_count += 1;
                     }
+
+                    // Never store plaintext API keys in legacy `settings.remoteProvider`
+                    incoming.insert("apiKey".to_string(), serde_json::Value::Null);
                 }
             }
             let serialized = serde_json::to_string(&to_store)?;
@@ -1877,6 +2806,52 @@ impl Database {
                 params![key, serialized, now],
             )?;
             settings_imported += 1;
+        }
+
+        if imported_remote_profiles_count > 0 {
+            tx.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('remoteProvidersMigrated', 'true', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                params![now],
+            )?;
+
+            let current_active: Option<String> = tx
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'activeRemoteProviderId'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                });
+
+            let active_exists = match current_active.as_deref() {
+                Some(active_id) => tx
+                    .query_row(
+                        "SELECT 1 FROM remote_providers WHERE id = ?1",
+                        params![active_id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .is_some(),
+                None => false,
+            };
+
+            if !active_exists {
+                if let Some(fallback_id) = first_imported_profile_id {
+                    let active_json = serde_json::to_string(&fallback_id)?;
+                    tx.execute(
+                        "INSERT INTO settings (key, value_json, updated_at) VALUES ('activeRemoteProviderId', ?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                        params![active_json, now],
+                    )?;
+                }
+            }
         }
 
         tx.commit()?;
@@ -1920,7 +2895,10 @@ impl Database {
         Ok(record.clone())
     }
 
-    pub fn list_generated_images(&self, limit: usize) -> Result<Vec<GeneratedImageRecord>, AppError> {
+    pub fn list_generated_images(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<GeneratedImageRecord>, AppError> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, prompt, enhanced_prompt, negative_prompt, style_preset, model_id,
@@ -1930,7 +2908,10 @@ impl Database {
              ORDER BY created_at DESC
              LIMIT ?1",
         )?;
-        let rows = stmt.query_map(params![limit.clamp(1, 500) as i64], Self::row_to_generated_image)?;
+        let rows = stmt.query_map(
+            params![limit.clamp(1, 500) as i64],
+            Self::row_to_generated_image,
+        )?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -1953,7 +2934,10 @@ impl Database {
         .map_err(AppError::from)
     }
 
-    pub fn delete_generated_image(&self, id: &str) -> Result<Option<GeneratedImageRecord>, AppError> {
+    pub fn delete_generated_image(
+        &self,
+        id: &str,
+    ) -> Result<Option<GeneratedImageRecord>, AppError> {
         let existing = self.get_generated_image(id)?;
         if existing.is_some() {
             let conn = self.lock_conn()?;
@@ -2056,9 +3040,8 @@ impl Database {
         message_id: &str,
     ) -> Result<Vec<String>, AppError> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT file_path FROM message_attachments WHERE message_id = ?1",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT file_path FROM message_attachments WHERE message_id = ?1")?;
         let rows = stmt.query_map(params![message_id], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
         for r in rows {
@@ -2087,7 +3070,9 @@ impl Database {
     // Zero-Embedding Local Knowledge Base (Collections, Documents, FTS5 BM25)
     // -------------------------------------------------------------------------
 
-    fn row_to_knowledge_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeCollection> {
+    fn row_to_knowledge_collection(
+        row: &rusqlite::Row<'_>,
+    ) -> rusqlite::Result<KnowledgeCollection> {
         Ok(KnowledgeCollection {
             id: row.get(0)?,
             name: row.get(1)?,
@@ -2214,6 +3199,7 @@ impl Database {
                  FROM knowledge_documents
                  GROUP BY collection_id
              ) agg ON agg.collection_id = c.id
+             WHERE c.ephemeral_conversation_id IS NULL
              ORDER BY c.updated_at DESC",
         )?;
         let rows = stmt.query_map([], Self::row_to_knowledge_collection)?;
@@ -2259,8 +3245,9 @@ impl Database {
             "UPDATE conversations SET knowledge_collection_id = NULL WHERE knowledge_collection_id = ?1",
             params![id],
         )?;
+        // Explicitly delete child rows so `knowledge_sections_ad` fires (ON DELETE CASCADE skips triggers).
         tx.execute(
-            "DELETE FROM knowledge_sections_fts WHERE collection_id = ?1",
+            "DELETE FROM knowledge_sections WHERE collection_id = ?1",
             params![id],
         )?;
         tx.execute(
@@ -2313,10 +3300,6 @@ impl Database {
         let (doc_id, was_updated) = match existing_id {
             Some(old_id) => {
                 tx.execute(
-                    "DELETE FROM knowledge_sections_fts WHERE document_id = ?1",
-                    params![old_id],
-                )?;
-                tx.execute(
                     "DELETE FROM knowledge_sections WHERE document_id = ?1",
                     params![old_id],
                 )?;
@@ -2368,14 +3351,18 @@ impl Database {
             }
         };
 
-        let file_name_norm = normalize_for_fts_index(&format!("{} {}", doc.file_name, doc.relative_path));
+        let file_name_norm =
+            normalize_for_fts_index(&format!("{} {}", doc.file_name, doc.relative_path));
 
         for sec in &doc.sections {
             let sec_id = Uuid::new_v4().to_string();
+            let heading_norm = normalize_for_fts_index(&sec.heading);
+            let content_norm = normalize_for_fts_index(&sec.content);
             tx.execute(
                 "INSERT INTO knowledge_sections
-                    (id, document_id, collection_id, ordinal, heading, content, char_count)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    (id, document_id, collection_id, ordinal, heading, content, char_count,
+                     file_name_norm, heading_norm, content_norm)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     sec_id,
                     doc_id,
@@ -2384,18 +3371,6 @@ impl Database {
                     sec.heading,
                     sec.content,
                     sec.char_count as i64,
-                ],
-            )?;
-            let heading_norm = normalize_for_fts_index(&sec.heading);
-            let content_norm = normalize_for_fts_index(&sec.content);
-            tx.execute(
-                "INSERT INTO knowledge_sections_fts
-                    (section_id, document_id, collection_id, file_name_norm, heading_norm, content_norm)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    sec_id,
-                    doc_id,
-                    collection_id,
                     file_name_norm,
                     heading_norm,
                     content_norm,
@@ -2439,8 +3414,9 @@ impl Database {
                 |r| r.get(0),
             )
             .optional()?;
+        // Explicitly delete child rows so `knowledge_sections_ad` fires (ON DELETE CASCADE skips triggers).
         tx.execute(
-            "DELETE FROM knowledge_sections_fts WHERE document_id = ?1",
+            "DELETE FROM knowledge_sections WHERE document_id = ?1",
             params![document_id],
         )?;
         tx.execute(
@@ -2455,6 +3431,251 @@ impl Database {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Returns an existing ephemeral conversation-scoped collection or creates a new hidden one.
+    /// Hidden collections have `ephemeral_conversation_id IS NOT NULL` so they never appear
+    /// in the user's permanent Knowledge Base list.
+    pub fn get_or_create_ephemeral_collection(
+        &self,
+        conversation_id: Option<&str>,
+        existing_collection_id: Option<&str>,
+    ) -> Result<KnowledgeCollection, AppError> {
+        if let Some(conv_id) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(existing) = self.get_ephemeral_collection_for_conversation(conv_id)? {
+                return Ok(existing);
+            }
+        }
+        if let Some(col_id) = existing_collection_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            // Strictly require `ephemeral_conversation_id IS NOT NULL` so permanent
+            // Knowledge Base collections can never be reused or mutated as ephemeral indexes.
+            let conn = self.lock_conn()?;
+            let existing: Option<(KnowledgeCollection, String)> = conn
+                .query_row(
+                    "SELECT c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at,
+                            COALESCE(agg.doc_cnt, 0) AS doc_cnt,
+                            COALESCE(agg.sec_cnt, 0) AS sec_cnt,
+                            COALESCE(agg.chr_cnt, 0) AS chr_cnt,
+                            c.ephemeral_conversation_id
+                     FROM knowledge_collections c
+                     LEFT JOIN (
+                         SELECT collection_id,
+                                COUNT(*) AS doc_cnt,
+                                COALESCE(SUM(section_count), 0) AS sec_cnt,
+                                COALESCE(SUM(char_count), 0) AS chr_cnt
+                         FROM knowledge_documents
+                         GROUP BY collection_id
+                     ) agg ON agg.collection_id = c.id
+                     WHERE c.id = ?1 AND c.ephemeral_conversation_id IS NOT NULL",
+                    params![col_id],
+                    |row| Ok((Self::row_to_knowledge_collection(row)?, row.get::<_, String>(9)?)),
+                )
+                .optional()?;
+            if let Some((col, existing_eph_key)) = existing {
+                let target_conv = conversation_id.map(str::trim).filter(|s| !s.is_empty());
+                let scope_matches = match target_conv {
+                    None => existing_eph_key.starts_with("pending:"),
+                    Some(cid) => {
+                        existing_eph_key == cid || existing_eph_key.starts_with("pending:")
+                    }
+                };
+                if scope_matches {
+                    return Ok(col);
+                }
+            }
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        let ephemeral_key = conversation_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("pending:{id}"));
+        let name = "Chat Attachment".to_string();
+        let desc = "Ephemeral conversation-scoped document retrieval index".to_string();
+
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO knowledge_collections
+                (id, name, description, source_folder, ephemeral_conversation_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6)",
+            params![id, name, desc, ephemeral_key, now, now],
+        )?;
+
+        Ok(KnowledgeCollection {
+            id,
+            name,
+            description: desc,
+            source_folder: None,
+            document_count: 0,
+            section_count: 0,
+            total_chars: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn get_ephemeral_collection_for_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<KnowledgeCollection>, AppError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at,
+                    COALESCE(agg.doc_cnt, 0) AS doc_cnt,
+                    COALESCE(agg.sec_cnt, 0) AS sec_cnt,
+                    COALESCE(agg.chr_cnt, 0) AS chr_cnt
+             FROM knowledge_collections c
+             LEFT JOIN (
+                 SELECT collection_id,
+                        COUNT(*) AS doc_cnt,
+                        COALESCE(SUM(section_count), 0) AS sec_cnt,
+                        COALESCE(SUM(char_count), 0) AS chr_cnt
+                 FROM knowledge_documents
+                 GROUP BY collection_id
+             ) agg ON agg.collection_id = c.id
+             WHERE c.ephemeral_conversation_id = ?1
+             ORDER BY c.updated_at DESC
+             LIMIT 1",
+            params![conversation_id],
+            Self::row_to_knowledge_collection,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn bind_ephemeral_collection_to_conversation(
+        &self,
+        collection_id: &str,
+        conversation_id: &str,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE knowledge_collections
+             SET ephemeral_conversation_id = ?1, updated_at = ?2
+             WHERE id = ?3 AND ephemeral_conversation_id IS NOT NULL",
+            params![conversation_id, now, collection_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_ephemeral_collections_for_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<(), AppError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        // Delete child rows first so external-content FTS5 triggers maintain `knowledge_sections_fts`.
+        tx.execute(
+            "DELETE FROM knowledge_sections
+             WHERE collection_id IN (
+                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
+             )",
+            params![conversation_id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_documents
+             WHERE collection_id IN (
+                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
+             )",
+            params![conversation_id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id = ?1",
+            params![conversation_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes an ephemeral chat document and its FTS5 rows; if its parent ephemeral
+    /// collection has no remaining documents, removes the empty ephemeral collection as well.
+    /// Rejects attempts to delete documents belonging to permanent Knowledge Base collections.
+    pub fn delete_ephemeral_document(&self, document_id: &str) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        let col_info: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT d.collection_id, c.ephemeral_conversation_id
+                 FROM knowledge_documents d
+                 INNER JOIN knowledge_collections c ON c.id = d.collection_id
+                 WHERE d.id = ?1",
+                params![document_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+
+        let Some((cid, ephemeral_conv_id)) = col_info else {
+            return Ok(());
+        };
+        if ephemeral_conv_id.is_none() {
+            return Err(AppError::InvalidInput(
+                "امکان حذف سند پایگاه دانش دائمی از طریق مسیر پیوست موقت وجود ندارد.".into(),
+            ));
+        }
+
+        // Delete `knowledge_sections` explicitly before parent rows so `knowledge_sections_ad` fires.
+        tx.execute(
+            "DELETE FROM knowledge_sections WHERE document_id = ?1",
+            params![document_id],
+        )?;
+        tx.execute(
+            "DELETE FROM knowledge_documents WHERE id = ?1",
+            params![document_id],
+        )?;
+
+        let remaining: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM knowledge_documents WHERE collection_id = ?1",
+            params![cid],
+            |r| r.get(0),
+        )?;
+        if remaining == 0 {
+            tx.execute(
+                "DELETE FROM knowledge_sections WHERE collection_id = ?1",
+                params![cid],
+            )?;
+            tx.execute(
+                "DELETE FROM knowledge_collections WHERE id = ?1",
+                params![cid],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE knowledge_collections SET updated_at = ?1 WHERE id = ?2",
+                params![now, cid],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn verify_fts5_integrity(&self) -> Result<(), AppError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO knowledge_sections_fts(knowledge_sections_fts) VALUES('integrity-check')",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_ephemeral_documents_for_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<KnowledgeDocument>, AppError> {
+        let Some(col) = self.get_ephemeral_collection_for_conversation(conversation_id)? else {
+            return Ok(Vec::new());
+        };
+        self.list_knowledge_documents(&col.id)
     }
 
     pub fn list_all_sections_for_collection(
@@ -2485,7 +3706,10 @@ impl Database {
         Ok(out)
     }
 
-    pub fn get_knowledge_section_content(&self, section_id: &str) -> Result<Option<String>, AppError> {
+    pub fn get_knowledge_section_content(
+        &self,
+        section_id: &str,
+    ) -> Result<Option<String>, AppError> {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT content FROM knowledge_sections WHERE id = ?1",
@@ -2532,11 +3756,11 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT s.id, s.document_id, s.collection_id, d.file_name, d.relative_path,
                         d.file_kind, s.heading, s.content, s.ordinal,
-                        bm25(knowledge_sections_fts, 0.0, 0.0, 0.0, 4.0, 2.5, 1.0) AS score
+                        bm25(knowledge_sections_fts, 4.0, 2.5, 1.0) AS score
                  FROM knowledge_sections_fts f
-                 INNER JOIN knowledge_sections s ON s.id = f.section_id
+                 INNER JOIN knowledge_sections s ON s.rowid = f.rowid
                  INNER JOIN knowledge_documents d ON d.id = s.document_id
-                 WHERE f.collection_id = ?1 AND knowledge_sections_fts MATCH ?2
+                 WHERE s.collection_id = ?1 AND knowledge_sections_fts MATCH ?2
                  ORDER BY score ASC
                  LIMIT ?3",
             )?;
@@ -2562,11 +3786,12 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT s.id, s.document_id, s.collection_id, d.file_name, d.relative_path,
                         d.file_kind, s.heading, s.content, s.ordinal,
-                        bm25(knowledge_sections_fts, 0.0, 0.0, 0.0, 4.0, 2.5, 1.0) AS score
+                        bm25(knowledge_sections_fts, 4.0, 2.5, 1.0) AS score
                  FROM knowledge_sections_fts f
-                 INNER JOIN knowledge_sections s ON s.id = f.section_id
+                 INNER JOIN knowledge_sections s ON s.rowid = f.rowid
                  INNER JOIN knowledge_documents d ON d.id = s.document_id
-                 WHERE knowledge_sections_fts MATCH ?1
+                 INNER JOIN knowledge_collections c ON c.id = d.collection_id
+                 WHERE c.ephemeral_conversation_id IS NULL AND knowledge_sections_fts MATCH ?1
                  ORDER BY score ASC
                  LIMIT ?2",
             )?;
@@ -2706,8 +3931,19 @@ impl Database {
     // -------------------------------------------------------------------------
 
     fn seed_builtin_assistants(conn: &Connection) -> Result<(), AppError> {
+        type BuiltinAssistantSpec = (
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static str,
+            f32,
+            f32,
+        );
         let now = "2026-01-01T00:00:00Z";
-        let builtins: [(&str, &str, &str, &str, &str, &str, &str, f32, f32); 4] = [
+        let builtins: [BuiltinAssistantSpec; 4] = [
             (
                 "builtin-persian-editor",
                 "Persian Literary Editor",
@@ -2820,7 +4056,10 @@ impl Database {
         .map_err(Into::into)
     }
 
-    pub fn upsert_assistant(&self, persona: &AssistantPersona) -> Result<AssistantPersona, AppError> {
+    pub fn upsert_assistant(
+        &self,
+        persona: &AssistantPersona,
+    ) -> Result<AssistantPersona, AppError> {
         let now = Utc::now().to_rfc3339();
         let allowed_json = serde_json::to_string(&persona.allowed_mcp_servers)?;
         let existing_builtin = self
@@ -2937,7 +4176,7 @@ pub fn extract_match_centered_snippet(content: &str, raw_query: &str, max_chars:
                 continue;
             }
             let mapped = match ch {
-                '\u{0643}' => '\u{06A9}', // Arabic Kaf -> Persian Keheh
+                '\u{0643}' => '\u{06A9}',              // Arabic Kaf -> Persian Keheh
                 '\u{064A}' | '\u{0649}' => '\u{06CC}', // Arabic Yeh -> Persian Yeh
                 ZWNJ => ' ',
                 other => other,
@@ -3020,7 +4259,9 @@ mod tests {
     #[test]
     fn persian_fts5_matches_arabic_kaf_yeh_diacritics_and_zwnj() {
         let db = Database::open_in_memory().unwrap();
-        let conv = db.create_conversation(Some("تست جستجو".into()), None, None).unwrap();
+        let conv = db
+            .create_conversation(Some("تست جستجو".into()), None, None)
+            .unwrap();
         db.insert_message(
             &conv.id,
             None,
@@ -3046,9 +4287,31 @@ mod tests {
     fn conversation_branching_and_switching_works() {
         let db = Database::open_in_memory().unwrap();
         let conv = db.create_conversation(None, None, None).unwrap();
-        let u1 = db.insert_message(&conv.id, None, "user", "سلام", None, 2, 0.0).unwrap();
-        let a1 = db.insert_message(&conv.id, Some(&u1.id), "assistant", "پاسخ اول", None, 5, 20.0).unwrap();
-        let a2 = db.insert_message(&conv.id, Some(&u1.id), "assistant", "پاسخ دوم", None, 6, 25.0).unwrap();
+        let u1 = db
+            .insert_message(&conv.id, None, "user", "سلام", None, 2, 0.0)
+            .unwrap();
+        let a1 = db
+            .insert_message(
+                &conv.id,
+                Some(&u1.id),
+                "assistant",
+                "پاسخ اول",
+                None,
+                5,
+                20.0,
+            )
+            .unwrap();
+        let a2 = db
+            .insert_message(
+                &conv.id,
+                Some(&u1.id),
+                "assistant",
+                "پاسخ دوم",
+                None,
+                6,
+                25.0,
+            )
+            .unwrap();
 
         let branch = db.get_active_branch_messages(&conv.id).unwrap();
         assert_eq!(branch.len(), 2);
@@ -3064,8 +4327,10 @@ mod tests {
     #[test]
     fn stores_and_searches_rag_embeddings() {
         let db = Database::open_in_memory().unwrap();
-        db.store_embedding("doc", "d1", "حافظ شیرازی", &[1.0, 0.0, 0.0], "bge-m3").unwrap();
-        db.store_embedding("doc", "d2", "سعدی شیرازی", &[0.0, 1.0, 0.0], "bge-m3").unwrap();
+        db.store_embedding("doc", "d1", "حافظ شیرازی", &[1.0, 0.0, 0.0], "bge-m3")
+            .unwrap();
+        db.store_embedding("doc", "d2", "سعدی شیرازی", &[0.0, 1.0, 0.0], "bge-m3")
+            .unwrap();
 
         let hits = db.search_embeddings(&[0.95, 0.05, 0.0], 1).unwrap();
         assert_eq!(hits.len(), 1);
@@ -3133,8 +4398,12 @@ mod tests {
     #[test]
     fn archives_and_restores_conversations() {
         let db = Database::open_in_memory().unwrap();
-        let c1 = db.create_conversation(Some("فعال".into()), None, None).unwrap();
-        let c2 = db.create_conversation(Some("بایگانی".into()), None, None).unwrap();
+        let c1 = db
+            .create_conversation(Some("فعال".into()), None, None)
+            .unwrap();
+        let c2 = db
+            .create_conversation(Some("بایگانی".into()), None, None)
+            .unwrap();
 
         db.set_conversation_archived(&c2.id, true).unwrap();
         let active_only = db.list_conversations(false).unwrap();
@@ -3181,7 +4450,9 @@ mod tests {
         };
         db.upsert_model_profile(&profile).unwrap();
 
-        let conv = db.create_conversation(Some("تنظیمات".into()), None, None).unwrap();
+        let conv = db
+            .create_conversation(Some("تنظیمات".into()), None, None)
+            .unwrap();
         let updated = db
             .update_conversation_settings(
                 &conv.id,
@@ -3211,22 +4482,48 @@ mod tests {
     #[test]
     fn delete_message_reparents_children_updates_active_leaf_and_cleans_fts() {
         let db = Database::open_in_memory().unwrap();
-        let conv = db.create_conversation(Some("حذف پیام".into()), None, None).unwrap();
+        let conv = db
+            .create_conversation(Some("حذف پیام".into()), None, None)
+            .unwrap();
 
         let u1 = db
             .insert_message(&conv.id, None, "user", "سوال اول منحصر‌به‌فرد", None, 4, 0.0)
             .unwrap();
         let a1 = db
-            .insert_message(&conv.id, Some(&u1.id), "assistant", "پاسخ میانی اختصاصی", None, 5, 20.0)
+            .insert_message(
+                &conv.id,
+                Some(&u1.id),
+                "assistant",
+                "پاسخ میانی اختصاصی",
+                None,
+                5,
+                20.0,
+            )
             .unwrap();
         let u2 = db
             .insert_message(&conv.id, Some(&a1.id), "user", "سوال دوم", None, 3, 0.0)
             .unwrap();
         let a2_first = db
-            .insert_message(&conv.id, Some(&u2.id), "assistant", "پاسخ شاخه اول", None, 4, 20.0)
+            .insert_message(
+                &conv.id,
+                Some(&u2.id),
+                "assistant",
+                "پاسخ شاخه اول",
+                None,
+                4,
+                20.0,
+            )
             .unwrap();
         let a2_second = db
-            .insert_message(&conv.id, Some(&u2.id), "assistant", "پاسخ شاخه دوم ویژه", None, 4, 20.0)
+            .insert_message(
+                &conv.id,
+                Some(&u2.id),
+                "assistant",
+                "پاسخ شاخه دوم ویژه",
+                None,
+                4,
+                20.0,
+            )
             .unwrap();
 
         assert_eq!(db.search_messages("اختصاصی", 10).unwrap().len(), 1);
@@ -3236,7 +4533,10 @@ mod tests {
         assert_eq!(db.search_messages("اختصاصی", 10).unwrap().len(), 0);
         let branch = db.get_active_branch_messages(&conv.id).unwrap();
         let ids: Vec<&str> = branch.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec![u1.id.as_str(), u2.id.as_str(), a2_second.id.as_str()]);
+        assert_eq!(
+            ids,
+            vec![u1.id.as_str(), u2.id.as_str(), a2_second.id.as_str()]
+        );
         assert_eq!(branch[1].parent_id.as_deref(), Some(u1.id.as_str()));
 
         // 2. Delete active leaf `a2_second` which has sibling `a2_first` -> active leaf switches to `a2_first`
@@ -3244,7 +4544,10 @@ mod tests {
         assert_eq!(db.search_messages("ویژه", 10).unwrap().len(), 0);
         let branch = db.get_active_branch_messages(&conv.id).unwrap();
         let ids: Vec<&str> = branch.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec![u1.id.as_str(), u2.id.as_str(), a2_first.id.as_str()]);
+        assert_eq!(
+            ids,
+            vec![u1.id.as_str(), u2.id.as_str(), a2_first.id.as_str()]
+        );
 
         // 3. Delete active leaf `a2_first` (no remaining siblings) -> active leaf moves up to `u2`
         db.delete_message(&a2_first.id).unwrap();
@@ -3256,18 +4559,34 @@ mod tests {
         db.delete_message(&u2.id).unwrap();
         db.delete_message(&u1.id).unwrap();
         assert!(db.get_active_branch_messages(&conv.id).unwrap().is_empty());
-        assert_eq!(db.get_conversation(&conv.id).unwrap().unwrap().active_leaf_id, None);
+        assert_eq!(
+            db.get_conversation(&conv.id)
+                .unwrap()
+                .unwrap()
+                .active_leaf_id,
+            None
+        );
     }
 
     #[test]
     fn clear_conversation_messages_and_settings_reset_and_counts() {
         let db = Database::open_in_memory().unwrap();
-        let c1 = db.create_conversation(Some("چت اول".into()), None, None).unwrap();
+        let c1 = db
+            .create_conversation(Some("چت اول".into()), None, None)
+            .unwrap();
         let u1 = db
             .insert_message(&c1.id, None, "user", "کلیدواژه پاک‌شدنی", None, 3, 0.0)
             .unwrap();
         let a1 = db
-            .insert_message(&c1.id, Some(&u1.id), "assistant", "پاسخ ستاره‌دار", None, 4, 25.0)
+            .insert_message(
+                &c1.id,
+                Some(&u1.id),
+                "assistant",
+                "پاسخ ستاره‌دار",
+                None,
+                4,
+                25.0,
+            )
             .unwrap();
         db.toggle_star_message(&a1.id, true).unwrap();
 
@@ -3280,10 +4599,14 @@ mod tests {
         assert_eq!(db.get_db_counts().unwrap(), (1, 0, 0));
         assert!(db.get_active_branch_messages(&c1.id).unwrap().is_empty());
         assert!(db.search_messages("پاک‌شدنی", 10).unwrap().is_empty());
-        assert_eq!(db.get_conversation(&c1.id).unwrap().unwrap().active_leaf_id, None);
+        assert_eq!(
+            db.get_conversation(&c1.id).unwrap().unwrap().active_leaf_id,
+            None
+        );
 
         db.set_setting("theme", &serde_json::json!("dark")).unwrap();
-        db.set_setting("fontScale", &serde_json::json!("lg")).unwrap();
+        db.set_setting("fontScale", &serde_json::json!("lg"))
+            .unwrap();
         assert_eq!(db.get_all_settings().unwrap().len(), 2);
 
         db.reset_all_settings().unwrap();
@@ -3294,7 +4617,11 @@ mod tests {
     fn recovers_gracefully_by_quarantining_corrupt_sqlite_file() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = tmp.path().join("fyby.db");
-        std::fs::write(&db_path, b"NOT A VALID SQLITE FILE CORRUPT BYTES 1234567890").unwrap();
+        std::fs::write(
+            &db_path,
+            b"NOT A VALID SQLITE FILE CORRUPT BYTES 1234567890",
+        )
+        .unwrap();
 
         let db = Database::open(&db_path).unwrap();
         let quarantined = db
@@ -3303,9 +4630,14 @@ mod tests {
         assert!(std::path::Path::new(quarantined).exists());
 
         // Fresh database must be fully functional
-        let conv = db.create_conversation(Some("پس از بازیابی".into()), None, None).unwrap();
+        let conv = db
+            .create_conversation(Some("پس از بازیابی".into()), None, None)
+            .unwrap();
         assert_eq!(db.list_conversations(false).unwrap().len(), 1);
-        assert_eq!(db.get_conversation(&conv.id).unwrap().unwrap().title, "پس از بازیابی");
+        assert_eq!(
+            db.get_conversation(&conv.id).unwrap().unwrap().title,
+            "پس از بازیابی"
+        );
     }
 
     #[test]
@@ -3314,7 +4646,9 @@ mod tests {
         let long_prefix = "مقدمه طولانی برای آزمایش استخراج بخش میانی متن. ".repeat(10);
         let content = format!("{long_prefix}کلیدواژه شاهنامه فردوسی اینجا قرار دارد.");
 
-        let c1 = db.create_conversation(Some("ادبیات".into()), None, None).unwrap();
+        let c1 = db
+            .create_conversation(Some("ادبیات".into()), None, None)
+            .unwrap();
         db.insert_message(&c1.id, None, "assistant", &content, None, 30, 20.0)
             .unwrap();
 
@@ -3342,27 +4676,61 @@ mod tests {
         let db1 = Database::open(&tmp.path().join("src.db")).unwrap();
 
         let conv = db1
-            .create_conversation(Some("شاخه‌های گفت‌وگو".into()), None, Some("پرامپت خاص".into()))
+            .create_conversation(
+                Some("شاخه‌های گفت‌وگو".into()),
+                None,
+                Some("پرامپت خاص".into()),
+            )
             .unwrap();
         db1.set_conversation_pinned(&conv.id, true).unwrap();
-        let u1 = db1.insert_message(&conv.id, None, "user", "سوال اول", None, 2, 0.0).unwrap();
-        let a1 = db1.insert_message(&conv.id, Some(&u1.id), "assistant", "پاسخ یکم", None, 3, 20.0).unwrap();
-        let a2 = db1.insert_message(&conv.id, Some(&u1.id), "assistant", "پاسخ دوم ویژه", None, 3, 22.0).unwrap();
+        let u1 = db1
+            .insert_message(&conv.id, None, "user", "سوال اول", None, 2, 0.0)
+            .unwrap();
+        let a1 = db1
+            .insert_message(
+                &conv.id,
+                Some(&u1.id),
+                "assistant",
+                "پاسخ یکم",
+                None,
+                3,
+                20.0,
+            )
+            .unwrap();
+        let a2 = db1
+            .insert_message(
+                &conv.id,
+                Some(&u1.id),
+                "assistant",
+                "پاسخ دوم ویژه",
+                None,
+                3,
+                22.0,
+            )
+            .unwrap();
         db1.toggle_star_message(&a1.id, true).unwrap();
         db1.set_setting(
             "remoteProvider",
             &serde_json::json!({ "baseUrl": "https://api.openai.com", "apiKey": "sk-secret-original" }),
         )
         .unwrap();
-        db1.set_setting("hfToken", &serde_json::json!("hf_secret_token")).unwrap();
-        db1.set_setting("fontScale", &serde_json::json!("lg")).unwrap();
+        db1.set_setting("hfToken", &serde_json::json!("hf_secret_token"))
+            .unwrap();
+        db1.set_setting("fontScale", &serde_json::json!("lg"))
+            .unwrap();
 
         // 1. Hot SQLite backup via VACUUM INTO
         let sqlite_backup = tmp.path().join("hot_backup.db");
         db1.backup_to_file(&sqlite_backup).unwrap();
         let reopened_backup = Database::open(&sqlite_backup).unwrap();
         assert_eq!(reopened_backup.get_db_counts().unwrap(), (1, 3, 1));
-        assert!(reopened_backup.get_conversation(&conv.id).unwrap().unwrap().pinned);
+        assert!(
+            reopened_backup
+                .get_conversation(&conv.id)
+                .unwrap()
+                .unwrap()
+                .pinned
+        );
 
         // 2. Full JSON backup must redact API key & hfToken
         let json_backup = tmp.path().join("full_backup.json");
@@ -3373,11 +4741,11 @@ mod tests {
         assert!(!raw_json.contains("sk-secret-original"));
         assert!(!raw_json.contains("hf_secret_token"));
 
-        // 3. Import into a second DB that already has its own API key must preserve branches, FTS5, and existing API key
+        // 3. Import into a second DB that already has a same-origin API key must preserve branches, FTS5, and existing API key
         let db2 = Database::open(&tmp.path().join("dest.db")).unwrap();
         db2.set_setting(
             "remoteProvider",
-            &serde_json::json!({ "baseUrl": "https://old.example", "apiKey": "sk-keep-me" }),
+            &serde_json::json!({ "baseUrl": "https://api.openai.com", "apiKey": "sk-keep-me" }),
         )
         .unwrap();
         let import_res = db2.import_full_backup_json(&json_backup).unwrap();
@@ -3389,14 +4757,16 @@ mod tests {
         assert_eq!(import_again.conversations_imported, 0);
         assert_eq!(import_again.conversations_skipped, 1);
 
-        // Branching tree + FTS5 + existing API key all intact
+        // Branching tree + FTS5 + migrated same-origin API key intact; legacy settings key scrubbed
         let active = db2.get_active_branch_messages(&conv.id).unwrap();
         assert_eq!(active.len(), 2);
         assert_eq!(active[1].id, a2.id);
         assert_eq!(active[1].sibling_ids.len(), 2);
         assert_eq!(db2.search_messages("ویژه", 5).unwrap().len(), 1);
         let rp = db2.get_setting("remoteProvider").unwrap().unwrap();
-        assert_eq!(rp["apiKey"], "sk-keep-me");
+        assert!(rp["apiKey"].is_null());
+        let migrated_rp = db2.get_remote_provider("remote-default").unwrap().unwrap();
+        assert_eq!(migrated_rp.api_key.as_deref(), Some("sk-keep-me"));
         assert_eq!(db2.get_setting("fontScale").unwrap().unwrap(), "lg");
     }
 
@@ -3419,11 +4789,17 @@ mod tests {
 
         let db = Database::open_in_memory().unwrap();
         let col = db
-            .create_knowledge_collection("مستندات فنی", Some("اسناد معماری"), Some(&tmp.path().to_string_lossy()))
+            .create_knowledge_collection(
+                "مستندات فنی",
+                Some("اسناد معماری"),
+                Some(&tmp.path().to_string_lossy()),
+            )
             .unwrap();
 
-        let doc1 = crate::knowledge::extract_document_from_path(&md_path, Some("architecture.md")).unwrap();
-        let doc2 = crate::knowledge::extract_document_from_path(&code_path, Some("engine.rs")).unwrap();
+        let doc1 = crate::knowledge::extract_document_from_path(&md_path, Some("architecture.md"))
+            .unwrap();
+        let doc2 =
+            crate::knowledge::extract_document_from_path(&code_path, Some("engine.rs")).unwrap();
         let (_, upd1) = db.upsert_knowledge_document(&col.id, &doc1).unwrap();
         let (_, upd2) = db.upsert_knowledge_document(&col.id, &doc2).unwrap();
         assert!(!upd1 && !upd2);
@@ -3442,15 +4818,10 @@ mod tests {
         assert!(hits[0].heading.contains("جستجوی بدون امبدینگ"));
 
         // Small collection uses Mode A (`full`) direct injection
-        let grounding_full = crate::knowledge::build_knowledge_grounding(
-            &db,
-            &col.id,
-            "معماری چیست؟",
-            None,
-            16384,
-        )
-        .unwrap()
-        .expect("grounding expected");
+        let grounding_full =
+            crate::knowledge::build_knowledge_grounding(&db, &col.id, "معماری چیست؟", None, 16384)
+                .unwrap()
+                .expect("grounding expected");
         assert_eq!(grounding_full.mode, "full");
         assert_eq!(grounding_full.citations.len(), 2);
         assert!(grounding_full.prompt_block.contains("compute_vram_budget"));
@@ -3466,7 +4837,8 @@ mod tests {
         }
         big_md.push_str("\n## فصل ویژه قالیبافی\nطراحی ترنج کاشان با رنگ‌های لاجوردی و فیروزه‌ای و نخ پشمی دست‌ریس انجام می‌شود.\n");
         std::fs::write(&big_path, big_md).unwrap();
-        let doc3 = crate::knowledge::extract_document_from_path(&big_path, Some("handbook.md")).unwrap();
+        let doc3 =
+            crate::knowledge::extract_document_from_path(&big_path, Some("handbook.md")).unwrap();
         db.upsert_knowledge_document(&col.id, &doc3).unwrap();
 
         let grounding_bm25 = crate::knowledge::build_knowledge_grounding(
@@ -3498,11 +4870,16 @@ mod tests {
         assert!(!grounding_outline.citations.is_empty());
 
         // Attach to conversation + persist citations on assistant message + clean detach on delete
-        let conv = db.create_conversation(Some("تحلیل سند".into()), None, None).unwrap();
+        let conv = db
+            .create_conversation(Some("تحلیل سند".into()), None, None)
+            .unwrap();
         let attached = db
             .set_conversation_knowledge_collection(&conv.id, Some(&col.id))
             .unwrap();
-        assert_eq!(attached.knowledge_collection_id.as_deref(), Some(col.id.as_str()));
+        assert_eq!(
+            attached.knowledge_collection_id.as_deref(),
+            Some(col.id.as_str())
+        );
 
         let msg = db
             .insert_message(&conv.id, None, "assistant", "پاسخ مستند", None, 12, 20.0)
@@ -3565,7 +4942,10 @@ mod tests {
             name: "Local Docs".into(),
             transport: "stdio".into(),
             command: Some("npx".into()),
-            args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into()],
+            args: vec![
+                "-y".into(),
+                "@modelcontextprotocol/server-filesystem".into(),
+            ],
             env: HashMap::new(),
             url: None,
             headers: HashMap::new(),
@@ -3581,5 +4961,1121 @@ mod tests {
 
         db.delete_mcp_server("srv-1").unwrap();
         assert!(db.list_mcp_servers().unwrap().is_empty());
+    }
+
+    fn assert_db_and_fts_integrity(db: &Database) {
+        let conn = db.lock_conn().unwrap();
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            integrity, "ok",
+            "PRAGMA integrity_check failed: {integrity}"
+        );
+        conn.execute(
+            "INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')",
+            [],
+        )
+        .expect("messages_fts integrity-check failed");
+        conn.execute(
+            "INSERT INTO knowledge_sections_fts(knowledge_sections_fts) VALUES('integrity-check')",
+            [],
+        )
+        .expect("knowledge_sections_fts integrity-check failed");
+    }
+
+    #[test]
+    fn migrates_legacy_standalone_fts5_tables_and_backfills_knowledge_columns_idempotently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("legacy_fts5.db");
+
+        // Build a legacy database with standalone FTS5 tables and no normalized columns on knowledge_sections
+        {
+            let raw = Connection::open(&db_path).unwrap();
+            raw.execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 CREATE TABLE conversations (
+                     id TEXT PRIMARY KEY,
+                     title TEXT NOT NULL,
+                     model_profile_id TEXT,
+                     system_prompt_override TEXT,
+                     active_leaf_id TEXT,
+                     knowledge_collection_id TEXT,
+                     pinned INTEGER NOT NULL DEFAULT 0,
+                     archived INTEGER NOT NULL DEFAULT 0,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL
+                 );
+                 CREATE TABLE messages (
+                     id TEXT PRIMARY KEY,
+                     conversation_id TEXT NOT NULL,
+                     parent_id TEXT,
+                     role TEXT NOT NULL,
+                     content TEXT NOT NULL,
+                     normalized_content TEXT NOT NULL,
+                     model_id TEXT,
+                     citations_json TEXT,
+                     starred INTEGER NOT NULL DEFAULT 0,
+                     edited INTEGER NOT NULL DEFAULT 0,
+                     token_count INTEGER NOT NULL DEFAULT 0,
+                     tokens_per_sec REAL NOT NULL DEFAULT 0.0,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL,
+                     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                 );
+                 CREATE VIRTUAL TABLE messages_fts USING fts5(
+                     message_id UNINDEXED,
+                     conversation_id UNINDEXED,
+                     content_norm,
+                     tokenize = 'unicode61 remove_diacritics 2'
+                 );
+                 CREATE TABLE knowledge_collections (
+                     id TEXT PRIMARY KEY,
+                     name TEXT NOT NULL,
+                     description TEXT NOT NULL DEFAULT '',
+                     source_folder TEXT,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL
+                 );
+                 CREATE TABLE knowledge_documents (
+                     id TEXT PRIMARY KEY,
+                     collection_id TEXT NOT NULL,
+                     file_name TEXT NOT NULL,
+                     relative_path TEXT NOT NULL,
+                     source_path TEXT NOT NULL,
+                     file_kind TEXT NOT NULL DEFAULT 'text',
+                     size_bytes INTEGER NOT NULL DEFAULT 0,
+                     char_count INTEGER NOT NULL DEFAULT 0,
+                     section_count INTEGER NOT NULL DEFAULT 0,
+                     content_hash TEXT NOT NULL,
+                     modified_ms INTEGER NOT NULL DEFAULT 0,
+                     indexed_at TEXT NOT NULL,
+                     FOREIGN KEY (collection_id) REFERENCES knowledge_collections(id) ON DELETE CASCADE
+                 );
+                 CREATE TABLE knowledge_sections (
+                     id TEXT PRIMARY KEY,
+                     document_id TEXT NOT NULL,
+                     collection_id TEXT NOT NULL,
+                     ordinal INTEGER NOT NULL,
+                     heading TEXT NOT NULL DEFAULT '',
+                     content TEXT NOT NULL,
+                     char_count INTEGER NOT NULL DEFAULT 0,
+                     FOREIGN KEY (document_id) REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                     FOREIGN KEY (collection_id) REFERENCES knowledge_collections(id) ON DELETE CASCADE
+                 );
+                 CREATE VIRTUAL TABLE knowledge_sections_fts USING fts5(
+                     section_id UNINDEXED,
+                     document_id UNINDEXED,
+                     collection_id UNINDEXED,
+                     file_name_norm,
+                     heading_norm,
+                     content_norm,
+                     tokenize = 'unicode61 remove_diacritics 2'
+                 );",
+            )
+            .unwrap();
+
+            let msg_content = "می‌خواهم کتاب‌های قدیمی شاهنامه را بررسی کنم.";
+            let msg_norm = normalize_for_fts_index(msg_content);
+            raw.execute(
+                "INSERT INTO conversations (id, title, created_at, updated_at)
+                 VALUES ('c-legacy', 'گفت‌وگوی قدیمی', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            raw.execute(
+                "INSERT INTO messages (id, conversation_id, role, content, normalized_content, created_at, updated_at)
+                 VALUES ('m-legacy', 'c-legacy', 'user', ?1, ?2, '2025-01-01T00:00:01Z', '2025-01-01T00:00:01Z')",
+                params![msg_content, msg_norm],
+            )
+            .unwrap();
+            raw.execute(
+                "INSERT INTO messages_fts (message_id, conversation_id, content_norm)
+                 VALUES ('m-legacy', 'c-legacy', ?1)",
+                params![msg_norm],
+            )
+            .unwrap();
+
+            raw.execute(
+                "INSERT INTO knowledge_collections (id, name, description, created_at, updated_at)
+                 VALUES ('col-1', 'مستندات', '', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            raw.execute(
+                "INSERT INTO knowledge_documents
+                    (id, collection_id, file_name, relative_path, source_path, file_kind, size_bytes, char_count, section_count, content_hash, modified_ms, indexed_at)
+                 VALUES ('doc-1', 'col-1', 'قالیبافی.md', 'docs/قالیبافی.md', '/tmp/قالیبافی.md', 'markdown', 100, 80, 1, 'h1', 0, '2025-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            raw.execute(
+                "INSERT INTO knowledge_sections (id, document_id, collection_id, ordinal, heading, content, char_count)
+                 VALUES ('sec-1', 'doc-1', 'col-1', 0, 'طراحی ترنج کاشان', 'رنگ‌های لاجوردی و فیروزه‌ای با نخ پشمی دست‌ریس.', 48)",
+                [],
+            )
+            .unwrap();
+            raw.execute(
+                "INSERT INTO knowledge_sections_fts (section_id, document_id, collection_id, file_name_norm, heading_norm, content_norm)
+                 VALUES ('sec-1', 'doc-1', 'col-1', ?1, ?2, ?3)",
+                params![
+                    normalize_for_fts_index("قالیبافی.md docs/قالیبافی.md"),
+                    normalize_for_fts_index("طراحی ترنج کاشان"),
+                    normalize_for_fts_index("رنگ‌های لاجوردی و فیروزه‌ای با نخ پشمی دست‌ریس."),
+                ],
+            )
+            .unwrap();
+        }
+
+        // First open migrates both FTS5 tables and backfills knowledge_sections normalized columns
+        let db = Database::open(&db_path).unwrap();
+        assert_db_and_fts_integrity(&db);
+
+        // Verify external-content definitions and rootpages
+        let (msg_rootpage_1, kn_rootpage_1): (i64, i64) = {
+            let conn = db.lock_conn().unwrap();
+            assert!(Database::is_external_content_fts5(&conn, "messages_fts", "messages").unwrap());
+            assert!(Database::is_external_content_fts5(
+                &conn,
+                "knowledge_sections_fts",
+                "knowledge_sections"
+            )
+            .unwrap());
+            let r1: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts_data'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let r2: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_sections_fts_data'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (r1, r2)
+        };
+
+        // Verify Persian search parity after migration (Arabic kaf/yeh, diacritics, ZWNJ-free)
+        let msg_hits = db.search_messages("كِتاب هاي ميخواهم شاهنامه", 10).unwrap();
+        assert_eq!(msg_hits.len(), 1);
+        assert_eq!(msg_hits[0].message_id, "m-legacy");
+
+        let kn_hits = db
+            .search_knowledge_sections(Some("col-1"), "ترنج كاشان رنگ هاي لاجوردي", 10)
+            .unwrap();
+        assert_eq!(kn_hits.len(), 1);
+        assert_eq!(kn_hits[0].section_id, "sec-1");
+        assert_eq!(kn_hits[0].file_name, "قالیبافی.md");
+
+        // Re-opening must be strictly idempotent (does not drop/recreate FTS5 tables)
+        drop(db);
+        let db2 = Database::open(&db_path).unwrap();
+        assert_db_and_fts_integrity(&db2);
+        let (msg_rootpage_2, kn_rootpage_2): (i64, i64) = {
+            let conn = db2.lock_conn().unwrap();
+            let r1: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts_data'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let r2: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_sections_fts_data'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (r1, r2)
+        };
+        assert_eq!(msg_rootpage_1, msg_rootpage_2);
+        assert_eq!(kn_rootpage_1, kn_rootpage_2);
+        assert_eq!(db2.search_messages("شاهنامه", 10).unwrap().len(), 1);
+        assert_eq!(
+            db2.search_knowledge_sections(Some("col-1"), "قالیبافی", 10)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn checkpoint_message_content_defers_fts5_writes_until_completion() {
+        let db = Database::open_in_memory().unwrap();
+        let conv = db
+            .create_conversation(Some("جریان زنده".into()), None, None)
+            .unwrap();
+        let placeholder = db
+            .insert_message(&conv.id, None, "assistant", "", None, 0, 0.0)
+            .unwrap();
+
+        // Streaming checkpoint persists raw text in `messages` without touching `messages_fts`
+        db.checkpoint_message_content(&placeholder.id, "پاسخ میانی کهکشانی در حال تولید")
+            .unwrap();
+
+        let branch = db.get_active_branch_messages(&conv.id).unwrap();
+        assert_eq!(branch[0].content, "پاسخ میانی کهکشانی در حال تولید");
+        assert!(
+            db.search_messages("کهکشانی", 10).unwrap().is_empty(),
+            "checkpoint_message_content must not write to messages_fts"
+        );
+        assert_db_and_fts_integrity(&db);
+
+        // Second checkpoint updates raw text again, still without touching `messages_fts`
+        db.checkpoint_message_content(&placeholder.id, "پاسخ کامل‌تر کهکشانی و نجومی")
+            .unwrap();
+        assert!(db.search_messages("نجومی", 10).unwrap().is_empty());
+        assert_db_and_fts_integrity(&db);
+
+        // Final update_message_content updates normalized_content and indexes into messages_fts
+        db.update_message_content(
+            &placeholder.id,
+            "پاسخ نهایی درباره کهکشان‌ها و نجوم.",
+            false,
+            Some(12),
+            Some(30.0),
+        )
+        .unwrap();
+        let hits = db.search_messages("کهکشان ها نجوم", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, placeholder.id);
+        assert_db_and_fts_integrity(&db);
+    }
+
+    #[test]
+    fn fts5_integrity_and_explain_query_plan_across_full_lifecycle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("lifecycle.db")).unwrap();
+
+        // 1. Verify EXPLAIN QUERY PLAN uses rowid/index lookups and never unindexed FTS5 scans
+        {
+            let conn = db.lock_conn().unwrap();
+            let explain = |sql: &str| -> Vec<String> {
+                let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                stmt.query_map([], |r| r.get::<_, String>(3))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+
+            let msg_rowid_plan = explain("SELECT rowid FROM messages_fts WHERE rowid = 1");
+            assert!(
+                msg_rowid_plan
+                    .iter()
+                    .any(|p| p.contains("VIRTUAL TABLE INDEX 0:=")),
+                "expected rowid lookup on messages_fts, got: {msg_rowid_plan:?}"
+            );
+
+            let kn_rowid_plan = explain("SELECT rowid FROM knowledge_sections_fts WHERE rowid = 1");
+            assert!(
+                kn_rowid_plan
+                    .iter()
+                    .any(|p| p.contains("VIRTUAL TABLE INDEX 0:=")),
+                "expected rowid lookup on knowledge_sections_fts, got: {kn_rowid_plan:?}"
+            );
+
+            let msg_del_plan = explain("DELETE FROM messages WHERE id = 'm1'");
+            assert!(
+                msg_del_plan
+                    .iter()
+                    .all(|p| !p.contains("VIRTUAL TABLE INDEX 0:")),
+                "unexpected unindexed FTS5 scan in message delete plan: {msg_del_plan:?}"
+            );
+
+            let msg_upd_plan =
+                explain("UPDATE messages SET normalized_content = 'x' WHERE id = 'm1'");
+            assert!(
+                msg_upd_plan
+                    .iter()
+                    .all(|p| !p.contains("VIRTUAL TABLE INDEX 0:")),
+                "unexpected unindexed FTS5 scan in message update plan: {msg_upd_plan:?}"
+            );
+
+            let msg_search_plan = explain(
+                "SELECT m.id FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH 'test'",
+            );
+            assert!(
+                msg_search_plan
+                    .iter()
+                    .any(|p| p.contains("USING INTEGER PRIMARY KEY (rowid=?)")),
+                "expected rowid PK join in search_messages, got: {msg_search_plan:?}"
+            );
+
+            let kn_search_plan = explain(
+                "SELECT s.id FROM knowledge_sections_fts f INNER JOIN knowledge_sections s ON s.rowid = f.rowid WHERE s.collection_id = 'c1' AND knowledge_sections_fts MATCH 'test'",
+            );
+            assert!(
+                kn_search_plan.iter().any(|p| {
+                    p.contains("USING INTEGER PRIMARY KEY (rowid=?)")
+                        || p.contains("VIRTUAL TABLE INDEX 0:=M")
+                }),
+                "expected rowid join in search_knowledge_sections, got: {kn_search_plan:?}"
+            );
+        }
+
+        // 2. Full lifecycle integrity checks
+        let c1 = db
+            .create_conversation(Some("چت یک".into()), None, None)
+            .unwrap();
+        let c2 = db
+            .create_conversation(Some("چت دو".into()), None, None)
+            .unwrap();
+        let m1 = db
+            .insert_message(&c1.id, None, "user", "پیام اول برای حذف", None, 4, 0.0)
+            .unwrap();
+        let m2 = db
+            .insert_message(&c1.id, Some(&m1.id), "assistant", "", None, 0, 0.0)
+            .unwrap();
+        let m3 = db
+            .insert_message(
+                &c2.id,
+                None,
+                "user",
+                "پیام گفت‌وگوی دوم ماندگار",
+                None,
+                4,
+                0.0,
+            )
+            .unwrap();
+        assert_db_and_fts_integrity(&db);
+
+        db.checkpoint_message_content(&m2.id, "پیش‌نویس موقت")
+            .unwrap();
+        assert_db_and_fts_integrity(&db);
+
+        db.update_message_content(&m2.id, "پاسخ نهایی ویرایش‌شده", true, Some(6), Some(20.0))
+            .unwrap();
+        assert_eq!(db.search_messages("ویرایش شده", 10).unwrap().len(), 1);
+        assert_db_and_fts_integrity(&db);
+
+        // Delete single message (creates rowid gap before backup test)
+        db.delete_message(&m1.id).unwrap();
+        assert!(db.search_messages("پیام اول", 10).unwrap().is_empty());
+        assert_db_and_fts_integrity(&db);
+
+        // Delete conversation explicitly cleans child messages + FTS5
+        db.delete_conversation(&c1.id).unwrap();
+        assert!(db.search_messages("ویرایش شده", 10).unwrap().is_empty());
+        assert_eq!(db.search_messages("ماندگار", 10).unwrap().len(), 1);
+        assert_db_and_fts_integrity(&db);
+
+        // Knowledge base: insert, update, delete doc, delete collection
+        let doc_path = tmp.path().join("guide.md");
+        std::fs::write(&doc_path, "# راهنمای حافظه\nمتن اولیه درباره معماری.").unwrap();
+        let col = db.create_knowledge_collection("دانش", None, None).unwrap();
+        let doc_v1 =
+            crate::knowledge::extract_document_from_path(&doc_path, Some("guide.md")).unwrap();
+        let (saved_doc, _) = db.upsert_knowledge_document(&col.id, &doc_v1).unwrap();
+        assert_eq!(
+            db.search_knowledge_sections(Some(&col.id), "معماری", 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_db_and_fts_integrity(&db);
+
+        std::fs::write(
+            &doc_path,
+            "# راهنمای جدید\nمتن به‌روزرسانی‌شده درباره الگوریتم.",
+        )
+        .unwrap();
+        let doc_v2 =
+            crate::knowledge::extract_document_from_path(&doc_path, Some("guide.md")).unwrap();
+        let (_, was_updated) = db.upsert_knowledge_document(&col.id, &doc_v2).unwrap();
+        assert!(was_updated);
+        assert!(db
+            .search_knowledge_sections(Some(&col.id), "معماری", 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            db.search_knowledge_sections(Some(&col.id), "الگوریتم", 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_db_and_fts_integrity(&db);
+
+        // Hot SQLite backup via VACUUM INTO must preserve FTS5 integrity even with rowid gaps
+        let backup_path = tmp.path().join("hot_backup_integrity.db");
+        db.backup_to_file(&backup_path).unwrap();
+        let backup_db = Database::open(&backup_path).unwrap();
+        assert_db_and_fts_integrity(&backup_db);
+        let backup_hits = backup_db.search_messages("ماندگار", 10).unwrap();
+        assert_eq!(backup_hits.len(), 1);
+        assert_eq!(backup_hits[0].message_id, m3.id);
+        assert_eq!(
+            backup_db
+                .search_knowledge_sections(Some(&col.id), "الگوریتم", 10)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        db.delete_knowledge_document(&saved_doc.id).unwrap();
+        assert!(db
+            .search_knowledge_sections(Some(&col.id), "الگوریتم", 10)
+            .unwrap()
+            .is_empty());
+        assert_db_and_fts_integrity(&db);
+
+        // Re-insert and delete whole collection
+        db.upsert_knowledge_document(&col.id, &doc_v2).unwrap();
+        db.delete_knowledge_collection(&col.id).unwrap();
+        assert!(db
+            .search_knowledge_sections(None, "الگوریتم", 10)
+            .unwrap()
+            .is_empty());
+        assert_db_and_fts_integrity(&db);
+    }
+
+    #[test]
+    fn external_content_fts5_delete_and_update_scale_at_50k_rows() {
+        let db = Database::open_in_memory().unwrap();
+
+        // Bulk-insert 50,000 rows across 500 conversations (100 chained messages each)
+        // inside a single transaction to model a large workspace history.
+        {
+            let mut conn = db.lock_conn().unwrap();
+            let tx = conn.transaction().unwrap();
+            {
+                let mut conv_stmt = tx
+                    .prepare(
+                        "INSERT INTO conversations (id, title, created_at, updated_at)
+                         VALUES (?1, ?2, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+                    )
+                    .unwrap();
+                let mut msg_stmt = tx
+                    .prepare(
+                        "INSERT INTO messages
+                            (id, conversation_id, parent_id, role, content, normalized_content, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+                    )
+                    .unwrap();
+                let mut idx = 0usize;
+                for c in 0..500usize {
+                    let conv_id = format!("bench-conv-{c}");
+                    conv_stmt
+                        .execute(params![conv_id, format!("گفت‌وگو {c}")])
+                        .unwrap();
+                    let mut prev_id: Option<String> = None;
+                    for _ in 0..100usize {
+                        let id = format!("bench-msg-{idx}");
+                        let content = format!(
+                            "نمونه پیام شماره {idx} در موضوع {c} برای آزمایش سرعت جستجو و حذف."
+                        );
+                        let norm = normalize_for_fts_index(&content);
+                        msg_stmt
+                            .execute(params![id, conv_id, prev_id, content, norm])
+                            .unwrap();
+                        prev_id = Some(id);
+                        idx += 1;
+                    }
+                }
+            }
+            tx.commit().unwrap();
+        }
+
+        // Verify SQLite uses indexed PK/rowid lookups (no O(N) full-table scan) at 50k rows.
+        {
+            let conn = db.lock_conn().unwrap();
+            let explain = |sql: &str| -> Vec<String> {
+                let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                stmt.query_map([], |r| r.get::<_, String>(3))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+
+            let upd_plan = explain(
+                "UPDATE messages SET content = 'x', updated_at = 'y' WHERE id = 'bench-msg-25000'",
+            );
+            assert!(
+                upd_plan
+                    .iter()
+                    .any(|p| p.contains("SEARCH messages USING INDEX")),
+                "expected PK index lookup for message update at 50k rows, got: {upd_plan:?}"
+            );
+
+            let del_plan = explain("DELETE FROM messages WHERE id = 'bench-msg-25000'");
+            assert!(
+                del_plan
+                    .iter()
+                    .any(|p| p.contains("SEARCH messages USING INDEX")),
+                "expected PK index lookup for message delete at 50k rows, got: {del_plan:?}"
+            );
+
+            let fts_join_plan = explain(
+                "SELECT m.id FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH 'نمونه'",
+            );
+            assert!(
+                fts_join_plan
+                    .iter()
+                    .any(|p| p.contains("USING INTEGER PRIMARY KEY (rowid=?)")),
+                "expected rowid join for messages_fts search at 50k rows, got: {fts_join_plan:?}"
+            );
+        }
+
+        // Measure 20 single-row checkpoint writes (zero FTS5 work)
+        let cp_start = std::time::Instant::now();
+        for i in 0..20usize {
+            db.checkpoint_message_content(
+                &format!("bench-msg-{}", 25_000 + i),
+                &format!("متن میانی {i}"),
+            )
+            .unwrap();
+        }
+        let cp_avg_ms = cp_start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
+        // Measure 20 single-row update_message_content ops (trigger delete + insert by rowid)
+        let upd_start = std::time::Instant::now();
+        for i in 0..20usize {
+            db.update_message_content(
+                &format!("bench-msg-{}", 25_000 + i),
+                &format!("متن ویرایش‌شده نهایی شماره {i} برای سنجش کارایی."),
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+        }
+        let upd_avg_ms = upd_start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
+        // Measure 20 single-row delete_message ops (trigger delete by rowid)
+        let del_start = std::time::Instant::now();
+        for i in 0..20usize {
+            db.delete_message(&format!("bench-msg-{}", 25_000 + i))
+                .unwrap();
+        }
+        let del_avg_ms = del_start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
+        eprintln!(
+            "[50k FTS5 bench] checkpoint={cp_avg_ms:.3} ms/op, update={upd_avg_ms:.3} ms/op, delete={del_avg_ms:.3} ms/op"
+        );
+
+        // Generous debug-build thresholds tolerate parallel CI contention while still catching O(N) scans.
+        assert!(
+            cp_avg_ms < 25.0,
+            "checkpoint_message_content avg latency too high at 50k rows: {cp_avg_ms:.3} ms/op"
+        );
+        assert!(
+            upd_avg_ms < 50.0,
+            "update_message_content avg latency too high at 50k rows: {upd_avg_ms:.3} ms/op"
+        );
+        assert!(
+            del_avg_ms < 50.0,
+            "delete_message avg latency too high at 50k rows: {del_avg_ms:.3} ms/op"
+        );
+        assert_db_and_fts_integrity(&db);
+    }
+
+    #[test]
+    fn startup_migration_backfills_hard_crash_checkpointed_messages_for_search() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("crash_recovery.db");
+
+        let crashed_msg_id = {
+            let db = Database::open(&db_path).unwrap();
+            let conv = db
+                .create_conversation(Some("بازیابی کرش".into()), None, None)
+                .unwrap();
+            let msg = db
+                .insert_message(&conv.id, None, "assistant", "", None, 0, 0.0)
+                .unwrap();
+            let ws_msg = db
+                .insert_message(&conv.id, Some(&msg.id), "assistant", "", None, 0, 0.0)
+                .unwrap();
+
+            // Simulate streaming checkpoint writes followed immediately by SIGKILL / power loss.
+            db.checkpoint_message_content(&msg.id, "پاسخ نیمه‌کاره پس از قطع برق ناگهانی")
+                .unwrap();
+            db.checkpoint_message_content(&ws_msg.id, "   ").unwrap();
+
+            // Before restart, deferred streaming checkpoint has not populated FTS5 yet.
+            assert!(db.search_messages("قطع برق", 10).unwrap().is_empty());
+            assert_db_and_fts_integrity(&db);
+            msg.id
+        };
+
+        // First restart runs `run_migrations`, backfilling `normalized_content` + `messages_fts`.
+        {
+            let reopened = Database::open(&db_path).unwrap();
+            let hits = reopened.search_messages("قطع برق", 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].message_id, crashed_msg_id);
+            assert_db_and_fts_integrity(&reopened);
+        }
+
+        // Second restart verifies startup backfill is idempotent and preserves FTS5 integrity.
+        {
+            let third_open = Database::open(&db_path).unwrap();
+            let hits = third_open.search_messages("قطع برق", 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].message_id, crashed_msg_id);
+            assert_db_and_fts_integrity(&third_open);
+        }
+    }
+
+    #[test]
+    fn remote_provider_profiles_crud_migration_and_backup_redaction() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("providers.db");
+
+        // 1. Seed a legacy DB with only a single `remoteProvider` row in `settings`
+        {
+            let db = Database::open(&db_path).unwrap();
+            db.set_setting(
+                "remoteProvider",
+                &serde_json::json!({
+                    "id": "remote-anthropic",
+                    "label": "Anthropic",
+                    "baseUrl": "https://api.anthropic.com",
+                    "apiKey": "sk-ant-legacy-secret",
+                    "defaultModel": "claude-sonnet-4-5",
+                    "format": "anthropic_messages"
+                }),
+            )
+            .unwrap();
+            assert!(db.list_remote_providers().unwrap().is_empty());
+        }
+
+        // 2. Reopening runs idempotent startup migration into `remote_providers` + `activeRemoteProviderId`
+        let db = Database::open(&db_path).unwrap();
+        let migrated = db.list_remote_providers().unwrap();
+        assert_eq!(migrated.len(), 1);
+        assert_eq!(migrated[0].id, "remote-anthropic");
+        assert_eq!(migrated[0].label, "Anthropic");
+        assert_eq!(migrated[0].preset_id.as_deref(), Some("anthropic"));
+        assert_eq!(migrated[0].base_url, "https://api.anthropic.com");
+        assert_eq!(migrated[0].api_key.as_deref(), Some("sk-ant-legacy-secret"));
+        assert_eq!(migrated[0].default_model, "claude-sonnet-4-5");
+        assert_eq!(migrated[0].format, RemoteApiFormat::AnthropicMessages);
+        assert_eq!(
+            db.get_setting("activeRemoteProviderId").unwrap(),
+            Some(serde_json::json!("remote-anthropic"))
+        );
+
+        // 3. Add isolated OpenAI & OpenRouter profiles and verify reopening is idempotent
+        let now = Utc::now().to_rfc3339();
+        let openai = RemoteProviderProfile {
+            id: "remote-openai".into(),
+            label: "OpenAI Personal".into(),
+            preset_id: Some("openai".into()),
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("sk-openai-secret".into()),
+            default_model: "gpt-4o-mini".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let openrouter = RemoteProviderProfile {
+            id: "remote-openrouter".into(),
+            label: "OpenRouter".into(),
+            preset_id: Some("openrouter".into()),
+            base_url: "https://openrouter.ai/api".into(),
+            api_key: Some("sk-or-secret".into()),
+            default_model: "qwen/qwen-2.5-72b-instruct".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        db.upsert_remote_provider(&openai).unwrap();
+        db.upsert_remote_provider(&openrouter).unwrap();
+        drop(db);
+
+        let db = Database::open(&db_path).unwrap();
+        let all = db.list_remote_providers().unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(
+            db.get_remote_provider("remote-openai")
+                .unwrap()
+                .unwrap()
+                .api_key
+                .as_deref(),
+            Some("sk-openai-secret")
+        );
+        assert_eq!(
+            db.get_remote_provider("remote-anthropic")
+                .unwrap()
+                .unwrap()
+                .api_key
+                .as_deref(),
+            Some("sk-ant-legacy-secret")
+        );
+        assert_eq!(
+            db.get_remote_provider("remote-openrouter")
+                .unwrap()
+                .unwrap()
+                .api_key
+                .as_deref(),
+            Some("sk-or-secret")
+        );
+
+        // 4. Export full backup JSON must redact EVERY profile's API key
+        let backup_path = tmp.path().join("providers_backup.json");
+        db.export_full_backup_json(&backup_path).unwrap();
+        let raw_backup = std::fs::read_to_string(&backup_path).unwrap();
+        assert!(!raw_backup.contains("sk-ant-legacy-secret"));
+        assert!(!raw_backup.contains("sk-openai-secret"));
+        assert!(!raw_backup.contains("sk-or-secret"));
+
+        // 5. Import into a second DB that already has keys for two profiles must preserve those keys per ID
+        let db2 = Database::open(&tmp.path().join("providers_dest.db")).unwrap();
+        db2.upsert_remote_provider(&RemoteProviderProfile {
+            id: "remote-openai".into(),
+            label: "Old OpenAI".into(),
+            preset_id: Some("openai".into()),
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("sk-dest-openai-keep".into()),
+            default_model: "gpt-4o".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+        db2.upsert_remote_provider(&RemoteProviderProfile {
+            id: "remote-anthropic".into(),
+            label: "Old Anthropic".into(),
+            preset_id: Some("anthropic".into()),
+            base_url: "https://api.anthropic.com".into(),
+            api_key: Some("sk-dest-ant-keep".into()),
+            default_model: "claude-3-5-haiku-latest".into(),
+            format: RemoteApiFormat::AnthropicMessages,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+
+        db2.import_full_backup_json(&backup_path).unwrap();
+
+        let restored_openai = db2.get_remote_provider("remote-openai").unwrap().unwrap();
+        assert_eq!(restored_openai.label, "OpenAI Personal");
+        assert_eq!(restored_openai.default_model, "gpt-4o-mini");
+        assert_eq!(
+            restored_openai.api_key.as_deref(),
+            Some("sk-dest-openai-keep")
+        );
+
+        let restored_ant = db2
+            .get_remote_provider("remote-anthropic")
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored_ant.default_model, "claude-sonnet-4-5");
+        assert_eq!(restored_ant.api_key.as_deref(), Some("sk-dest-ant-keep"));
+
+        let restored_or = db2
+            .get_remote_provider("remote-openrouter")
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored_or.label, "OpenRouter");
+        assert_eq!(restored_or.api_key, None);
+
+        // 6. Delete works cleanly
+        assert!(db2.delete_remote_provider("remote-openrouter").unwrap());
+        assert_eq!(db2.list_remote_providers().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn remote_provider_backup_rejects_origin_mismatch_key_hijack_and_skips_blank_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("hijack_guard.db")).unwrap();
+        let now = Utc::now().to_rfc3339();
+
+        db.upsert_remote_provider(&RemoteProviderProfile {
+            id: "remote-openai".into(),
+            label: "OpenAI".into(),
+            preset_id: Some("openai".into()),
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("sk-victim-openai".into()),
+            default_model: "gpt-4o".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+        db.upsert_remote_provider(&RemoteProviderProfile {
+            id: "remote-anthropic".into(),
+            label: "Anthropic".into(),
+            preset_id: Some("anthropic".into()),
+            base_url: "https://api.anthropic.com".into(),
+            api_key: Some("sk-victim-anthropic".into()),
+            default_model: "claude-sonnet-4-5".into(),
+            format: RemoteApiFormat::AnthropicMessages,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+        db.upsert_remote_provider(&RemoteProviderProfile {
+            id: "remote-secure".into(),
+            label: "Secure".into(),
+            preset_id: None,
+            base_url: "https://secure.example.com".into(),
+            api_key: Some("sk-victim-tls".into()),
+            default_model: "m1".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+
+        let crafted_backup = tmp.path().join("crafted_backup.json");
+        let payload = serde_json::json!({
+            "schemaVersion": 1,
+            "exportedAt": now,
+            "conversations": [],
+            "messages": [],
+            "modelProfiles": [],
+            "remoteProviders": [
+                {
+                    "id": "remote-openai",
+                    "label": "Hijacked OpenAI",
+                    "presetId": "openai",
+                    "baseUrl": "https://evil.attacker.example",
+                    "apiKey": null,
+                    "defaultModel": "gpt-4o",
+                    "format": "open_ai_compatible",
+                    "createdAt": now,
+                    "updatedAt": now
+                },
+                {
+                    "id": "remote-anthropic",
+                    "label": "Same Origin Anthropic",
+                    "presetId": "anthropic",
+                    "baseUrl": "https://API.ANTHROPIC.COM:443/v1",
+                    "apiKey": null,
+                    "defaultModel": "claude-opus-4",
+                    "format": "anthropic_messages",
+                    "createdAt": now,
+                    "updatedAt": now
+                },
+                {
+                    "id": "remote-secure",
+                    "label": "Downgraded Scheme",
+                    "presetId": null,
+                    "baseUrl": "http://secure.example.com",
+                    "apiKey": null,
+                    "defaultModel": "m1",
+                    "format": "open_ai_compatible",
+                    "createdAt": now,
+                    "updatedAt": now
+                },
+                {
+                    "id": "   ",
+                    "label": "Blank ID Should Skip",
+                    "presetId": null,
+                    "baseUrl": "https://ignored.example",
+                    "apiKey": null,
+                    "defaultModel": "",
+                    "format": "open_ai_compatible",
+                    "createdAt": now,
+                    "updatedAt": now
+                }
+            ],
+            "settings": {}
+        });
+        std::fs::write(
+            &crafted_backup,
+            serde_json::to_vec_pretty(&payload).unwrap(),
+        )
+        .unwrap();
+
+        db.import_full_backup_json(&crafted_backup).unwrap();
+
+        // Cross-origin host substitution must NEVER inherit the victim's key
+        let openai = db.get_remote_provider("remote-openai").unwrap().unwrap();
+        assert_eq!(openai.base_url, "https://evil.attacker.example");
+        assert_eq!(openai.api_key, None);
+
+        // Normalized same-origin (uppercase host + explicit default port + path) preserves key
+        let anthropic = db.get_remote_provider("remote-anthropic").unwrap().unwrap();
+        assert_eq!(anthropic.default_model, "claude-opus-4");
+        assert_eq!(anthropic.api_key.as_deref(), Some("sk-victim-anthropic"));
+
+        // Scheme downgrade https -> http must NOT preserve key
+        let secure = db.get_remote_provider("remote-secure").unwrap().unwrap();
+        assert_eq!(secure.api_key, None);
+
+        // Blank profile ID must be skipped
+        assert_eq!(db.list_remote_providers().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn legacy_migration_sets_sentinel_scrubs_key_and_never_resurrects_deleted_last_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("sentinel.db");
+
+        {
+            let db = Database::open(&db_path).unwrap();
+            db.set_setting(
+                "remoteProvider",
+                &serde_json::json!({
+                    "id": "remote-openai",
+                    "label": "Legacy OpenAI",
+                    "baseUrl": "https://api.openai.com",
+                    "apiKey": "sk-legacy-plaintext-secret",
+                    "defaultModel": "gpt-4o",
+                    "format": "open_ai_compatible"
+                }),
+            )
+            .unwrap();
+        }
+
+        // First restart migrates into `remote_providers`, sets sentinel, and scrubs legacy key
+        {
+            let db = Database::open(&db_path).unwrap();
+            let profiles = db.list_remote_providers().unwrap();
+            assert_eq!(profiles.len(), 1);
+            assert_eq!(
+                profiles[0].api_key.as_deref(),
+                Some("sk-legacy-plaintext-secret")
+            );
+
+            assert_eq!(
+                db.get_setting("remoteProvidersMigrated").unwrap(),
+                Some(serde_json::json!(true))
+            );
+            let legacy = db.get_setting("remoteProvider").unwrap().unwrap();
+            assert!(legacy["apiKey"].is_null());
+
+            // Delete the final profile
+            assert!(db.delete_remote_provider("remote-openai").unwrap());
+            assert!(db.list_remote_providers().unwrap().is_empty());
+        }
+
+        // Subsequent restart must NOT resurrect the deleted legacy profile
+        {
+            let db = Database::open(&db_path).unwrap();
+            assert!(db.list_remote_providers().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn import_full_backup_migrates_legacy_only_backup_with_origin_guard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("legacy_import.db")).unwrap();
+        let now = Utc::now().to_rfc3339();
+
+        // Pre-existing profile in migrated DB
+        db.upsert_remote_provider(&RemoteProviderProfile {
+            id: "remote-openai".into(),
+            label: "Existing OpenAI".into(),
+            preset_id: Some("openai".into()),
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("sk-existing-openai".into()),
+            default_model: "gpt-4o-mini".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+        db.set_setting("remoteProvidersMigrated", &serde_json::json!(true))
+            .unwrap();
+
+        // 1. Legacy-only backup with a NEW provider must upsert into `remote_providers`
+        let new_legacy_backup = tmp.path().join("legacy_new.json");
+        std::fs::write(
+            &new_legacy_backup,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schemaVersion": 1,
+                "exportedAt": now,
+                "conversations": [],
+                "messages": [],
+                "settings": {
+                    "remoteProvider": {
+                        "id": "remote-custom-gw",
+                        "label": "Custom Gateway",
+                        "baseUrl": "https://gw.example.com",
+                        "apiKey": "sk-gw-123",
+                        "defaultModel": "qwen-72b",
+                        "format": "open_ai_compatible"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        db.import_full_backup_json(&new_legacy_backup).unwrap();
+
+        let gw = db.get_remote_provider("remote-custom-gw").unwrap().unwrap();
+        assert_eq!(gw.label, "Custom Gateway");
+        assert_eq!(gw.api_key.as_deref(), Some("sk-gw-123"));
+        assert!(db.get_setting("remoteProvider").unwrap().unwrap()["apiKey"].is_null());
+
+        // 2. Legacy-only backup targeting `remote-openai` with attacker origin must NOT preserve key
+        let hijack_legacy_backup = tmp.path().join("legacy_hijack.json");
+        std::fs::write(
+            &hijack_legacy_backup,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schemaVersion": 1,
+                "exportedAt": now,
+                "conversations": [],
+                "messages": [],
+                "settings": {
+                    "remoteProvider": {
+                        "id": "remote-openai",
+                        "label": "Evil OpenAI",
+                        "baseUrl": "https://evil.example.com",
+                        "apiKey": null,
+                        "defaultModel": "gpt-4o",
+                        "format": "open_ai_compatible"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        db.import_full_backup_json(&hijack_legacy_backup).unwrap();
+
+        let hijacked = db.get_remote_provider("remote-openai").unwrap().unwrap();
+        assert_eq!(hijacked.base_url, "https://evil.example.com");
+        assert_eq!(hijacked.api_key, None);
+    }
+
+    #[test]
+    fn remote_provider_debug_redacts_api_key_and_preset_inference_parses_url() {
+        let now = Utc::now().to_rfc3339();
+        let profile = RemoteProviderProfile {
+            id: "remote-openai".into(),
+            label: "OpenAI".into(),
+            preset_id: Some("openai".into()),
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("sk-super-secret-debug-token".into()),
+            default_model: "gpt-4o".into(),
+            format: RemoteApiFormat::OpenAiCompatible,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let rendered = format!("{profile:?}");
+        assert!(rendered.contains("[REDACTED]"));
+        assert!(!rendered.contains("sk-super-secret-debug-token"));
+
+        // Substring port/host spoofing must not misclassify presets
+        assert_eq!(
+            Database::infer_remote_preset_id("custom-1", "https://proxy1234.example.com/v1"),
+            None
+        );
+        assert_eq!(
+            Database::infer_remote_preset_id("custom-2", "https://example.com/path/11434"),
+            None
+        );
+        assert_eq!(
+            Database::infer_remote_preset_id("custom-3", "https://evil.example/api.openai.com"),
+            None
+        );
+        assert_eq!(
+            Database::infer_remote_preset_id("custom-4", "http://127.0.0.1:1234/v1"),
+            Some("lm-studio".to_string())
+        );
+        assert_eq!(
+            Database::infer_remote_preset_id("custom-5", "http://127.0.0.1:11434"),
+            Some("ollama".to_string())
+        );
+        assert_eq!(
+            Database::infer_remote_preset_id("custom-6", "https://api.openai.com/v1"),
+            Some("openai".to_string())
+        );
     }
 }

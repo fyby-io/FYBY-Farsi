@@ -2,25 +2,26 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { splitStableProseBlocks } from '@/components/chat/MarkdownRenderer';
 import { MAX_QUEUED_CHUNKS, SentenceAudioQueue } from '@/lib/audioQueue';
 import { getDict } from '@/lib/i18n';
 import {
   CODE_CACHE_CAPACITY,
-  PROSE_CACHE_CAPACITY,
   clearMarkdownCaches,
   extractThinkingSegments,
   getLoadedHighlightLanguages,
   getMarkdownCacheStats,
   highlightCode,
+  PROSE_CACHE_CAPACITY,
   renderProseHtml,
   splitMarkdownSegments,
   stripMarkdownToPlainText,
   stripThinkingTags,
 } from '@/lib/markdown';
 import {
+  addCustomPrompt,
   BUILT_IN_PROMPTS,
   CUSTOM_PROMPTS_STORAGE_KEY,
-  addCustomPrompt,
   deleteCustomPrompt,
   getAllPrompts,
   loadCustomPrompts,
@@ -28,14 +29,14 @@ import {
   updateCustomPrompt,
 } from '@/lib/prompts';
 import {
-  SHORTCUTS,
-  SHORTCUT_MAP,
-  type ShortcutDefinition,
-  type ShortcutId,
   formatShortcutKeys,
   isEditableTarget,
   isImeComposing,
   matchShortcutEvent,
+  SHORTCUT_MAP,
+  SHORTCUTS,
+  type ShortcutDefinition,
+  type ShortcutId,
   useGlobalShortcuts,
 } from '@/lib/shortcuts';
 
@@ -79,6 +80,75 @@ describe('Markdown reasoning tags, CommonMark fences, KaTeX guards, tables & LRU
     expect(plain).toContain('عنوان');
     expect(plain).toContain('متن مهم');
     expect(plain).toContain('لینک (https://example.com)');
+  });
+
+  it('handles mixed-case tags, opening attributes, dense < characters, CRLF, and unclosed streaming blocks in extractThinkingSegments', () => {
+    // Mixed-case tags + opening attributes + trailing CRLF
+    const mixed =
+      '<THINK mode="deep" data-id="1">بررسی a < b < c و <div>نباید بسته شود</div> و </thought></ThInK>\r\nپاسخ اول\n<Thought lang="fa">گام دوم با x < y</THOUGHT  >\nپاسخ دوم';
+    const segs = extractThinkingSegments(mixed);
+    expect(segs).toEqual([
+      {
+        type: 'thinking',
+        content: 'بررسی a < b < c و <div>نباید بسته شود</div> و </thought>',
+        closed: true,
+      },
+      { type: 'answer', content: 'پاسخ اول\n' },
+      { type: 'thinking', content: 'گام دوم با x < y', closed: true },
+      { type: 'answer', content: 'پاسخ دوم' },
+    ]);
+
+    // Unclosed empty streaming tag emits an open thinking segment
+    expect(extractThinkingSegments('<think>')).toEqual([
+      { type: 'thinking', content: '', closed: false },
+    ]);
+
+    // Tags inside ~~~ fences and multi-backtick inline code stay in answer
+    const fenced =
+      'متن با ``<THINK attr="x">inline</THINK>`` و:\n~~~\n<think>inside tilde fence</think>\n~~~\n<think>واقعی</think>\nنهایی';
+    const fencedSegs = extractThinkingSegments(fenced);
+    expect(fencedSegs).toHaveLength(3);
+    expect(fencedSegs[0].type).toBe('answer');
+    expect(fencedSegs[0].content).toContain('``<THINK attr="x">inline</THINK>``');
+    expect(fencedSegs[0].content).toContain('<think>inside tilde fence</think>');
+    expect(fencedSegs[1]).toEqual({ type: 'thinking', content: 'واقعی', closed: true });
+    expect(fencedSegs[2]).toEqual({ type: 'answer', content: 'نهایی' });
+  });
+
+  it('extracts thinking segments accurately across a 100-frame dense-< stream', () => {
+    const frames: string[] = ['<think>\n'];
+    const thinkChunk =
+      'بررسی شرط a < b < c و <span>x < y</span> در فارسی و نیم\u200cفاصله: ' +
+      'a < b; '.repeat(11) +
+      'تحلیل ادامه دارد. ';
+    for (let f = 0; f < 60; f += 1) {
+      frames.push(thinkChunk);
+    }
+    frames.push('</think>\n');
+    const answerChunk =
+      'پاسخ نهایی فارسی با نیم\u200cفاصله و کد TypeScript مثل Array<string> و توضیح کامل. ';
+    for (let f = 0; f < 38; f += 1) {
+      frames.push(answerChunk);
+    }
+
+    let acc = '';
+    let lastSegs: ReturnType<typeof extractThinkingSegments> = [];
+    for (let i = 0; i < frames.length; i += 1) {
+      acc += frames[i];
+      lastSegs = extractThinkingSegments(acc);
+      if (i <= 60) {
+        expect(lastSegs).toHaveLength(1);
+        expect(lastSegs[0]).toMatchObject({ type: 'thinking', closed: false });
+      }
+    }
+
+    expect(lastSegs).toHaveLength(2);
+    expect(lastSegs[0]).toMatchObject({ type: 'thinking', closed: true });
+    expect(lastSegs[0].content).toBe(frames.slice(1, 61).join('').trim());
+    expect(lastSegs[1]).toEqual({
+      type: 'answer',
+      content: frames.slice(62).join(''),
+    });
   });
 
   it('handles CommonMark ~~~ fences and nested 4-backtick fences (attached files)', () => {
@@ -209,6 +279,213 @@ describe('Markdown reasoning tags, CommonMark fences, KaTeX guards, tables & LRU
       await highlightCode(`line_${i}`, 'text');
     }
     expect(getMarkdownCacheStats().codeSize).toBe(CODE_CACHE_CAPACITY);
+  });
+
+  it('splits plain paragraphs after lists, blockquotes, and tables into separate cacheable blocks with identical HTML', () => {
+    const scenarios = [
+      {
+        name: 'unordered list followed by plain paragraphs',
+        prose: [
+          '- مورد اول لیست\n- مورد دوم لیست',
+          'پاراگراف اول پس از لیست بدون تورفتگی.',
+          'پاراگراف دوم پس از لیست.',
+        ].join('\n\n'),
+        expectedBlocks: 3,
+      },
+      {
+        name: 'ordered list followed by plain paragraphs',
+        prose: ['1. گام اول\n2. گام دوم', 'توضیح پس از لیست شماره‌دار.', 'جمع‌بندی نهایی.'].join(
+          '\n\n',
+        ),
+        expectedBlocks: 3,
+      },
+      {
+        name: 'blockquote followed by plain paragraphs',
+        prose: [
+          '> نقل‌قول اول درباره معماری سیستم.',
+          'پاراگراف معمولی پس از نقل‌قول.',
+          'پاراگراف بعدی.',
+        ].join('\n\n'),
+        expectedBlocks: 3,
+      },
+      {
+        name: 'table followed by plain paragraphs',
+        prose: [
+          '| ستون ۱ | ستون ۲ |\n| --- | --- |\n| مقدار ۱ | مقدار ۲ |',
+          'تحلیل جدول بالا در پاراگراف جداگانه.',
+          'نتیجه‌گیری نهایی.',
+        ].join('\n\n'),
+        expectedBlocks: 3,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const blocks = splitStableProseBlocks(scenario.prose);
+      expect(blocks, scenario.name).toHaveLength(scenario.expectedBlocks);
+
+      const singlePassHtml = renderProseHtml(scenario.prose, { cacheable: false });
+      const splitHtml = blocks
+        .map((block) => renderProseHtml(block, { cacheable: false }))
+        .join('');
+      expect(splitHtml, scenario.name).toBe(singlePassHtml);
+    }
+  });
+
+  it('preserves loose lists, lazy continuations, indented list paragraphs, multi-paragraph blockquotes, and display math in one block', () => {
+    const mergedCases = [
+      {
+        name: 'loose list',
+        prose: '- مورد اول\n\n- مورد دوم\n\n- مورد سوم',
+      },
+      {
+        name: 'loose list with lazy continuation line',
+        prose: '- مورد اول\nادامه تنبل خط قبل\n\n- مورد دوم',
+      },
+      {
+        name: 'intro line ending with list item followed by loose list item',
+        prose: 'مقدمه:\n- مورد اول\n\n- مورد دوم',
+      },
+      {
+        name: 'plain-text intro + list + lazy continuation followed by indented continuation',
+        prose: 'مقدمه:\n- مورد اول\nادامه تنبل خط قبل\n\n  پاراگراف تورفته درون همان مورد.',
+      },
+      {
+        name: 'plain-text intro + list + lazy continuation followed by next list item',
+        prose: 'مقدمه:\n- مورد اول\nادامه تنبل خط قبل\n\n- مورد دوم',
+      },
+      {
+        name: 'ordered list item containing blank-line $$ display math followed by next item',
+        prose: '1. گام اول:\n$$\na = 1\n\nb = 2\n$$\n\n2. گام دوم',
+      },
+      {
+        name: 'ordered list item containing blank-line \\[ display math followed by next item',
+        prose: '1. گام اول:\n\\[\nx = 1\n\ny = 2\n\\]\n\n2. گام دوم',
+      },
+      {
+        name: 'indented list continuation paragraph',
+        prose: '- مورد اول\n\n  پاراگراف دوم درون همان مورد لیست.\n\n- مورد دوم',
+      },
+      {
+        name: 'multi-paragraph blockquote',
+        prose: '> بند اول نقل‌قول\n\n> بند دوم نقل‌قول',
+      },
+      {
+        name: 'multiline $$ display math with blank line',
+        prose: '$$\na = 1\n\nb = 2\n$$',
+      },
+      {
+        name: 'multiline \\[ display math with blank line',
+        prose: '\\[\nx = 1\n\ny = 2\n\\]',
+      },
+      {
+        name: 'link reference definitions document',
+        prose: 'متن با [لینک مرجع][ref].\n\nپاراگراف دوم.\n\n[ref]: https://example.com',
+      },
+    ];
+
+    for (const testCase of mergedCases) {
+      const blocks = splitStableProseBlocks(testCase.prose);
+      expect(blocks, testCase.name).toHaveLength(1);
+      expect(
+        blocks.map((b) => renderProseHtml(b, { cacheable: false })).join(''),
+        testCase.name,
+      ).toBe(renderProseHtml(testCase.prose, { cacheable: false }));
+    }
+
+    // Plain paragraph after intro+list+lazy continuation or list-with-display-math still splits cleanly
+    const lazyListThenParagraph =
+      'مقدمه:\n- مورد اول\nادامه تنبل\n\n  پاراگراف تورفته\n\n- مورد دوم\n\nپاراگراف معمولی پس از لیست.';
+    const lazyListBlocks = splitStableProseBlocks(lazyListThenParagraph);
+    expect(lazyListBlocks).toHaveLength(2);
+    expect(lazyListBlocks.map((b) => renderProseHtml(b, { cacheable: false })).join('')).toBe(
+      renderProseHtml(lazyListThenParagraph, { cacheable: false }),
+    );
+
+    const listWithDollarMathThenParagraph =
+      '1. گام اول:\n$$\na = 1\n\nb = 2\n$$\n\n2. گام دوم\n\nپاراگراف معمولی پس از لیست.';
+    const listWithDollarMathBlocks = splitStableProseBlocks(listWithDollarMathThenParagraph);
+    expect(listWithDollarMathBlocks).toHaveLength(2);
+    const listWithDollarMathHtml = listWithDollarMathBlocks
+      .map((b) => renderProseHtml(b, { cacheable: false }))
+      .join('');
+    expect(listWithDollarMathHtml).toBe(
+      renderProseHtml(listWithDollarMathThenParagraph, { cacheable: false }),
+    );
+    expect(listWithDollarMathHtml).not.toContain('<ol start="2">');
+
+    const listWithBracketMathThenParagraph =
+      '1. گام اول:\n\\[\nx = 1\n\ny = 2\n\\]\n\n2. گام دوم\n\nپاراگراف معمولی پس از لیست.';
+    const listWithBracketMathBlocks = splitStableProseBlocks(listWithBracketMathThenParagraph);
+    expect(listWithBracketMathBlocks).toHaveLength(2);
+    const listWithBracketMathHtml = listWithBracketMathBlocks
+      .map((b) => renderProseHtml(b, { cacheable: false }))
+      .join('');
+    expect(listWithBracketMathHtml).toBe(
+      renderProseHtml(listWithBracketMathThenParagraph, { cacheable: false }),
+    );
+    expect(listWithBracketMathHtml).not.toContain('<ol start="2">');
+
+    // Plain paragraph after a loose list or display math splits cleanly while matching single-pass HTML
+    const looseListThenParagraph =
+      '- مورد اول\n\n  ادامه تورفته مورد اول\n\n- مورد دوم\n\nپاراگراف معمولی پس از لیست.';
+    const looseBlocks = splitStableProseBlocks(looseListThenParagraph);
+    expect(looseBlocks).toHaveLength(2);
+    expect(looseBlocks.map((b) => renderProseHtml(b, { cacheable: false })).join('')).toBe(
+      renderProseHtml(looseListThenParagraph, { cacheable: false }),
+    );
+
+    const mathThenParagraph = '$$\na = 1\n\nb = 2\n$$\n\nپاراگراف پس از فرمول.';
+    const mathBlocks = splitStableProseBlocks(mathThenParagraph);
+    expect(mathBlocks).toHaveLength(2);
+    expect(mathBlocks.map((b) => renderProseHtml(b, { cacheable: false })).join('')).toBe(
+      renderProseHtml(mathThenParagraph, { cacheable: false }),
+    );
+  });
+
+  it('keeps 60-frame streaming after a 2-item list prefix linear instead of latching into one block', () => {
+    const listPrefix = '- مورد اول فهرست آغازین\n- مورد دوم فهرست آغازین';
+    const paragraphs = Array.from(
+      { length: 30 },
+      (_, idx) =>
+        `پاراگراف شماره ${idx + 1}: این متن برای بررسی پایداری تفکیک بلوک‌های نثر هنگام پخش زنده پاسخ‌های طولانی فارسی نوشته شده است.`,
+    );
+    const fullText = [listPrefix, ...paragraphs].join('\n\n');
+
+    const totalFrames = 60;
+    const renderedCache = new Map<string, string>();
+    let splitCharsRendered = 0;
+    let latchedCharsRendered = 0;
+
+    for (let frame = 1; frame <= totalFrames; frame += 1) {
+      const end = Math.ceil((fullText.length * frame) / totalFrames);
+      const partial = fullText.slice(0, end);
+
+      // Baseline latched behavior: entire text rendered uncached on every frame
+      latchedCharsRendered += partial.length;
+
+      // Fixed behavior: completed blocks render once and hit memo/cache; only tail renders uncached
+      const blocks = splitStableProseBlocks(partial);
+      const lastIdx = blocks.length - 1;
+      for (let i = 0; i < blocks.length; i += 1) {
+        const block = blocks[i];
+        const isTail = i === lastIdx;
+        if (isTail) {
+          splitCharsRendered += block.length;
+          renderProseHtml(block, { cacheable: false });
+        } else if (!renderedCache.has(block)) {
+          splitCharsRendered += block.length;
+          renderedCache.set(block, renderProseHtml(block, { cacheable: true }));
+        }
+      }
+    }
+
+    const finalBlocks = splitStableProseBlocks(fullText);
+    expect(finalBlocks).toHaveLength(31);
+    expect(finalBlocks[0]).toBe(listPrefix);
+
+    // Linear streaming work: total rendered characters should be a small fraction of O(N^2) latched work
+    expect(splitCharsRendered).toBeLessThan(latchedCharsRendered / 5);
+    expect(splitCharsRendered).toBeLessThan(fullText.length * 3);
   });
 });
 
@@ -367,9 +644,7 @@ describe('Prompt templates library & custom CRUD persistence', () => {
 
     expect(added.builtIn).toBe(false);
     expect(loadCustomPrompts()).toHaveLength(1);
-    expect(localStorage.getItem(CUSTOM_PROMPTS_STORAGE_KEY)).toContain(
-      'بازنویسی آکادمیک فارسی',
-    );
+    expect(localStorage.getItem(CUSTOM_PROMPTS_STORAGE_KEY)).toContain('بازنویسی آکادمیک فارسی');
     expect(getAllPrompts()).toHaveLength(BUILT_IN_PROMPTS.length + 1);
 
     const persianMatches = searchPrompts('ويراستاري');
@@ -410,18 +685,33 @@ describe('Global keyboard shortcuts registry, IME guard & input-focus guard', ()
     expect(formatShortcutKeys(SHORTCUT_MAP.openAssistants)).toBe('Ctrl+Shift+A');
 
     const cases: Array<[Parameters<typeof matchShortcutEvent>[0], ShortcutId]> = [
-      [{ key: 'k', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, 'commandPalette'],
+      [
+        { key: 'k', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+        'commandPalette',
+      ],
       [{ key: 'n', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, 'newChat'],
-      [{ key: 'b', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, 'toggleSidebar'],
+      [
+        { key: 'b', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+        'toggleSidebar',
+      ],
       [{ key: ',', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, 'openSettings'],
       [{ key: 'M', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, 'openModels'],
       [{ key: 'V', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, 'openVoices'],
-      [{ key: 'I', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, 'openImageStudio'],
+      [
+        { key: 'I', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false },
+        'openImageStudio',
+      ],
       [{ key: 'K', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, 'openKnowledge'],
       [{ key: 'T', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, 'openMcpTools'],
-      [{ key: 'A', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, 'openAssistants'],
+      [
+        { key: 'A', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false },
+        'openAssistants',
+      ],
       [{ key: 'f', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, 'focusSearch'],
-      [{ key: '/', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, 'openShortcuts'],
+      [
+        { key: '/', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+        'openShortcuts',
+      ],
       [{ key: 'Escape', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }, 'escape'],
     ];
 
@@ -525,18 +815,10 @@ describe('Global keyboard shortcuts registry, IME guard & input-focus guard', ()
     const onPalette = vi.fn();
     const onEscape = vi.fn();
 
-    function Harness() {
-      useGlobalShortcuts({
-        commandPalette: onPalette,
-        escape: onEscape,
-      });
-      return null;
-    }
-
     const host = document.createElement('div');
     const root = createRoot(host);
     try {
-      await act(() => root.render(createElement(Harness)));
+      await act(() => root.render(createElement(GlobalShortcutsHarness, { onPalette, onEscape })));
 
       const ev = new KeyboardEvent('keydown', {
         key: 'k',
@@ -577,6 +859,20 @@ describe('Global keyboard shortcuts registry, IME guard & input-focus guard', ()
     }
   });
 });
+
+function GlobalShortcutsHarness({
+  onPalette,
+  onEscape,
+}: {
+  onPalette: () => void;
+  onEscape: () => void;
+}) {
+  useGlobalShortcuts({
+    commandPalette: onPalette,
+    escape: onEscape,
+  });
+  return null;
+}
 
 describe('Farsi & English i18n dictionary parity', () => {
   it('maintains identical non-empty keys in FA and EN dictionaries', () => {

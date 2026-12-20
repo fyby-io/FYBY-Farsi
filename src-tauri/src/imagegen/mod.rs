@@ -568,7 +568,7 @@ where
             ..Default::default()
         },
         cancel.clone(),
-        |ev| on_progress(ev),
+        &mut on_progress,
     )
     .await?;
 
@@ -590,11 +590,10 @@ where
 
     let extract_archive = archive_path.clone();
     let extract_dest = sd_dir.clone();
-    let binary_name = tokio::task::spawn_blocking(move || {
-        extract_sd_zip_safely(&extract_archive, &extract_dest)
-    })
-    .await
-    .map_err(|e| AppError::Io(format!("Extraction task failed: {e}")))??;
+    let binary_name =
+        tokio::task::spawn_blocking(move || extract_sd_zip_safely(&extract_archive, &extract_dest))
+            .await
+            .map_err(|e| AppError::Io(format!("Extraction task failed: {e}")))??;
 
     let _ = remove_file_with_retry(&archive_path).await;
 
@@ -624,8 +623,9 @@ where
 
 fn extract_sd_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<String, AppError> {
     let file = std::fs::File::open(zip_path)?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| AppError::DownloadFailed(format!("بسته فشرده موتور تصویر نامعتبر است: {e}")))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        AppError::DownloadFailed(format!("بسته فشرده موتور تصویر نامعتبر است: {e}"))
+    })?;
 
     let expected_bins = sd_binary_names();
     let mut found_binary: Option<String> = None;
@@ -644,9 +644,7 @@ fn extract_sd_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<String, App
             continue;
         };
         let lower = fname.to_ascii_lowercase();
-        let is_binary = expected_bins
-            .iter()
-            .any(|b| b.eq_ignore_ascii_case(fname));
+        let is_binary = expected_bins.iter().any(|b| b.eq_ignore_ascii_case(fname));
         let is_runtime_lib = lower.ends_with(".dll")
             || lower.ends_with(".dylib")
             || lower.ends_with(".so")
@@ -674,14 +672,13 @@ fn extract_sd_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<String, App
     }
 
     found_binary.ok_or_else(|| {
-        AppError::DownloadFailed(
-            "فایل اجرایی sd-cli درون آرشیو دانلودشده یافت نشد.".to_string(),
-        )
+        AppError::DownloadFailed("فایل اجرایی sd-cli درون آرشیو دانلودشده یافت نشد.".to_string())
     })
 }
 
 /// Downloads all missing files for a curated Z-Image-Turbo pack (diffusion GGUF + shared
 /// Qwen3-4B text encoder + shared `ae.safetensors` VAE) with combined progress reporting.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_image_model_pack<F>(
     client: &Client,
     paths: &AppPaths,
@@ -841,8 +838,11 @@ pub async fn remove_image_model_pack(
                 if p.is_file() {
                     let _ = remove_file_with_retry(&p).await;
                 }
-                let _ = remove_file_with_retry(&PathBuf::from(format!("{}.part", p.display()))).await;
-                let _ = remove_file_with_retry(&PathBuf::from(format!("{}.part.meta", p.display()))).await;
+                let _ =
+                    remove_file_with_retry(&PathBuf::from(format!("{}.part", p.display()))).await;
+                let _ =
+                    remove_file_with_retry(&PathBuf::from(format!("{}.part.meta", p.display())))
+                        .await;
             }
         }
     }
@@ -942,6 +942,7 @@ pub fn snap_dimension(val: u32) -> u32 {
     ((clamped + 8) / 16) * 16
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_sd_cli_args(
     files: &ResolvedModelFiles,
     prompt: &str,
@@ -1133,7 +1134,9 @@ fn extract_step_fraction(line: &str, expected_steps: u32) -> Option<(u32, u32)> 
         return None;
     }
 
-    for token in line.split(|c: char| c.is_whitespace() || c == '|' || c == '[' || c == ']' || c == '(' || c == ')') {
+    for token in line.split(|c: char| {
+        c.is_whitespace() || c == '|' || c == '[' || c == ']' || c == '(' || c == ')'
+    }) {
         if let Some((a, b)) = token.split_once('/') {
             if let (Ok(cur), Ok(tot)) = (a.parse::<u32>(), b.parse::<u32>()) {
                 if tot > 0 && tot <= 100 && cur <= tot {
@@ -1161,6 +1164,7 @@ pub struct GenerationExecutionOutput {
 
 /// Runs `sd-cli` as a hidden, Job-Object-guarded cross-platform child process with live
 /// stderr/stdout progress streaming and instant cancellation.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_sd_cli_generation<F>(
     paths: &AppPaths,
     hw: &HardwareProfile,
@@ -1208,7 +1212,9 @@ where
     let diffusion_fa = req.diffusion_fa.unwrap_or(plan.diffusion_fa);
     let offload_to_cpu = req.offload_to_cpu.unwrap_or(plan.offload_to_cpu);
     let clip_on_cpu = req.clip_on_cpu.unwrap_or(plan.clip_on_cpu);
-    let vae_tiling = req.vae_tiling.unwrap_or(plan.vae_tiling || (width * height > 1024 * 1024));
+    let vae_tiling = req
+        .vae_tiling
+        .unwrap_or(plan.vae_tiling || (width * height > 1024 * 1024));
 
     tokio::fs::create_dir_all(paths.images_dir()).await?;
     let output_path = paths.images_dir().join(format!("fyby-{job_id}.png"));
@@ -1373,9 +1379,7 @@ where
     }
 
     let meta = tokio::fs::metadata(&output_path).await.map_err(|_| {
-        AppError::ImageGenFailed(
-            "موتور تصویر پایان یافت اما فایل خروجی PNG ایجاد نشد.".to_string(),
-        )
+        AppError::ImageGenFailed("موتور تصویر پایان یافت اما فایل خروجی PNG ایجاد نشد.".to_string())
     })?;
     if meta.len() == 0 {
         let _ = remove_file_with_retry(&output_path).await;
@@ -1604,7 +1608,8 @@ mod tests {
         assert_eq!(step4.total_steps, 8);
         assert!(step4.percent > 50.0 && step4.percent < 60.0);
 
-        let vae = parse_sd_progress_line("[INFO] sampling completed, decoding latent...", 8).unwrap();
+        let vae =
+            parse_sd_progress_line("[INFO] sampling completed, decoding latent...", 8).unwrap();
         assert_eq!(vae.stage, "decoding");
         assert_eq!(vae.percent, 90.0);
     }
@@ -1628,7 +1633,11 @@ mod tests {
             cfg_scale: 1.0,
             seed: 123456,
             generation_ms: 4200,
-            file_path: paths.images_dir().join("fyby-img-test-1.png").to_string_lossy().to_string(),
+            file_path: paths
+                .images_dir()
+                .join("fyby-img-test-1.png")
+                .to_string_lossy()
+                .to_string(),
             file_size_bytes: 512_000,
             created_at: Utc::now().to_rfc3339(),
         };
@@ -1649,6 +1658,9 @@ mod tests {
         let fallback_bin = paths.bin_dir().join(bin_name);
         std::fs::write(&sd_bin, b"sd-isolated").unwrap();
         std::fs::write(&fallback_bin, b"sd-bin").unwrap();
-        assert_eq!(paths.find_image_binary(sd_binary_names(), None), Some(sd_bin));
+        assert_eq!(
+            paths.find_image_binary(sd_binary_names(), None),
+            Some(sd_bin)
+        );
     }
 }

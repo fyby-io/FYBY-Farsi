@@ -18,10 +18,7 @@ import { getDict } from '@/lib/i18n';
 import { formatDigits } from '@/lib/persian';
 import { useChatStore } from '@/stores/chatStore';
 import { useModelStore } from '@/stores/modelStore';
-import {
-  isStockSystemPrompt,
-  useSettingsStore,
-} from '@/stores/settingsStore';
+import { isStockSystemPrompt, useSettingsStore } from '@/stores/settingsStore';
 import { useTtsStore } from '@/stores/ttsStore';
 
 export function TopBar() {
@@ -47,12 +44,8 @@ export function TopBar() {
       ? (s.conversations.find((c) => c.id === s.activeConversationId) ?? null)
       : null,
   );
-  const updateConversationSystemPrompt = useChatStore(
-    (s) => s.updateConversationSystemPrompt,
-  );
-  const exportConversationMarkdown = useChatStore(
-    (s) => s.exportConversationMarkdown,
-  );
+  const updateConversationSystemPrompt = useChatStore((s) => s.updateConversationSystemPrompt);
+  const exportConversationMarkdown = useChatStore((s) => s.exportConversationMarkdown);
   const clearConversation = useChatStore((s) => s.clearConversation);
 
   const sidecar = useModelStore((s) => s.sidecar);
@@ -69,14 +62,11 @@ export function TopBar() {
 
   const dict = getDict(locale);
   const fa = locale === 'fa';
-  const sidebarLabel = fa
-    ? 'نمایش یا پنهان‌کردن نوار کناری (Ctrl+B)'
-    : 'Toggle sidebar (Ctrl+B)';
+  const sidebarLabel = fa ? 'نمایش یا پنهان‌کردن نوار کناری (Ctrl+B)' : 'Toggle sidebar (Ctrl+B)';
 
   const isReady = useRemoteProvider || Boolean(sidecar?.running && sidecar.ready);
   const isLoading =
-    !useRemoteProvider &&
-    Boolean(loadingModelId || (sidecar?.running && !sidecar.ready));
+    !useRemoteProvider && Boolean(loadingModelId || (sidecar?.running && !sidecar.ready));
   const hasCustomPrompt = Boolean(activeConversation?.systemPromptOverride?.trim());
 
   const activeProfile = useMemo(() => {
@@ -122,10 +112,17 @@ export function TopBar() {
     fa,
   ]);
 
+  const activeConversationIdForDraft = activeConversation?.id ?? null;
+  const activeConversationPromptOverride = activeConversation?.systemPromptOverride ?? '';
+
   // Sync draft when switching conversation or updating override
   useEffect(() => {
-    setPromptDraft(activeConversation?.systemPromptOverride ?? '');
-  }, [activeConversation?.id, activeConversation?.systemPromptOverride]);
+    if (activeConversationIdForDraft === null) {
+      setPromptDraft('');
+      return;
+    }
+    setPromptDraft(activeConversationPromptOverride);
+  }, [activeConversationIdForDraft, activeConversationPromptOverride]);
 
   // Close popover if active conversation clears
   useEffect(() => {
@@ -160,9 +157,7 @@ export function TopBar() {
     };
 
     const outsideEvent =
-      typeof window !== 'undefined' && 'PointerEvent' in window
-        ? 'pointerdown'
-        : 'mousedown';
+      typeof window !== 'undefined' && 'PointerEvent' in window ? 'pointerdown' : 'mousedown';
 
     window.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener(outsideEvent, handleOutsideClick);
@@ -176,10 +171,7 @@ export function TopBar() {
     if (!activeConversation) return;
     setSavingPrompt(true);
     try {
-      await updateConversationSystemPrompt(
-        activeConversation.id,
-        promptDraft.trim() || null,
-      );
+      await updateConversationSystemPrompt(activeConversation.id, promptDraft.trim() || null);
       setChatSettingsOpen(false);
     } finally {
       setSavingPrompt(false);
@@ -222,9 +214,7 @@ export function TopBar() {
   };
 
   const engineStatus = useRemoteProvider
-    ? [remoteProvider.label || 'Remote', remoteProvider.defaultModel]
-        .filter(Boolean)
-        .join(' · ')
+    ? [remoteProvider.label || 'Remote', remoteProvider.defaultModel].filter(Boolean).join(' · ')
     : isLoading
       ? fa
         ? 'بارگذاری مدل…'
@@ -260,25 +250,15 @@ export function TopBar() {
             id="fyby-engine-status-btn"
             data-engine-mode={useRemoteProvider ? 'remote' : 'local'}
             onClick={() =>
-              useRemoteProvider
-                ? openSettingsTab('hardware')
-                : setActiveModal('models')
+              useRemoteProvider ? openSettingsTab('hardware') : setActiveModal('models')
             }
-            title={
-              useRemoteProvider
-                ? engineStatus
-                : dict.modelsAndHardware
-            }
+            title={useRemoteProvider ? engineStatus : dict.modelsAndHardware}
           >
             <i data-ready={isReady} aria-hidden="true" />
             <span>{engineStatus}</span>
             {backendBadge && <small>{backendBadge}</small>}
-            {!useRemoteProvider && sidecar?.loraActive && (
-              <small>{dict.loraActiveBadge}</small>
-            )}
-            {!useRemoteProvider && sidecar?.mmprojActive && (
-              <small>{dict.visionActiveBadge}</small>
-            )}
+            {!useRemoteProvider && sidecar?.loraActive && <small>{dict.loraActiveBadge}</small>}
+            {!useRemoteProvider && sidecar?.mmprojActive && <small>{dict.visionActiveBadge}</small>}
           </button>
         </div>
       </div>
@@ -305,19 +285,13 @@ export function TopBar() {
             {theme === 'plain' && <ShamsehIcon size={14} />}
             {primaryGpu.name}{' '}
             {primaryGpu.vramTotalMb > 0 &&
-              formatDigits(
-                ` · ${Math.round(primaryGpu.vramTotalMb / 1024)} GB`,
-                numerals,
-              )}
+              formatDigits(` · ${Math.round(primaryGpu.vramTotalMb / 1024)} GB`, numerals)}
           </button>
         )}
 
         {/* Active Conversation Settings / System Prompt & Markdown Export Popover */}
         {activeConversationId && activeConversation && (
-          <div
-            ref={chatSettingsContainerRef}
-            className="relative inline-flex items-center"
-          >
+          <div ref={chatSettingsContainerRef} className="relative inline-flex items-center">
             <button
               ref={chatSettingsBtnRef}
               id="fyby-chat-settings-btn"
@@ -329,9 +303,7 @@ export function TopBar() {
               aria-label={dict.chatSettings}
               aria-expanded={chatSettingsOpen}
               aria-haspopup="dialog"
-              aria-controls={
-                chatSettingsOpen ? 'fyby-chat-settings-panel' : undefined
-              }
+              aria-controls={chatSettingsOpen ? 'fyby-chat-settings-panel' : undefined}
               data-active={chatSettingsOpen ? 'true' : undefined}
               title={dict.chatSettings}
               className="topbar-tool relative"
@@ -339,7 +311,7 @@ export function TopBar() {
               <GirihIcon size={18} />
               {hasCustomPrompt && (
                 <span
-                  aria-label={dict.systemPromptOverride}
+                  aria-hidden="true"
                   title={dict.systemPromptOverride}
                   className="pointer-events-none absolute end-1 top-1 h-2 w-2 rounded-full bg-gold-bright shadow-[0_0_8px_var(--fb-gold-bright)]"
                 />
@@ -429,9 +401,7 @@ export function TopBar() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
-                      disabled={
-                        savingPrompt || (!hasCustomPrompt && !promptDraft.trim())
-                      }
+                      disabled={savingPrompt || (!hasCustomPrompt && !promptDraft.trim())}
                       onClick={() => void handleResetPrompt()}
                       className="fyby-ghost-btn rounded-lg border border-border-subtle px-2.5 py-1.5 text-ui-11 font-medium text-ink-secondary hover:text-ink-primary disabled:pointer-events-none disabled:opacity-40"
                     >

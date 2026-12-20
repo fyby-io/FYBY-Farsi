@@ -8,7 +8,10 @@ const vertexSource = `
 function linkMaterial(gl: WebGLRenderingContext, fragment: string) {
   const program = gl.createProgram();
   if (!program) return null;
-  for (const [kind, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragment]] as const) {
+  for (const [kind, source] of [
+    [gl.VERTEX_SHADER, vertexSource],
+    [gl.FRAGMENT_SHADER, fragment],
+  ] as const) {
     const shader = gl.createShader(kind);
     if (shader) {
       gl.shaderSource(shader, source);
@@ -31,8 +34,12 @@ export interface MaterialTexture {
 
 const noTextures: readonly MaterialTexture[] = [];
 
-function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fragment: string,
-  textures: readonly MaterialTexture[]) {
+function attachMaterial(
+  canvas: HTMLCanvasElement,
+  gl: WebGLRenderingContext,
+  fragment: string,
+  textures: readonly MaterialTexture[],
+) {
   let program: WebGLProgram | null = null;
   let triangle: WebGLBuffer | null = null;
   let resolution: WebGLUniformLocation | null = null;
@@ -47,7 +54,9 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
   let timer = 0;
   let lastDraw = 0;
   let position: { x: number; y: number } | null = null;
-  const motion = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
+  const motion = matchMedia(
+    '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)',
+  );
   const maxSide = Math.min(4096, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
 
   function draw() {
@@ -55,16 +64,25 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
     if (!program || !uploaded || document.hidden) return;
     const box = canvas.getBoundingClientRect();
     if (box.width < 1 || box.height < 1) return;
-    const scale = Math.min(devicePixelRatio || 1, 1.25, maxSide / Math.max(box.width, box.height),
-      Math.sqrt(1_200_000 / (box.width * box.height)));
+    const scale = Math.min(
+      devicePixelRatio || 1,
+      1.25,
+      maxSide / Math.max(box.width, box.height),
+      Math.sqrt(1_200_000 / (box.width * box.height)),
+    );
     const w = Math.max(1, Math.floor(box.width * scale));
     const h = Math.max(1, Math.floor(box.height * scale));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
-    const inside = motion.matches && position && position.x >= box.left && position.x <= box.right
-      && position.y >= box.top && position.y <= box.bottom;
+    const inside =
+      motion.matches &&
+      position &&
+      position.x >= box.left &&
+      position.x <= box.right &&
+      position.y >= box.top &&
+      position.y <= box.bottom;
     gl.viewport(0, 0, w, h);
     gl.uniform2f(resolution, w, h);
     gl.uniform2f(size, box.width, box.height);
@@ -76,10 +94,17 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
       const layoutHeight = parseFloat(style.height) || box.height;
       const repeatX = parseFloat(style.getPropertyValue('--material-repeat-x')) || layoutWidth;
       const repeatY = parseFloat(style.getPropertyValue('--material-repeat-y')) || layoutHeight;
-      gl.uniform2f(repeatSize, repeatX * box.width / layoutWidth, repeatY * box.height / layoutHeight);
+      gl.uniform2f(
+        repeatSize,
+        (repeatX * box.width) / layoutWidth,
+        (repeatY * box.height) / layoutHeight,
+      );
     }
-    gl.uniform2f(pointer, inside && position ? (position.x - box.left) / box.width : .5,
-      inside && position ? 1 - (position.y - box.top) / box.height : .5);
+    gl.uniform2f(
+      pointer,
+      inside && position ? (position.x - box.left) / box.width : 0.5,
+      inside && position ? 1 - (position.y - box.top) / box.height : 0.5,
+    );
     gl.uniform1f(light, document.documentElement.classList.contains('light') ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     canvas.dataset.ready = 'true';
@@ -92,14 +117,27 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
   function move(event: PointerEvent) {
     if (!pointer || !motion.matches || event.pointerType === 'touch') return;
     const box = canvas.getBoundingClientRect();
-    const inside = event.clientX >= box.left && event.clientX <= box.right
-      && event.clientY >= box.top && event.clientY <= box.bottom;
+    const inside =
+      event.clientX >= box.left &&
+      event.clientX <= box.right &&
+      event.clientY >= box.top &&
+      event.clientY <= box.bottom;
     if (!inside && !position) return;
     position = inside ? { x: event.clientX, y: event.clientY } : null;
     // Limit pointer relighting to 15 Hz. A resting material schedules no work.
-    if (!timer) timer = window.setTimeout(() => { timer = 0; schedule(); }, Math.max(0, 67 - (performance.now() - lastDraw)));
+    if (!timer)
+      timer = window.setTimeout(
+        () => {
+          timer = 0;
+          schedule();
+        },
+        Math.max(0, 67 - (performance.now() - lastDraw)),
+      );
   }
-  function resetPointer() { position = null; schedule(); }
+  function resetPointer() {
+    position = null;
+    schedule();
+  }
   function cancelDraw() {
     cancelAnimationFrame(raf);
     clearTimeout(timer);
@@ -108,7 +146,9 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
   function release() {
     generation++;
     uploaded = false;
-    samplers.forEach(t => gl.deleteTexture(t));
+    samplers.forEach((t) => {
+      gl.deleteTexture(t);
+    });
     samplers = [];
     gl.deleteBuffer(triangle);
     gl.deleteProgram(program);
@@ -119,19 +159,24 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
   async function loadTextures() {
     const current = generation;
     try {
-      const images = await Promise.all(textures.map(async ({ url }) => {
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        return img;
-      }));
+      const images = await Promise.all(
+        textures.map(async ({ url }) => {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          return img;
+        }),
+      );
       if (current !== generation || !program || gl.isContextLost()) return;
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       for (const [i, image] of images.entries()) {
         const texture = gl.createTexture();
-        if (!texture) { release(); return; }
+        if (!texture) {
+          release();
+          return;
+        }
         samplers.push(texture);
         const name = textures[i].uniform;
         gl.activeTexture(gl.TEXTURE0 + i);
@@ -142,9 +187,16 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
         gl.uniform1i(gl.getUniformLocation(program, name), i);
-        gl.uniform2f(gl.getUniformLocation(program, name + 'Size'), image.naturalWidth, image.naturalHeight);
+        gl.uniform2f(
+          gl.getUniformLocation(program, name + 'Size'),
+          image.naturalWidth,
+          image.naturalHeight,
+        );
       }
-      if (gl.getError() !== gl.NO_ERROR) { release(); return; }
+      if (gl.getError() !== gl.NO_ERROR) {
+        release();
+        return;
+      }
       uploaded = true;
       schedule();
     } catch {
@@ -160,6 +212,7 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
       program = null;
       return false;
     }
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is a WebGL method, not a React hook
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, triangle);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -195,7 +248,9 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
   }
   function releaseDetachedCanvas() {
     // StrictMode reattaches effects to the same canvas during development.
-    queueMicrotask(() => { if (!canvas.isConnected) gl.getExtension('WEBGL_lose_context')?.loseContext(); });
+    queueMicrotask(() => {
+      if (!canvas.isConnected) gl.getExtension('WEBGL_lose_context')?.loseContext();
+    });
   }
   if (!setup()) return releaseDetachedCanvas;
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
@@ -234,7 +289,11 @@ function attachMaterial(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, fr
  * receives its native dimensions in surfaceSize. u_repeatSize reads the
  * material's CSS repeat width and height in pixels.
  */
-export function MaterialCanvas({ fragment, className, textures = noTextures }: {
+export function MaterialCanvas({
+  fragment,
+  className,
+  textures = noTextures,
+}: {
   fragment: string;
   className: string;
   textures?: readonly MaterialTexture[];
@@ -244,12 +303,24 @@ export function MaterialCanvas({ fragment, className, textures = noTextures }: {
     const canvas = ref.current;
     if (!canvas || typeof WebGLRenderingContext === 'undefined') return;
     const gl = canvas.getContext('webgl', {
-      alpha: true, premultipliedAlpha: false, antialias: false,
-      depth: false, stencil: false, powerPreference: 'low-power',
+      alpha: true,
+      premultipliedAlpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'low-power',
     });
     if (!gl) return;
 
     return attachMaterial(canvas, gl, fragment, textures);
   }, [fragment, textures]);
-  return <canvas ref={ref} className={className} aria-hidden="true" style={{ visibility: 'hidden' }} />;
+  return (
+    <canvas
+      ref={ref}
+      className={className}
+      aria-hidden="true"
+      tabIndex={-1}
+      style={{ visibility: 'hidden' }}
+    />
+  );
 }

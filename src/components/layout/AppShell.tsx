@@ -55,10 +55,7 @@ const EMPTY_MESSAGES: Message[] = [];
 function focusElementById(id: string, selectAll = false): void {
   if (typeof document === 'undefined') return;
   const focusNow = (): boolean => {
-    const el = document.getElementById(id) as
-      | HTMLInputElement
-      | HTMLTextAreaElement
-      | null;
+    const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
     if (!el) return false;
     el.focus();
     if (selectAll && typeof el.select === 'function') {
@@ -87,8 +84,7 @@ function getFrontendActiveWorkCounts(): { streams: number; downloads: number } {
   const cudaDownloading = useSettingsStore.getState().cudaDownloadProgress !== null ? 1 : 0;
   return {
     streams: streams + imageRuns,
-    downloads:
-      modelDownloads + voiceDownloads + sttDownloads + imageDownloads + cudaDownloading,
+    downloads: modelDownloads + voiceDownloads + sttDownloads + imageDownloads + cudaDownloading,
   };
 }
 
@@ -105,12 +101,10 @@ export function AppShell() {
   const artifactOpen = useArtifactStore((s) => s.open);
   const plain = useSettingsStore((s) => s.theme === 'plain');
   const pile = useSettingsStore((s) => s.materials.pile);
-  const hardware = useSettingsStore((s) => s.hardware);
+  const settingsHydrated = useSettingsStore((s) => s.settingsHydrated);
   const autoLoadLastModel = useSettingsStore((s) => s.autoLoadLastModel);
-  const lastLoadedModelProfileId = useSettingsStore(
-    (s) => s.lastLoadedModelProfileId,
-  );
-  const profilesCount = useModelStore((s) => s.profiles.length);
+  const lastLoadedModelProfileId = useSettingsStore((s) => s.lastLoadedModelProfileId);
+  const modelStoreHydrated = useModelStore((s) => s.hydrated);
 
   const hasMessages = activeMessages.length > 0;
   const autoLoadAttemptedRef = useRef(false);
@@ -123,13 +117,20 @@ export function AppShell() {
     void useAssistantStore.getState().hydrate();
   }, []);
 
-  // Trigger saved model auto-load once after hydration completes
+  // Trigger saved model auto-load once after both settings and model store hydration complete
   useEffect(() => {
     if (autoLoadAttemptedRef.current) return;
-    if (!hardware || !autoLoadLastModel || !lastLoadedModelProfileId) return;
+    if (
+      !settingsHydrated ||
+      !modelStoreHydrated ||
+      !autoLoadLastModel ||
+      !lastLoadedModelProfileId
+    ) {
+      return;
+    }
     autoLoadAttemptedRef.current = true;
     void useModelStore.getState().autoLoadSavedModel();
-  }, [hardware, autoLoadLastModel, lastLoadedModelProfileId, profilesCount]);
+  }, [settingsHydrated, modelStoreHydrated, autoLoadLastModel, lastLoadedModelProfileId]);
 
   // Guard against accidentally closing window while streams or multi-GB downloads are active
   useEffect(() => {
@@ -184,16 +185,12 @@ export function AppShell() {
             const parts: string[] = [];
             if (totalDownloads > 0) {
               parts.push(
-                isEn
-                  ? `${totalDownloads} active download(s)`
-                  : `${totalDownloads} دانلود فعال`,
+                isEn ? `${totalDownloads} active download(s)` : `${totalDownloads} دانلود فعال`,
               );
             }
             if (totalStreams > 0) {
               parts.push(
-                isEn
-                  ? `${totalStreams} running response(s)`
-                  : `${totalStreams} پاسخ در حال نگارش`,
+                isEn ? `${totalStreams} running response(s)` : `${totalStreams} پاسخ در حال نگارش`,
               );
             }
 

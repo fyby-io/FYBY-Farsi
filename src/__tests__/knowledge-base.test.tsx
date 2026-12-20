@@ -16,7 +16,8 @@ describe('Zero-Embedding Local Knowledge Base (Phase 3)', () => {
   let root: Root | null = null;
 
   beforeEach(() => {
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
     container = document.createElement('div');
     document.body.appendChild(container);
 
@@ -90,9 +91,9 @@ describe('Zero-Embedding Local Knowledge Base (Phase 3)', () => {
     await act(async () => {
       await useKnowledgeStore.getState().createCollection('پایان‌نامه ارشد');
     });
-    expect(
-      useKnowledgeStore.getState().collections.some((c) => c.name === 'پایان‌نامه ارشد'),
-    ).toBe(true);
+    expect(useKnowledgeStore.getState().collections.some((c) => c.name === 'پایان‌نامه ارشد')).toBe(
+      true,
+    );
 
     // Run Persian instant search
     await act(async () => {

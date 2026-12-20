@@ -51,7 +51,9 @@ pub async fn save_mcp_server(
 ) -> Result<McpServerConfig, AppError> {
     let name = request.name.trim();
     if name.is_empty() {
-        return Err(AppError::InvalidInput("نام سرور MCP نمی‌تواند خالی باشد.".into()));
+        return Err(AppError::InvalidInput(
+            "نام سرور MCP نمی‌تواند خالی باشد.".into(),
+        ));
     }
     if request.transport != "stdio" && request.transport != "http" {
         return Err(AppError::InvalidInput(
@@ -66,10 +68,16 @@ pub async fn save_mcp_server(
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         name: name.to_string(),
         transport: request.transport,
-        command: request.command.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        command: request
+            .command
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         args: request.args,
         env: request.env,
-        url: request.url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        url: request
+            .url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         headers: request.headers,
         enabled: request.enabled,
         auto_approve_read_only: request.auto_approve_read_only,

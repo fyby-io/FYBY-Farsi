@@ -47,8 +47,7 @@ function clampSpeed(rate: number): number {
 }
 
 function computeRelativeRate(targetSpeed: number, synthesizedSpeed: number): number {
-  const synth =
-    Number.isFinite(synthesizedSpeed) && synthesizedSpeed > 0 ? synthesizedSpeed : 1.0;
+  const synth = Number.isFinite(synthesizedSpeed) && synthesizedSpeed > 0 ? synthesizedSpeed : 1.0;
   const ratio = targetSpeed / synth;
   return Math.max(0.5, Math.min(2.0, Math.round(ratio * 1000) / 1000));
 }

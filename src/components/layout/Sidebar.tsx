@@ -1,20 +1,20 @@
-import { memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { wrapDialogFocus } from '@/components/dialogs/wrapDialogFocus';
-import {
-  PackArtwork,
-  PackUiIcon,
-  type UiIconName,
-} from '@/components/icons/PersianIcons';
+import { PackArtwork, PackUiIcon, type UiIconName } from '@/components/icons/PersianIcons';
 import { MetalRule } from '@/components/materials/MetalRule';
 import { TrayInlay, TraySurface } from '@/components/materials/TraySurface';
 import { WoolSurface } from '@/components/materials/WoolSurface';
 import { getDict } from '@/lib/i18n';
-import {
-  type DateGroupKey,
-  getDateGroupKey,
-  getDateGroupLabel,
-} from '@/lib/jalali';
+import { type DateGroupKey, getDateGroupKey, getDateGroupLabel } from '@/lib/jalali';
 import { formatDigits, normalizePersianInput } from '@/lib/persian';
 import { isImeComposing } from '@/lib/shortcuts';
 import { extractErrorPayload } from '@/lib/tauri';
@@ -22,32 +22,22 @@ import type { Conversation, SearchHit } from '@/lib/types';
 import { useChatStore } from '@/stores/chatStore';
 import { useImageGenStore } from '@/stores/imageGenStore';
 import { useModelStore } from '@/stores/modelStore';
+import { notify } from '@/stores/notificationStore';
 import { type ActiveModal, useSettingsStore } from '@/stores/settingsStore';
-import {
-  selectIsConversationStreaming,
-  useStreamStore,
-} from '@/stores/streamStore';
+import { selectIsConversationStreaming, useStreamStore } from '@/stores/streamStore';
 import { useTtsStore } from '@/stores/ttsStore';
 
 import './Sidebar.css';
 import './sidebar-motion.css';
 
-const GROUP_ORDER: DateGroupKey[] = [
-  'today',
-  'yesterday',
-  'last7Days',
-  'last30Days',
-  'older',
-];
+const GROUP_ORDER: DateGroupKey[] = ['today', 'yesterday', 'last7Days', 'last30Days', 'older'];
 
 function highlightSnippetMatches(snippet: string, query: string): ReactNode {
   const normQuery = normalizePersianInput(query).trim().toLowerCase();
   if (!normQuery || !snippet) return snippet;
 
   const normSnippet = normalizePersianInput(snippet).toLowerCase();
-  const terms = Array.from(
-    new Set(normQuery.split(/\s+/).filter((t) => t.length > 0)),
-  );
+  const terms = Array.from(new Set(normQuery.split(/\s+/).filter((t) => t.length > 0)));
   if (terms.length === 0) return snippet;
 
   // Find non-overlapping match spans in the Persian-normalized string (1:1 code-unit mapping)
@@ -76,13 +66,13 @@ function highlightSnippetMatches(snippet: string, query: string): ReactNode {
 
   const nodes: ReactNode[] = [];
   let cursor = 0;
-  merged.forEach(([start, end], i) => {
+  merged.forEach(([start, end]) => {
     if (start > cursor) {
       nodes.push(snippet.slice(cursor, start));
     }
     nodes.push(
       <mark
-        key={`m-${i}`}
+        key={`m-${start}-${end}`}
         className="rounded-sm bg-gold-glow px-0.5 font-semibold text-gold-bright"
       >
         {snippet.slice(start, end)}
@@ -103,17 +93,10 @@ const ConversationStreamingBadge = memo(function ConversationStreamingBadge({
   conversationId: string;
   streamingTitle: string;
 }) {
-  const isStreaming = useStreamStore(
-    selectIsConversationStreaming(conversationId),
-  );
+  const isStreaming = useStreamStore(selectIsConversationStreaming(conversationId));
   if (!isStreaming) return null;
   return (
-    <span
-      className="rail-stream"
-      role="status"
-      aria-label={streamingTitle}
-      title={streamingTitle}
-    >
+    <span className="rail-stream" role="status" aria-label={streamingTitle} title={streamingTitle}>
       <PackUiIcon name="streaming" size={14} />
     </span>
   );
@@ -128,7 +111,6 @@ export function Sidebar() {
   const activeModal = useSettingsStore((s) => s.activeModal);
   const confirmBeforeDelete = useSettingsStore((s) => s.confirmBeforeDelete);
   const setActiveModal = useSettingsStore((s) => s.setActiveModal);
-  const pushToast = useSettingsStore((s) => s.pushToast);
   const requestConfirm = useSettingsStore((s) => s.requestConfirm);
 
   const conversations = useChatStore((s) => s.conversations);
@@ -139,13 +121,9 @@ export function Sidebar() {
   const selectSearchHit = useChatStore((s) => s.selectSearchHit);
   const renameConversation = useChatStore((s) => s.renameConversation);
   const togglePinConversation = useChatStore((s) => s.togglePinConversation);
-  const toggleArchiveConversation = useChatStore(
-    (s) => s.toggleArchiveConversation,
-  );
+  const toggleArchiveConversation = useChatStore((s) => s.toggleArchiveConversation);
   const setShowArchived = useChatStore((s) => s.setShowArchived);
-  const exportConversationMarkdown = useChatStore(
-    (s) => s.exportConversationMarkdown,
-  );
+  const exportConversationMarkdown = useChatStore((s) => s.exportConversationMarkdown);
   const deleteConversation = useChatStore((s) => s.deleteConversation);
   const softDeleteConversation = useChatStore((s) => s.softDeleteConversation);
   const searchQuery = useChatStore((s) => s.searchQuery);
@@ -169,6 +147,9 @@ export function Sidebar() {
   const searchRef = useRef<HTMLInputElement>(null);
   const backdropPressed = useRef(false);
   const renameTrigger = useRef<string | null>(null);
+  const renameInputRef = useCallback((el: HTMLInputElement | null) => {
+    el?.focus();
+  }, []);
 
   const fa = locale === 'fa';
   const dict = getDict(locale);
@@ -238,8 +219,7 @@ export function Sidebar() {
     } else {
       const css = getComputedStyle(rail);
       const ongoing = railAnimation.current;
-      const interrupted =
-        ongoing && (ongoing.playState === 'running' || ongoing.pending);
+      const interrupted = ongoing && (ongoing.playState === 'running' || ongoing.pending);
       const sampled = {
         translate: css.translate,
         opacity: css.opacity,
@@ -265,23 +245,18 @@ export function Sidebar() {
       const to = sidebarOpen ? open : closed;
       const remaining = Math.min(
         1,
-        Math.abs(
-          parseFloat(to.marginInlineEnd) - parseFloat(from.marginInlineEnd),
-        ) / Math.max(1, distance),
+        Math.abs(parseFloat(to.marginInlineEnd) - parseFloat(from.marginInlineEnd)) /
+          Math.max(1, distance),
       );
       const motion = rail.animate([from, to], {
         duration: Math.max(40, (sidebarOpen ? 300 : 240) * Math.sqrt(remaining)),
-        easing: sidebarOpen
-          ? 'cubic-bezier(.19,.83,.23,1)'
-          : 'cubic-bezier(.42,0,.22,1)',
+        easing: sidebarOpen ? 'cubic-bezier(.19,.83,.23,1)' : 'cubic-bezier(.42,0,.22,1)',
         fill: 'both',
       });
       railAnimation.current = motion;
       pending = [motion];
     }
-    void Promise.allSettled(
-      pending.map((animation) => animation.finished),
-    ).then(() => {
+    void Promise.allSettled(pending.map((animation) => animation.finished)).then(() => {
       if (current) settle();
     });
     const reduce = () => {
@@ -298,9 +273,7 @@ export function Sidebar() {
 
   useLayoutEffect(() => {
     if (renamingId !== null || !renameTrigger.current) return;
-    document
-      .getElementById(renameTrigger.current)
-      ?.focus({ preventScroll: true });
+    document.getElementById(renameTrigger.current)?.focus({ preventScroll: true });
     renameTrigger.current = null;
   }, [renamingId]);
 
@@ -315,9 +288,7 @@ export function Sidebar() {
   }, [conversations]);
 
   const { pinnedConversations, groups } = useMemo(() => {
-    const visible = conversations.filter((c) =>
-      showArchived ? c.archived : !c.archived,
-    );
+    const visible = conversations.filter((c) => (showArchived ? c.archived : !c.archived));
     const pinned: Conversation[] = [];
     const buckets = new Map<DateGroupKey, Conversation[]>();
     const now = new Date();
@@ -346,7 +317,11 @@ export function Sidebar() {
   };
   const showError = (reason: unknown) => {
     const error = extractErrorPayload(reason);
-    pushToast(fa ? error.messageFa : error.message, 'error');
+    notify({
+      message: fa ? error.messageFa : error.message,
+      tone: 'error',
+      category: 'system',
+    });
   };
   const openChat = (id: string) => {
     closeDrawer();
@@ -448,7 +423,7 @@ export function Sidebar() {
             }}
           >
             <input
-              autoFocus
+              ref={renameInputRef}
               type="text"
               dir="auto"
               value={renameDraft}
@@ -508,12 +483,9 @@ export function Sidebar() {
               />
             </button>
             {conv.starredCount > 0 && (
-              <span
-                className="rail-stars"
-                title={dict.starredForSft}
-                aria-label={`${dict.starredForSft} · ${formatDigits(conv.starredCount, numerals)}`}
-              >
+              <span className="rail-stars" title={dict.starredForSft}>
                 <PackUiIcon name="favorite" size={13} />
+                <span className="sr-only">{dict.starredForSft}: </span>
                 {formatDigits(conv.starredCount, numerals)}
               </span>
             )}
@@ -588,8 +560,7 @@ export function Sidebar() {
     );
   };
 
-  const hasVisibleConversations =
-    pinnedConversations.length > 0 || groups.length > 0;
+  const hasVisibleConversations = pinnedConversations.length > 0 || groups.length > 0;
 
   const sidebar = (
     <aside
@@ -643,6 +614,7 @@ export function Sidebar() {
           <span>{dict.newChat}</span>
         </button>
 
+        {/* biome-ignore lint/a11y/useSemanticElements: keep div role="search" to avoid React/jsdom unrecognized <search> warning */}
         <div role="search" className="rail-search fine-stitch">
           <PackUiIcon name="search" size={22} />
           <input
@@ -664,11 +636,14 @@ export function Sidebar() {
             }}
           />
           {isSearching ? (
-            <span
-              aria-label={dict.searching}
-              title={dict.searching}
-              className="fb-stream-dot mx-1.5 h-2 w-2 shrink-0 rounded-full bg-gold-bright"
-            />
+            <>
+              <span
+                aria-hidden="true"
+                title={dict.searching}
+                className="fb-stream-dot mx-1.5 h-2 w-2 shrink-0 rounded-full bg-gold-bright"
+              />
+              <span className="sr-only">{dict.searching}</span>
+            </>
           ) : searchQuery ? (
             <button
               type="button"
@@ -768,10 +743,7 @@ export function Sidebar() {
                         onClick={() => openSearchHit(hit)}
                       >
                         <span dir="auto">
-                          {highlightSnippetMatches(
-                            hit.conversationTitle,
-                            searchQuery,
-                          )}
+                          {highlightSnippetMatches(hit.conversationTitle, searchQuery)}
                         </span>
                         <small dir="auto" className="bidi-auto">
                           {highlightSnippetMatches(hit.snippet, searchQuery)}
@@ -816,12 +788,8 @@ export function Sidebar() {
           )}
         </section>
 
-        {!plain &&
-          (tray === 'carpet' ? <MetalRule /> : <TrayInlay finish={tray} />)}
-        <nav
-          className="rail-tools"
-          aria-label={fa ? 'ابزارها و تنظیمات' : 'Tools and settings'}
-        >
+        {!plain && (tray === 'carpet' ? <MetalRule /> : <TrayInlay finish={tray} />)}
+        <nav className="rail-tools" aria-label={fa ? 'ابزارها و تنظیمات' : 'Tools and settings'}>
           {tools.map((tool) => (
             <button
               type="button"

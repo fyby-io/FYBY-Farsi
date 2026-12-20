@@ -30,7 +30,7 @@ const PREVIEW_COLLECTIONS: KnowledgeCollection[] = [
     id: PREVIEW_COLLECTION_ID,
     name: 'مستندات معماری فای بای',
     description: 'نمونه مجموعه آفلاین بدون امبدینگ (جستجوی فوری FTS5 BM25)',
-    sourceFolder: 'F:/Docs/FYBY-Architecture',
+    sourceFolder: '/docs/fyby-architecture',
     documentCount: 2,
     sectionCount: 4,
     totalChars: 1240,
@@ -47,7 +47,7 @@ const PREVIEW_DOCS: Record<string, PreviewDocEntry[]> = {
         collectionId: PREVIEW_COLLECTION_ID,
         fileName: 'architecture-fa.md',
         relativePath: 'docs/architecture-fa.md',
-        sourcePath: 'F:/Docs/FYBY-Architecture/docs/architecture-fa.md',
+        sourcePath: '/docs/fyby-architecture/docs/architecture-fa.md',
         fileKind: 'markdown',
         sizeBytes: 3420,
         charCount: 780,
@@ -79,7 +79,7 @@ const PREVIEW_DOCS: Record<string, PreviewDocEntry[]> = {
         collectionId: PREVIEW_COLLECTION_ID,
         fileName: 'kashan-guide.pdf',
         relativePath: 'guides/kashan-guide.pdf',
-        sourcePath: 'F:/Docs/FYBY-Architecture/guides/kashan-guide.pdf',
+        sourcePath: '/docs/fyby-architecture/guides/kashan-guide.pdf',
         fileKind: 'pdf',
         sizeBytes: 184_320,
         charCount: 460,
@@ -125,9 +125,7 @@ export function previewSearchKnowledge(
   const terms = q.split(/\s+/).filter((t) => t.length >= 2);
   if (terms.length === 0) return [];
 
-  const targetCollections = collectionId
-    ? [collectionId]
-    : Object.keys(previewDocsMap);
+  const targetCollections = collectionId ? [collectionId] : Object.keys(previewDocsMap);
   const hits: KnowledgeSearchHit[] = [];
 
   for (const cid of targetCollections) {
@@ -137,10 +135,7 @@ export function previewSearchKnowledge(
         const hay = normalizePreviewSearch(
           `${entry.doc.fileName} ${entry.doc.relativePath} ${sec.heading} ${sec.content}`,
         );
-        const score = terms.reduce(
-          (acc, term) => acc + (hay.includes(term) ? 1 : 0),
-          0,
-        );
+        const score = terms.reduce((acc, term) => acc + (hay.includes(term) ? 1 : 0), 0);
         if (score > 0) {
           hits.push({
             sectionId: sec.id,
@@ -151,9 +146,7 @@ export function previewSearchKnowledge(
             fileKind: entry.doc.fileKind,
             heading: sec.heading,
             excerpt:
-              sec.content.length > 180
-                ? `${sec.content.slice(0, 180).trimEnd()}…`
-                : sec.content,
+              sec.content.length > 180 ? `${sec.content.slice(0, 180).trimEnd()}…` : sec.content,
             ordinal: sec.ordinal,
             rank: -score,
           });
@@ -165,10 +158,7 @@ export function previewSearchKnowledge(
   return hits.sort((a, b) => a.rank - b.rank).slice(0, 20);
 }
 
-export function previewBuildCitations(
-  collectionId: string,
-  prompt: string,
-): KnowledgeCitation[] {
+export function previewBuildCitations(collectionId: string, prompt: string): KnowledgeCitation[] {
   const state = useKnowledgeStore.getState();
   const hits = previewSearchKnowledge(collectionId, prompt, state._previewDocs);
   if (hits.length > 0) {
@@ -257,7 +247,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => ({
       const nextSelected =
         currentSelected && collections.some((c) => c.id === currentSelected)
           ? currentSelected
-          : collections[0]?.id ?? null;
+          : (collections[0]?.id ?? null);
 
       set({
         collections,
@@ -397,8 +387,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => ({
         selectedCollectionId: nextSelected,
         documentsByCollection: nextDocs,
         _previewDocs: nextPreview,
-        searchCollectionFilter:
-          s.searchCollectionFilter === id ? null : s.searchCollectionFilter,
+        searchCollectionFilter: s.searchCollectionFilter === id ? null : s.searchCollectionFilter,
       };
     });
 
@@ -495,9 +484,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => ({
       set((s) => {
         const exists = s.collections.some((c) => c.id === summary.collection.id);
         const nextCols = exists
-          ? s.collections.map((c) =>
-              c.id === summary.collection.id ? summary.collection : c,
-            )
+          ? s.collections.map((c) => (c.id === summary.collection.id ? summary.collection : c))
           : [summary.collection, ...s.collections];
         return {
           importing: false,
@@ -528,9 +515,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => ({
     const isEn = useSettingsStore.getState().locale === 'en';
     if (!isTauriRuntime()) {
       notify({
-        message: isEn
-          ? 'Preview collection is already up to date.'
-          : 'مجموعه پیش‌نمایش به‌روز است.',
+        message: isEn ? 'Preview collection is already up to date.' : 'مجموعه پیش‌نمایش به‌روز است.',
         tone: 'info',
         category: 'system',
       });
@@ -602,15 +587,12 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => ({
 
   setSearchQuery: (query) => set({ searchQuery: query }),
 
-  setSearchCollectionFilter: (collectionId) =>
-    set({ searchCollectionFilter: collectionId }),
+  setSearchCollectionFilter: (collectionId) => set({ searchCollectionFilter: collectionId }),
 
   runSearch: async (queryOverride, collectionOverride) => {
     const query = (queryOverride ?? get().searchQuery).trim();
     const filterCol =
-      collectionOverride !== undefined
-        ? collectionOverride
-        : get().searchCollectionFilter;
+      collectionOverride !== undefined ? collectionOverride : get().searchCollectionFilter;
 
     if (!query) {
       set({ searchResults: [], searching: false });
@@ -638,9 +620,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => ({
     const isEn = useSettingsStore.getState().locale === 'en';
     const convId = useChatStore.getState().activeConversationId;
     await useChatStore.getState().setConversationKnowledgeCollection(convId, collectionId);
-    const col = collectionId
-      ? get().collections.find((c) => c.id === collectionId)
-      : null;
+    const col = collectionId ? get().collections.find((c) => c.id === collectionId) : null;
     notify({
       message: col
         ? isEn

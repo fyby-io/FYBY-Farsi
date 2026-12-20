@@ -14,12 +14,7 @@ import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTtsStore } from '@/stores/ttsStore';
 
-const starterArtwork: ArtworkIconName[] = [
-  'new-chat',
-  'models',
-  'search',
-  'favorite',
-];
+const starterArtwork: ArtworkIconName[] = ['new-chat', 'models', 'search', 'favorite'];
 
 export function WelcomeScreen() {
   const plain = useSettingsStore((s) => s.theme === 'plain');
@@ -128,11 +123,7 @@ export function WelcomeScreen() {
                 onClick={() => setActiveModal('voices')}
                 title={dict.persianVoice}
               >
-                {hasInstalledVoice ? (
-                  <CheckIcon size={14} />
-                ) : (
-                  <NeyWaveIcon size={18} />
-                )}
+                {hasInstalledVoice ? <CheckIcon size={14} /> : <NeyWaveIcon size={18} />}
                 <span>{fa ? 'گفتار فارسی' : 'Persian voice'}</span>
               </button>
             </div>
@@ -147,11 +138,7 @@ export function WelcomeScreen() {
                 title={item.prompt}
                 onClick={() => void sendMessage(item.prompt)}
               >
-                <PackArtwork
-                  name={starterArtwork[index]}
-                  size={48}
-                  rounded="md"
-                />
+                <PackArtwork name={starterArtwork[index]} size={48} rounded="md" />
                 <span className="starter-copy">
                   <strong>{item.title}</strong>
                   <span dir="auto">{item.prompt}</span>

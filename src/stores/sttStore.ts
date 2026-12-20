@@ -2,11 +2,7 @@ import { create } from 'zustand';
 
 import { type ActiveMicRecorder, startMicWavRecorder } from '@/lib/audioRecorder';
 import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
-import type {
-  DownloadProgressEvent,
-  SttModelSpec,
-  SttRuntimeStatus,
-} from '@/lib/types';
+import type { DownloadProgressEvent, SttModelSpec, SttRuntimeStatus } from '@/lib/types';
 import { notify } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
@@ -43,8 +39,7 @@ const PREVIEW_STT_STATUS: SttRuntimeStatus = {
       downloadUrl: '',
       approxSizeBytes: 539_212_467,
       persianQuality: 4,
-      descriptionFa:
-        'دقت بسیار خوب روی فارسی و انگلیسی با پایداری عالی روی پردازنده مرکزی (CPU).',
+      descriptionFa: 'دقت بسیار خوب روی فارسی و انگلیسی با پایداری عالی روی پردازنده مرکزی (CPU).',
       descriptionEn:
         'Balanced Persian and English transcription quality with steady CPU performance.',
       recommended: false,
@@ -59,8 +54,7 @@ const PREVIEW_STT_STATUS: SttRuntimeStatus = {
       downloadUrl: '',
       approxSizeBytes: 190_085_487,
       persianQuality: 3,
-      descriptionFa:
-        'فوق‌العاده سبک و سریع برای لپ‌تاپ‌های کم‌حافظه یا تست سریع گفتار به متن آفلاین.',
+      descriptionFa: 'فوق‌العاده سبک و سریع برای لپ‌تاپ‌های کم‌حافظه یا تست سریع گفتار به متن آفلاین.',
       descriptionEn:
         'Ultra-lightweight model ideal for low-RAM laptops and instant offline CPU dictation.',
       recommended: false,
@@ -121,9 +115,7 @@ export const useSttStore = create<SttStore>((set, get) => ({
       const installed = status.models.find((m) => m.installed);
       set((s) => ({
         status,
-        selectedModelId: status.models.some(
-          (m) => m.id === s.selectedModelId && m.installed,
-        )
+        selectedModelId: status.models.some((m) => m.id === s.selectedModelId && m.installed)
           ? s.selectedModelId
           : (installed?.id ?? s.selectedModelId),
       }));

@@ -1,13 +1,9 @@
 import { useState } from 'react';
 import { CheckIcon, PackArtwork, PackUiIcon } from '@/components/icons/PersianIcons';
 import { MaterialPreview } from '@/components/materials/MaterialPreview';
-import { TraySurface } from '@/components/materials/TraySurface';
-import {
-  type MaterialSample,
-  type StudioMaterials,
-  getTrayFinishLabel,
-} from '@/lib/materials';
 import { MetalRule } from '@/components/materials/MetalRule';
+import { TraySurface } from '@/components/materials/TraySurface';
+import { getTrayFinishLabel, type MaterialSample, type StudioMaterials } from '@/lib/materials';
 import { THEME_NAMES } from '@/lib/themes';
 import { useSettingsStore } from '@/stores/settingsStore';
 
@@ -15,10 +11,13 @@ import './material-studio.css';
 
 type MaterialGroup = {
   [K in keyof StudioMaterials]: {
-    key: K; fa: string; en: string;
-    hintFa?: string; hintEn?: string;
+    key: K;
+    fa: string;
+    en: string;
+    hintFa?: string;
+    hintEn?: string;
     choices: ReadonlyArray<{ value: StudioMaterials[K]; fa: string; en: string }>;
-  }
+  };
 }[keyof StudioMaterials];
 
 const GROUPS = [
@@ -35,24 +34,44 @@ const GROUPS = [
       { value: 'black-chrome', fa: 'کروم سیاه', en: 'Black chrome' },
     ],
   },
-  { key: 'pile', fa: 'پرز فرش', en: 'Carpet pile', choices: [
-    { value: 'woven', fa: 'پشم طبیعی', en: 'Natural wool' },
-    { value: 'silk', fa: 'پشم با نور مایل', en: 'Wool in grazing light' },
-  ] },
-  { key: 'detail', fa: 'قاب نقش', en: 'Ornament mount', choices: [
-    { value: 'enamel', fa: 'نقش اصلی بی‌قاب', en: 'Unmounted ornament' },
-    { value: 'lacquer', fa: 'قاب فلزی تیره', en: 'Dark metal mount' },
-  ] },
-  { key: 'trim', fa: 'حاشیه و جداکننده', en: 'Trim and dividers', choices: [
-    { value: 'stitched', fa: 'نوار بافتهٔ برجسته', en: 'Raised braid' },
-    { value: 'plain', fa: 'کوک ریز', en: 'Fine stitch' },
-    { value: 'engraved', fa: 'حکاکی‌شده', en: 'Engraved' },
-  ] },
-  { key: 'control', fa: 'برجستگی دکمه‌ها', en: 'Control relief', choices: [
-    { value: 'plush', fa: 'لبهٔ پرزدار', en: 'Plush welt' },
-    { value: 'flat', fa: 'تخت', en: 'Flat' },
-    { value: 'mounted', fa: 'برجسته', en: 'Mounted' },
-  ] },
+  {
+    key: 'pile',
+    fa: 'پرز فرش',
+    en: 'Carpet pile',
+    choices: [
+      { value: 'woven', fa: 'پشم طبیعی', en: 'Natural wool' },
+      { value: 'silk', fa: 'پشم با نور مایل', en: 'Wool in grazing light' },
+    ],
+  },
+  {
+    key: 'detail',
+    fa: 'قاب نقش',
+    en: 'Ornament mount',
+    choices: [
+      { value: 'enamel', fa: 'نقش اصلی بی‌قاب', en: 'Unmounted ornament' },
+      { value: 'lacquer', fa: 'قاب فلزی تیره', en: 'Dark metal mount' },
+    ],
+  },
+  {
+    key: 'trim',
+    fa: 'حاشیه و جداکننده',
+    en: 'Trim and dividers',
+    choices: [
+      { value: 'stitched', fa: 'نوار بافتهٔ برجسته', en: 'Raised braid' },
+      { value: 'plain', fa: 'کوک ریز', en: 'Fine stitch' },
+      { value: 'engraved', fa: 'حکاکی‌شده', en: 'Engraved' },
+    ],
+  },
+  {
+    key: 'control',
+    fa: 'برجستگی دکمه‌ها',
+    en: 'Control relief',
+    choices: [
+      { value: 'plush', fa: 'لبهٔ پرزدار', en: 'Plush welt' },
+      { value: 'flat', fa: 'تخت', en: 'Flat' },
+      { value: 'mounted', fa: 'برجسته', en: 'Mounted' },
+    ],
+  },
 ] as const satisfies readonly MaterialGroup[];
 
 type CopyUndo = { target: MaterialSample; previous: StudioMaterials; applied: StudioMaterials };
@@ -95,7 +114,9 @@ export function MaterialStudio({ visible }: { visible: boolean }) {
     } else {
       setUndo({ target: other, previous: samples[other], applied: materials });
       replaceSample(other, materials);
-      setNotice(fa ? `نمونهٔ ${active} در ${other} کپی شد.` : `Copied sample ${active} to ${other}.`);
+      setNotice(
+        fa ? `نمونهٔ ${active} در ${other} کپی شد.` : `Copied sample ${active} to ${other}.`,
+      );
     }
   };
   const swap = () => {
@@ -106,14 +127,26 @@ export function MaterialStudio({ visible }: { visible: boolean }) {
   const displayed: readonly MaterialSample[] = comparing ? ['A', 'B'] : [active];
 
   return (
-    <section id="fyby-settings-tabs-panel" role="tabpanel" tabIndex={0} aria-labelledby="fyby-settings-tabs-materials"
-      className="material-studio" data-comparing={comparing}>
+    <section
+      id="fyby-settings-tabs-panel"
+      role="tabpanel"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable tabpanel needs keyboard focus for scrolling
+      tabIndex={0}
+      aria-labelledby="fyby-settings-tabs-materials"
+      className="material-studio"
+      data-comparing={comparing}
+    >
       <header className="material-studio-title">
         <div>
           <h3>{fa ? 'کارگاه متریال' : 'Material studio'}</h3>
-          <p>{fa ? 'تغییرات روی نمونهٔ فعال و گفت‌وگوی شما اعمال می‌شود.' : 'Edits apply to the active sample and your chat.'}</p>
+          <p>
+            {fa
+              ? 'تغییرات روی نمونهٔ فعال و گفت‌وگوی شما اعمال می‌شود.'
+              : 'Edits apply to the active sample and your chat.'}
+          </p>
         </div>
         <div className="material-studio-toolbar">
+          {/* biome-ignore lint/a11y/useSemanticElements: preserve div role="group" for .material-theme-switch flex layout across WebKit */}
           <div
             role="group"
             aria-label={fa ? 'پوستهٔ فرش برای پیش‌نمایش' : 'Carpet theme preview'}
@@ -132,18 +165,33 @@ export function MaterialStudio({ visible }: { visible: boolean }) {
               </button>
             ))}
           </div>
-          <div role="group" aria-label={fa ? 'نمونهٔ فعال' : 'Active sample'} className="material-samples">
+          {/* biome-ignore lint/a11y/useSemanticElements: preserve div role="group" for .material-samples flex layout across WebKit */}
+          <div
+            role="group"
+            aria-label={fa ? 'نمونهٔ فعال' : 'Active sample'}
+            className="material-samples"
+          >
             {(['A', 'B'] as const).map((sample) => (
-              <button key={sample} type="button" data-material-sample={sample}
+              <button
+                key={sample}
+                type="button"
+                data-material-sample={sample}
                 aria-label={fa ? `اعمال نمونهٔ ${sample}` : `Apply sample ${sample}`}
-                aria-pressed={active === sample} onClick={() => switchSample(sample)}>
+                aria-pressed={active === sample}
+                onClick={() => switchSample(sample)}
+              >
                 <bdi>{sample}</bdi>
               </button>
             ))}
           </div>
-          <button className="material-compare-toggle" type="button" data-material-compare
-            aria-controls="fyby-material-scenes" aria-pressed={comparing}
-            onClick={() => setComparing(!comparing)}>
+          <button
+            className="material-compare-toggle"
+            type="button"
+            data-material-compare
+            aria-controls="fyby-material-scenes"
+            aria-pressed={comparing}
+            onClick={() => setComparing(!comparing)}
+          >
             {fa ? 'مقایسهٔ A و B' : 'Compare A & B'}
           </button>
         </div>
@@ -154,31 +202,65 @@ export function MaterialStudio({ visible }: { visible: boolean }) {
             {displayed.map((sample) => (
               <figure key={sample} data-preview-sample={sample} data-applied={active === sample}>
                 <figcaption>
-                  <span>{fa ? 'نمونهٔ ' : 'Sample '}<bdi>{sample}</bdi></span>
-                  {active === sample ? <strong>{fa ? 'فعال' : 'In use'}</strong> :
-                    <button type="button" className="material-apply-preview" onClick={() => switchSample(sample)}>
+                  <span>
+                    {fa ? 'نمونهٔ ' : 'Sample '}
+                    <bdi>{sample}</bdi>
+                  </span>
+                  {active === sample ? (
+                    <strong>{fa ? 'فعال' : 'In use'}</strong>
+                  ) : (
+                    <button
+                      type="button"
+                      className="material-apply-preview"
+                      onClick={() => switchSample(sample)}
+                    >
                       {fa ? 'اعمال نمونه' : 'Apply sample'}
-                    </button>}
+                    </button>
+                  )}
                   <span className="sr-only">
                     {GROUPS.map((group) => {
-                      const choice = group.choices.find((option) => option.value === samples[sample][group.key]);
+                      const choice = group.choices.find(
+                        (option) => option.value === samples[sample][group.key],
+                      );
                       return choice ? choiceLabel(group.key, choice as never) : '';
                     }).join(fa ? '، ' : ', ')}
                   </span>
                 </figcaption>
-                <div className="material-studio-scene"><MaterialPreview materials={samples[sample]} /></div>
+                <div className="material-studio-scene">
+                  <MaterialPreview materials={samples[sample]} />
+                </div>
               </figure>
             ))}
           </div>
           <div className="material-transfer">
-            <button type="button" data-material-copy disabled={identical && !canUndo} onClick={copy}>
-              {canUndo ? (fa ? 'واگردانی کپی' : 'Undo copy') : <>{fa ? 'کپی ' : 'Copy '}<bdi>{active}</bdi>{fa ? ' در ' : ' to '}<bdi>{other}</bdi></>}
+            <button
+              type="button"
+              data-material-copy
+              disabled={identical && !canUndo}
+              onClick={copy}
+            >
+              {canUndo ? (
+                fa ? (
+                  'واگردانی کپی'
+                ) : (
+                  'Undo copy'
+                )
+              ) : (
+                <>
+                  {fa ? 'کپی ' : 'Copy '}
+                  <bdi>{active}</bdi>
+                  {fa ? ' در ' : ' to '}
+                  <bdi>{other}</bdi>
+                </>
+              )}
             </button>
             <button type="button" data-material-swap disabled={identical} onClick={swap}>
               {fa ? 'جابه‌جایی A و B' : 'Swap A & B'}
             </button>
           </div>
-          <span className="sr-only" role="status">{notice}</span>
+          <span className="sr-only" role="status">
+            {notice}
+          </span>
         </div>
         <div className="material-studio-controls">
           {GROUPS.map((group) => (
@@ -190,20 +272,44 @@ export function MaterialStudio({ visible }: { visible: boolean }) {
               <div className="material-studio-options" data-material-axis={group.key}>
                 {group.choices.map((choice) => (
                   <label key={choice.value}>
-                    <input type="radio" name={`material-${group.key}`} value={choice.value}
-                      checked={materials[group.key] === choice.value} onChange={() => apply({ [group.key]: choice.value })} />
-                    <span className="material-swatch" data-swatch={choice.value}
+                    <input
+                      type="radio"
+                      name={`material-${group.key}`}
+                      value={choice.value}
+                      checked={materials[group.key] === choice.value}
+                      onChange={() => apply({ [group.key]: choice.value })}
+                    />
+                    <span
+                      className="material-swatch"
+                      data-swatch={choice.value}
                       data-pile={choice.value === 'carpet' ? materials.pile : undefined}
                       data-detail-finish={group.key === 'detail' ? choice.value : undefined}
                       data-trim-finish={group.key === 'trim' ? choice.value : undefined}
-                      data-control-finish={group.key === 'control' ? choice.value : undefined} aria-hidden="true">
-                      {group.key === 'tray' && choice.value !== 'carpet' && <TraySurface finish={choice.value as StudioMaterials['tray']} live={false} />}
-                      {group.key === 'detail' && <PackArtwork name="settings" packId={packId} size={42} framed />}
+                      data-control-finish={group.key === 'control' ? choice.value : undefined}
+                      aria-hidden="true"
+                    >
+                      {group.key === 'tray' && choice.value !== 'carpet' && (
+                        <TraySurface
+                          finish={choice.value as StudioMaterials['tray']}
+                          live={false}
+                        />
+                      )}
+                      {group.key === 'detail' && (
+                        <PackArtwork name="settings" packId={packId} size={42} framed />
+                      )}
                       {group.key === 'trim' && <MetalRule />}
-                      {group.key === 'control' && <span className="material-control preview-control"><PackUiIcon name="voice" packId={packId} size={32} /></span>}
+                      {group.key === 'control' && (
+                        <span className="material-control preview-control">
+                          <PackUiIcon name="voice" packId={packId} size={32} />
+                        </span>
+                      )}
                     </span>
-                    <span className="material-option-name">{choiceLabel(group.key, choice as never)}</span>
-                    <span className="material-selected" aria-hidden="true"><CheckIcon size={14} /></span>
+                    <span className="material-option-name">
+                      {choiceLabel(group.key, choice as never)}
+                    </span>
+                    <span className="material-selected" aria-hidden="true">
+                      <CheckIcon size={14} />
+                    </span>
                   </label>
                 ))}
               </div>

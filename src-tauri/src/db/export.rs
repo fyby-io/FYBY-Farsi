@@ -95,7 +95,11 @@ pub fn export_curated_jsonl(
             .system_prompt_override
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .or_else(|| req.default_system_prompt.clone().filter(|s| !s.trim().is_empty()));
+            .or_else(|| {
+                req.default_system_prompt
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+            });
 
         let line_value = match req.format {
             DatasetFormat::ShareGpt => {
@@ -153,14 +157,33 @@ mod tests {
     #[test]
     fn exports_starred_conversations_to_sharegpt_and_chatml_jsonl() {
         let db = Database::open_in_memory().unwrap();
-        let c1 = db.create_conversation(Some("شعر فارسی".into()), None, None).unwrap();
-        let u1 = db.insert_message(&c1.id, None, "user", "یک بیت از حافظ بنویس", None, 6, 0.0).unwrap();
-        let a1 = db.insert_message(&c1.id, Some(&u1.id), "assistant", "شب تاریک و بیم موج و گردابی چنین هایل", None, 10, 30.0).unwrap();
+        let c1 = db
+            .create_conversation(Some("شعر فارسی".into()), None, None)
+            .unwrap();
+        let u1 = db
+            .insert_message(&c1.id, None, "user", "یک بیت از حافظ بنویس", None, 6, 0.0)
+            .unwrap();
+        let a1 = db
+            .insert_message(
+                &c1.id,
+                Some(&u1.id),
+                "assistant",
+                "شب تاریک و بیم موج و گردابی چنین هایل",
+                None,
+                10,
+                30.0,
+            )
+            .unwrap();
         db.toggle_star_message(&a1.id, true).unwrap();
 
-        let c2 = db.create_conversation(Some("بدون ستاره".into()), None, None).unwrap();
-        let u2 = db.insert_message(&c2.id, None, "user", "سلام", None, 1, 0.0).unwrap();
-        db.insert_message(&c2.id, Some(&u2.id), "assistant", "درود", None, 1, 10.0).unwrap();
+        let c2 = db
+            .create_conversation(Some("بدون ستاره".into()), None, None)
+            .unwrap();
+        let u2 = db
+            .insert_message(&c2.id, None, "user", "سلام", None, 1, 0.0)
+            .unwrap();
+        db.insert_message(&c2.id, Some(&u2.id), "assistant", "درود", None, 1, 10.0)
+            .unwrap();
 
         let tmp = tempfile::tempdir().unwrap();
         let sharegpt_path = tmp.path().join("sft_sharegpt.jsonl");

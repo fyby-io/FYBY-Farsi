@@ -4,10 +4,14 @@ import geometry from '@/styles/geometry.css?raw';
 
 it('uses shared radius, type and color tokens in app components', () => {
   const styles = import.meta.glob<string>(['../components/**/*.css', '../styles/theme.css'], {
-    eager: true, query: '?raw', import: 'default',
+    eager: true,
+    query: '?raw',
+    import: 'default',
   });
   const components = import.meta.glob<string>('../components/**/*.tsx', {
-    eager: true, query: '?raw', import: 'default',
+    eager: true,
+    query: '?raw',
+    import: 'default',
   });
   for (const [file, css] of Object.entries(styles)) {
     for (const [, value] of css.matchAll(/\bborder(?:-[\w-]+)?-radius:\s*([^;}]+)/g)) {
