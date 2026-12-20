@@ -390,13 +390,9 @@ fn is_likely_inline_math(chars: &[char], start: usize, end: usize) -> bool {
         }
     }
     // Contains Persian/Arabic prose words inside `$...$` -> almost certainly spanned currency amounts
-    if chars[start..end]
+    !chars[start..end]
         .iter()
         .any(|&c| ('\u{0600}'..='\u{06FF}').contains(&c))
-    {
-        return false;
-    }
-    true
 }
 
 fn replace_word_abbrev(input: &str, abbrev: &str, replacement: &str) -> String {
