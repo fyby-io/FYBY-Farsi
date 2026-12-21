@@ -13,7 +13,7 @@ Thank you for your interest in contributing to **FYBY Farsi**! Community bug rep
 - **Node.js** 22+ and **pnpm** 10+
 - **Rust** 1.83+ (`rustup`) with the `rustfmt` and `clippy` components (`rustup component add rustfmt clippy`)
 - **Windows:** Visual Studio C++ Build Tools (MSVC) + Microsoft Edge WebView2 Runtime
-- **macOS:** macOS 11.3+ + Xcode Command Line Tools (`xcode-select --install`) + `cmake` (for native `arm64` Piper builds) + `brew install whisper-cpp` (optional, for bundled STT)
+- **macOS:** macOS 11.3+ + Xcode Command Line Tools (`xcode-select --install`) + `cmake` (for native `arm64` Piper & `whisper-cli` builds)
 
 ### Getting Started
 
@@ -41,6 +41,7 @@ pnpm check                              # Biome lint, format & import order
 pnpm typecheck
 pnpm test
 node scripts/test-sidecars-lock.mjs     # Sidecar SHA-256 lock integrity
+node scripts/check-version-parity.mjs   # Manifest & README version parity
 pnpm build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

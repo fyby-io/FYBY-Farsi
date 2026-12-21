@@ -20,4 +20,4 @@
 - [ ] Tested in both **Farsi (RTL)** and **English (LTR)** (for UI changes)
 
 ## License & Brand Confirmation
-- [ ] I confirm my contribution complies with [`LICENSE`](LICENSE) (Non-Commercial & Brand-Protected License) and does not misuse FYBY brand assets.
+- [ ] I confirm my contribution complies with [`LICENSE`](https://github.com/fyby-io/FYBY-Farsi/blob/main/LICENSE) (Non-Commercial & Brand-Protected License) and does not misuse FYBY brand assets.

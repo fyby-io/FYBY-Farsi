@@ -1,20 +1,30 @@
 name: FYBY CI & Installers (Windows .exe + macOS .dmg)
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-frontend-and-rust:
     name: Test Frontend & Rust Core
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux Tauri dev libraries
         run: |
@@ -30,8 +40,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Install frontend dependencies & test
@@ -41,23 +52,28 @@ jobs:
           pnpm typecheck
           pnpm test
           node scripts/test-sidecars-lock.mjs
+          node scripts/test-version-parity.mjs
+          node scripts/check-version-parity.mjs
           pnpm build
 
       - name: Check Rust formatting & lints
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Run Rust backend tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
   build-windows-installer:
     name: Build Windows x64 (.exe NSIS)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     needs: test-frontend-and-rust
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         with:
@@ -68,7 +84,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -78,7 +96,7 @@ jobs:
         run: .\scripts\fetch-sidecars.ps1
 
       - name: Run Rust tests on Windows
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri v2 Windows one-file NSIS installer (.exe)
         run: pnpm tauri build --bundles nsis
@@ -91,9 +109,10 @@ jobs:
 
   build-macos-installer:
     name: Build macOS ${{ matrix.arch }} (.dmg)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     needs: test-frontend-and-rust
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +125,8 @@ jobs:
             runner: macos-15-intel
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         with:
@@ -116,8 +137,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
 
       - name: Ensure Rust target is installed
@@ -126,16 +148,12 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install whisper-cpp via Homebrew for bundled macOS arm64 STT
-        if: matrix.arch == 'arm64'
-        run: brew install whisper-cpp
-
       - name: Fetch macOS (${{ matrix.arch }}) llama-server, Piper TTS, whisper-cli STT & sd-cli sidecars
         run: bash ./scripts/fetch-sidecars.sh --arch ${{ matrix.arch }}
 
       - name: Run Rust tests on native macOS arm64
         if: matrix.arch == 'arm64'
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri v2 macOS one-file DMG installer (.dmg)
         run: pnpm tauri build --bundles dmg --target ${{ matrix.target }}
@@ -150,7 +168,7 @@ jobs:
           hdiutil verify "${images[0]}"
           mount=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${images[0]}"
-          trap 'hdiutil detach "$mount"' EXIT
+          trap 'hdiutil detach "$mount" || hdiutil detach -force "$mount" || true' EXIT
           app="$mount/FYBY.app/Contents"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Info.plist")
@@ -169,6 +187,21 @@ jobs:
               DYLD_LIBRARY_PATH="$(dirname "$tool")" "$tool" --help
             done
           fi
+          macho_targets=("$app/MacOS/$executable" "$bin/llama-server" "$bin/piper")
+          if [[ "$(uname -m)" == arm64 ]]; then
+            macho_targets+=("$bin/sd/sd-cli" "$bin/whisper/whisper-cli")
+          fi
+          while IFS= read -r -d '' dylib; do
+            macho_targets+=("$dylib")
+          done < <(find "$bin" -type f -name '*.dylib' -print0)
+          for binary in "${macho_targets[@]}"; do
+            leaked=$(otool -L "$binary" | tail -n +2 | grep -E '(/opt/homebrew|/usr/local/)' || true)
+            if [[ -n "$leaked" ]]; then
+              echo "Error: Mach-O binary '$binary' leaks non-bundled dylib dependency:" >&2
+              echo "$leaked" >&2
+              exit 1
+            fi
+          done
           shasum -a 256 "${images[0]}"
 
       - uses: actions/upload-artifact@v7

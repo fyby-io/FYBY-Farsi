@@ -17,7 +17,7 @@
     <img alt="Latest Release" src="https://img.shields.io/github/v/release/fyby-io/FYBY-Farsi?sort=semver&label=Release&color=8E1928&labelColor=2B1B1D&style=for-the-badge" />
   </a>
   <a href="https://github.com/fyby-io/FYBY-Farsi/actions/workflows/windows-build.yml">
-    <img alt="CI & Installers" src="https://img.shields.io/github/actions/workflow/status/fyby-io/FYBY-Farsi/windows-build.yml?label=Build%20%26%20Tests&labelColor=2B1B1D&style=for-the-badge" />
+    <img alt="CI & Installers" src="https://img.shields.io/github/actions/workflow/status/fyby-io/FYBY-Farsi/windows-build.yml?branch=main&label=Build%20%26%20Tests&labelColor=2B1B1D&style=for-the-badge" />
   </a>
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20macOS%20arm64%20%26%20x64-1C6A75?style=for-the-badge&labelColor=2B1B1D" />
   <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Tauri%20v2%20%C2%B7%20Rust%20%C2%B7%20React%2019-5A2328?style=for-the-badge&labelColor=2B1B1D" />
@@ -49,24 +49,24 @@ Click your platform below to download the latest one-file installer directly fro
   <table>
     <tr>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
           <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="96" height="96" alt="Download FYBY Farsi for Windows" />
         </a>
       </td>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Apple Silicon" />
         </a>
       </td>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Intel" />
         </a>
       </td>
     </tr>
     <tr>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
           <strong>Windows (x64)</strong>
         </a><br />
         <sub>Windows 10 / 11 · NSIS Installer</sub><br />
@@ -74,7 +74,7 @@ Click your platform below to download the latest one-file installer directly fro
         <sub>Vulkan · CPU · Optional CUDA 12.4</sub>
       </td>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <strong>macOS (Apple Silicon)</strong>
         </a><br />
         <sub>macOS 11.3+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
@@ -82,7 +82,7 @@ Click your platform below to download the latest one-file installer directly fro
         <sub>Native Metal · Piper · Whisper · SD</sub>
       </td>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/latest/download/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <strong>macOS (Intel)</strong>
         </a><br />
         <sub>macOS 11.3+ · Intel (x86_64)</sub><br />
@@ -144,7 +144,7 @@ Every native binary is isolated in its own directory under `Contents/Resources/b
 | --- | --- | --- | --- | --- | --- | --- |
 | **`llama-server`** | Local LLM + Vision (`mmproj`) | `llama.cpp b12867` | `bin/` | Vulkan + CPU *(CUDA 12.4 pack on-demand)* | Native Metal + CPU | Metal + CPU |
 | **`sd-cli`** | Offline Image Studio (`Z-Image-Turbo`) | `stable-diffusion.cpp master-1163-0915ceb` | `bin/sd/` | Vulkan + CPU | Native Metal + CPU | Local override (`backends/sd/`) |
-| **`whisper-cli`** | Offline Persian & Bilingual STT | `whisper.cpp b5907` | `bin/whisper/` | x64 CPU | Native `arm64` (Homebrew `whisper-cpp`) | Local override (`backends/whisper/`) |
+| **`whisper-cli`** | Offline Persian & Bilingual STT | `whisper.cpp b5907` (Win) / `v1.9.6` (macOS) | `bin/whisper/` | x64 CPU | Native `arm64` static + Metal (`whisper.cpp v1.9.6`) | Local override (`backends/whisper/`) |
 | **`piper`** | CPU-Only Persian ONNX TTS | `piper 2023.11.14-2` / `piper1-gpl a95d40d` | `bin/` + `espeak-ng-data/` | x64 CPU (`onnxruntime.dll`) | Native `arm64` (`piper1-gpl` + ORT `1.22.0`) | x64 CPU (`piper-phonemize 2023.11.14-4`) |
 
 ### Curated Farsi Starter Model Catalog
@@ -352,7 +352,7 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 - **Node.js** 22+ and **pnpm** 10+
 - **Rust** 1.83+ (`rustup` with the `rustfmt` &amp; `clippy` components)
 - **Windows:** Visual Studio C++ Build Tools (MSVC) &amp; Microsoft Edge WebView2 Runtime
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`), macOS 11.3+, `cmake` (for native `arm64` Piper build), and optionally `brew install whisper-cpp`
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`), macOS 11.3+, and `cmake` (for native `arm64` Piper & `whisper-cli` builds)
 
 ### Commands
 
@@ -364,7 +364,7 @@ cd FYBY-Farsi
 # 2. Install frontend dependencies (also installs Lefthook pre-commit hooks: Biome, rustfmt, clippy)
 pnpm install
 
-# 3. Fetch runtime sidecars (llama.cpp b12867 + Piper ONNX + whisper-cli b5907 + sd-cli),
+# 3. Fetch runtime sidecars (llama.cpp b12867 + Piper ONNX + whisper-cli b5907/v1.9.6 + sd-cli),
 #    each archive SHA-256-verified against scripts/sidecars.lock.json
 # Windows (PowerShell):
 .\scripts\fetch-sidecars.ps1
@@ -379,6 +379,7 @@ pnpm check                              # Biome lint, format & import order
 pnpm typecheck
 pnpm test
 node scripts/test-sidecars-lock.mjs     # Sidecar SHA-256 lock integrity
+node scripts/check-version-parity.mjs   # Manifest & README version parity
 pnpm build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

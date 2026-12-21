@@ -12,6 +12,11 @@
         "url": "https://github.com/OHF-Voice/piper1-gpl/archive/a95d40da48580e4052988dd1cdc87e6873ec6c8c.tar.gz",
         "sha256": "feba82cd2f48d60eddc7f0030f8f71fab0c1d720e3311179b4d0e7882d11fb07"
       },
+      "whisper": {
+        "release": "v1.9.6",
+        "url": "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz",
+        "sha256": "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445"
+      },
       "sd": {
         "release": "master-1163-0915ceb",
         "commit": "0915ceb",

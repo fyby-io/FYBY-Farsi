@@ -7,7 +7,9 @@
 #        mislabels x86_64 binaries.
 #      - x64: fetched from rhasspy/piper 2023.11.14-2 and supplemented with missing
 #        runtime .dylib files from rhasspy/piper-phonemize 2023.11.14-4.
-#   3. whisper.cpp macOS Speech-to-Text binary into isolated bin/whisper/ (from Homebrew whisper-cpp when arch matches)
+#   3. whisper.cpp macOS arm64 Speech-to-Text binary into isolated bin/whisper/
+#      - arm64: built natively as a standalone static Metal-enabled binary from
+#        SHA-256-pinned ggml-org/whisper.cpp (zero Homebrew dylib dependencies).
 #   4. stable-diffusion.cpp macOS arm64 Metal image generator into isolated bin/sd/
 
 set -euo pipefail
@@ -26,6 +28,9 @@ PIPER_PHONEMIZE_OVERRIDDEN="false"
 PIPER1_GPL_COMMIT=""
 PIPER1_GPL_SHA256=""
 PIPER1_GPL_OVERRIDDEN="false"
+WHISPER_RELEASE=""
+WHISPER_SHA256=""
+WHISPER_OVERRIDDEN="false"
 SD_RELEASE=""
 SD_COMMIT=""
 SD_SHA256=""
@@ -51,12 +56,14 @@ Options:
   --piper-phonemize-sha256 <sha256>   Expected SHA-256 for rhasspy/piper-phonemize archive
   --piper1-gpl-commit <sha>           Override OHF-Voice/piper1-gpl commit for arm64 (requires --piper1-gpl-sha256 or --allow-unverified)
   --piper1-gpl-sha256 <sha256>        Expected SHA-256 for OHF-Voice/piper1-gpl archive
+  --whisper-release <tag>             Override ggml-org/whisper.cpp tag for arm64 (requires --whisper-sha256 or --allow-unverified)
+  --whisper-sha256 <sha256>           Expected SHA-256 for ggml-org/whisper.cpp source archive
   --sd-release <tag>                  Override stable-diffusion.cpp release tag (requires --sd-sha256 or --allow-unverified)
   --sd-commit <sha>                   Override stable-diffusion.cpp commit sha (requires --sd-sha256 or --allow-unverified)
   --sd-sha256 <sha256>                Expected SHA-256 for stable-diffusion.cpp archive
   --allow-unverified                  Allow unverified downloads for overridden versions (local testing only)
   --skip-image-engine                 Skip fetching stable-diffusion.cpp
-  --skip-whisper-engine               Skip bundling local Homebrew whisper-cli
+  --skip-whisper-engine               Skip building bundled macOS arm64 whisper-cli
   --dest-dir <path>                   Destination directory (default: src-tauri/resources/bin)
   -h, --help                          Show this help message
 EOF
@@ -106,6 +113,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --piper1-gpl-sha256)
       PIPER1_GPL_SHA256="${2:-}"
+      shift 2
+      ;;
+    --whisper-release)
+      WHISPER_RELEASE="${2:-}"
+      WHISPER_OVERRIDDEN="true"
+      shift 2
+      ;;
+    --whisper-sha256)
+      WHISPER_SHA256="${2:-}"
       shift 2
       ;;
     --sd-release)
@@ -211,6 +227,7 @@ validate_override_guard "llama.cpp" "${LLAMA_OVERRIDDEN}" "--llama-sha256" "${LL
 validate_override_guard "rhasspy/piper" "${PIPER_OVERRIDDEN}" "--piper-sha256" "${PIPER_SHA256}"
 validate_override_guard "rhasspy/piper-phonemize" "${PIPER_PHONEMIZE_OVERRIDDEN}" "--piper-phonemize-sha256" "${PIPER_PHONEMIZE_SHA256}"
 validate_override_guard "OHF-Voice/piper1-gpl" "${PIPER1_GPL_OVERRIDDEN}" "--piper1-gpl-sha256" "${PIPER1_GPL_SHA256}"
+validate_override_guard "whisper.cpp" "${WHISPER_OVERRIDDEN}" "--whisper-sha256" "${WHISPER_SHA256}"
 validate_override_guard "stable-diffusion.cpp" "${SD_OVERRIDDEN}" "--sd-sha256" "${SD_SHA256}"
 
 LOCK_TARGET="macos-${ARCH}"
@@ -356,9 +373,11 @@ if [[ "${ARCH}" == "arm64" ]]; then
   fi
 
   NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  export MACOSX_DEPLOYMENT_TARGET="11.3"
   cmake -S "${PIPER1_SRC}/libpiper" -B "${PIPER1_BUILD}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=11.3 \
     -DCMAKE_INSTALL_PREFIX="${PIPER1_INSTALL}" \
     -DCMAKE_INSTALL_RPATH="@executable_path;@loader_path" \
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
@@ -442,41 +461,81 @@ fi
 
 chmod +x "${DEST_DIR}/llama-server" "${DEST_DIR}/piper"
 
-if [[ "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
-  WHISPER_SRC=""
-  if command -v brew >/dev/null 2>&1; then
-    BREW_WHISPER_PREFIX="$(brew --prefix whisper-cpp 2>/dev/null || true)"
-    if [[ -n "${BREW_WHISPER_PREFIX}" && -x "${BREW_WHISPER_PREFIX}/bin/whisper-cli" ]]; then
-      WHISPER_SRC="${BREW_WHISPER_PREFIX}/bin/whisper-cli"
+if [[ "${SKIP_WHISPER_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
+  if [[ "${WHISPER_OVERRIDDEN}" == "true" ]]; then
+    WHISPER_URL="https://github.com/ggml-org/whisper.cpp/archive/refs/tags/${WHISPER_RELEASE}.tar.gz"
+    WHISPER_EXPECTED_SHA="${WHISPER_SHA256}"
+    WHISPER_UNVERIFIED="${ALLOW_UNVERIFIED}"
+  else
+    WHISPER_RELEASE="$(read_lock_field "${LOCK_TARGET}" "whisper" "release")"
+    WHISPER_URL="$(read_lock_field "${LOCK_TARGET}" "whisper" "url")"
+    WHISPER_EXPECTED_SHA="${WHISPER_SHA256:-$(read_lock_field "${LOCK_TARGET}" "whisper" "sha256")}"
+    WHISPER_UNVERIFIED="false"
+  fi
+
+  echo "==> Building standalone macOS arm64 whisper-cli from ggml-org/whisper.cpp (${WHISPER_RELEASE})..."
+  if ! command -v cmake >/dev/null 2>&1; then
+    echo "Error: cmake is required to build native macOS arm64 whisper-cli. Install with 'brew install cmake'." >&2
+    exit 1
+  fi
+
+  WHISPER_TAR="${TMP_DIR}/whisper-cpp.tar.gz"
+  WHISPER_EXTRACT="${TMP_DIR}/whisper-src"
+  WHISPER_BUILD="${TMP_DIR}/whisper-build"
+  mkdir -p "${WHISPER_EXTRACT}"
+  download_archive "${LOCK_TARGET}/whisper" "${WHISPER_URL}" "${WHISPER_TAR}" "${WHISPER_EXPECTED_SHA}" "${WHISPER_UNVERIFIED}"
+  tar -xzf "${WHISPER_TAR}" -C "${WHISPER_EXTRACT}"
+
+  WHISPER_SRC_DIR="${WHISPER_EXTRACT}/whisper.cpp-${WHISPER_RELEASE#v}"
+  if [[ ! -f "${WHISPER_SRC_DIR}/CMakeLists.txt" ]]; then
+    WHISPER_CMAKE="$(find "${WHISPER_EXTRACT}" -mindepth 1 -maxdepth 2 -type f -name 'CMakeLists.txt' | head -n 1 || true)"
+    if [[ -n "${WHISPER_CMAKE}" ]]; then
+      WHISPER_SRC_DIR="$(dirname "${WHISPER_CMAKE}")"
     fi
   fi
-  if [[ -z "${WHISPER_SRC}" ]] && command -v whisper-cli >/dev/null 2>&1; then
-    WHISPER_SRC="$(command -v whisper-cli)"
+  if [[ -z "${WHISPER_SRC_DIR}" || ! -f "${WHISPER_SRC_DIR}/CMakeLists.txt" ]]; then
+    echo "Error: CMakeLists.txt not found inside extracted whisper.cpp archive" >&2
+    exit 1
   fi
-  if [[ -n "${WHISPER_SRC}" ]]; then
-    EXPECTED_MACHO="arm64"
-    [[ "${ARCH}" == "x64" ]] && EXPECTED_MACHO="x86_64"
-    if file "${WHISPER_SRC}" | grep -q "${EXPECTED_MACHO}"; then
-      WHISPER_DEST_DIR="${DEST_DIR}/whisper"
-      mkdir -p "${WHISPER_DEST_DIR}"
-      echo "==> Bundling whisper-cli (${ARCH}) into isolated bin/whisper/..."
-      cp -f "${WHISPER_SRC}" "${WHISPER_DEST_DIR}/whisper-cli"
-      chmod +x "${WHISPER_DEST_DIR}/whisper-cli"
-      WHISPER_ROOT="$(cd "$(dirname "${WHISPER_SRC}")/.." && pwd)"
-      if [[ -d "${WHISPER_ROOT}/lib" ]]; then
-        while IFS= read -r -d '' w_lib; do
-          cp -RPf "${w_lib}" "${WHISPER_DEST_DIR}/$(basename "${w_lib}")"
-        done < <(find "${WHISPER_ROOT}/lib" \( -type f -o -type l \) \( -name 'libwhisper*.dylib' -o -name 'libggml*.dylib' \) ! -path '*.dSYM*' -print0)
-      fi
-      if [[ -d "${WHISPER_ROOT}/libexec" ]]; then
-        while IFS= read -r -d '' w_lib; do
-          cp -RPf "${w_lib}" "${WHISPER_DEST_DIR}/$(basename "${w_lib}")"
-        done < <(find "${WHISPER_ROOT}/libexec" \( -type f -o -type l \) \( -name 'libwhisper*.dylib' -o -name 'libggml*.dylib' \) ! -path '*.dSYM*' -print0)
-      fi
-    else
-      echo "==> Skipping whisper-cli bundle: local binary architecture does not match target ${ARCH}"
-    fi
+
+  NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  export MACOSX_DEPLOYMENT_TARGET="11.3"
+  cmake -S "${WHISPER_SRC_DIR}" -B "${WHISPER_BUILD}" \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=11.3 \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DWHISPER_BUILD_IS_DEV=OFF \
+    -DWHISPER_BUILD_EXAMPLES=ON \
+    -DWHISPER_BUILD_TESTS=OFF \
+    -DWHISPER_BUILD_SERVER=OFF \
+    -DWHISPER_SDL2=OFF \
+    -DWHISPER_CURL=OFF \
+    -DWHISPER_USE_SYSTEM_GGML=OFF \
+    -DWHISPER_USE_SYSTEM_LLAMA=OFF \
+    -DGGML_NATIVE=OFF \
+    -DGGML_OPENMP=OFF \
+    -DGGML_CCACHE=OFF \
+    -DGGML_METAL=ON \
+    -DGGML_METAL_EMBED_LIBRARY=ON \
+    -DGGML_METAL_MACOSX_VERSION_MIN=11.3
+  cmake --build "${WHISPER_BUILD}" --config Release --target whisper-cli --parallel "${NCPU}"
+
+  WHISPER_BIN_SRC="${WHISPER_BUILD}/bin/whisper-cli"
+  if [[ ! -f "${WHISPER_BIN_SRC}" ]]; then
+    WHISPER_BIN_SRC="$(find "${WHISPER_BUILD}" -type f -name 'whisper-cli' | head -n 1 || true)"
   fi
+  if [[ -z "${WHISPER_BIN_SRC}" || ! -f "${WHISPER_BIN_SRC}" ]]; then
+    echo "Error: built whisper-cli binary not found in ${WHISPER_BUILD}" >&2
+    exit 1
+  fi
+
+  WHISPER_DEST_DIR="${DEST_DIR}/whisper"
+  mkdir -p "${WHISPER_DEST_DIR}"
+  echo "==> Installing standalone whisper-cli (arm64) into isolated bin/whisper/..."
+  cp -f "${WHISPER_BIN_SRC}" "${WHISPER_DEST_DIR}/whisper-cli"
+  chmod +x "${WHISPER_DEST_DIR}/whisper-cli"
 fi
 
 if [[ "${SKIP_IMAGE_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
@@ -525,6 +584,9 @@ if [[ ! -d "${DEST_DIR}/espeak-ng-data" ]] || [[ -z "$(ls -A "${DEST_DIR}/espeak
 fi
 compgen -G "${DEST_DIR}/libllama*.dylib" >/dev/null || MISSING+=("libllama*.dylib")
 compgen -G "${DEST_DIR}/libonnxruntime*.dylib" >/dev/null || MISSING+=("libonnxruntime*.dylib")
+if [[ "${ARCH}" == "arm64" && "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
+  [[ -x "${DEST_DIR}/whisper/whisper-cli" ]] || MISSING+=("whisper/whisper-cli")
+fi
 
 if [[ ${#MISSING[@]} -gt 0 ]]; then
   echo "Error: sidecar verification failed. Missing in ${DEST_DIR}: ${MISSING[*]}" >&2
@@ -534,7 +596,11 @@ fi
 EXPECTED_MACHO="arm64"
 [[ "${ARCH}" == "x64" ]] && EXPECTED_MACHO="x86_64"
 if command -v lipo >/dev/null 2>&1; then
-  for bin_tool in "${DEST_DIR}/llama-server" "${DEST_DIR}/piper"; do
+  VERIFY_BINS=("${DEST_DIR}/llama-server" "${DEST_DIR}/piper")
+  if [[ "${ARCH}" == "arm64" && "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
+    VERIFY_BINS+=("${DEST_DIR}/whisper/whisper-cli")
+  fi
+  for bin_tool in "${VERIFY_BINS[@]}"; do
     if ! lipo "${bin_tool}" -verify_arch "${EXPECTED_MACHO}"; then
       echo "Error: $(basename "${bin_tool}") does not contain ${EXPECTED_MACHO} slice (found: $(file "${bin_tool}"))" >&2
       exit 1
@@ -544,6 +610,17 @@ fi
 
 if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "${EXPECTED_MACHO}" ]]; then
   DYLD_LIBRARY_PATH="${DEST_DIR}" "${DEST_DIR}/piper" --help >/dev/null 2>&1
+  if [[ "${ARCH}" == "arm64" && "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
+    "${DEST_DIR}/whisper/whisper-cli" --help >/dev/null 2>&1
+    if command -v otool >/dev/null 2>&1; then
+      LEAKED_DEPS="$(otool -L "${DEST_DIR}/whisper/whisper-cli" | tail -n +2 | grep -E '(/opt/homebrew|/usr/local/)' || true)"
+      if [[ -n "${LEAKED_DEPS}" ]]; then
+        echo "Error: whisper-cli references non-system host dylibs:" >&2
+        echo "${LEAKED_DEPS}" >&2
+        exit 1
+      fi
+    fi
+  fi
 fi
 
 echo "==> macOS (${ARCH}) sidecars verified and ready in ${DEST_DIR}"

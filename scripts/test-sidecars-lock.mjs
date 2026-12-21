@@ -104,12 +104,12 @@ function createTarGz(outPath, files) {
   }
 }
 
-test('sidecars.lock.json defines all 10 archives with valid URLs and 64-char lowercase SHA-256 digests', () => {
+test('sidecars.lock.json defines all 11 archives with valid URLs and 64-char lowercase SHA-256 digests', () => {
   const manifest = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
   assert.equal(manifest.schemaVersion, 1);
 
   const expected = {
-    'macos-arm64': ['llama', 'piper1-gpl', 'sd'],
+    'macos-arm64': ['llama', 'piper1-gpl', 'whisper', 'sd'],
     'macos-x64': ['llama', 'piper', 'piper-phonemize'],
     'windows-x64': ['llama', 'piper', 'whisper', 'sd'],
   };
@@ -127,12 +127,23 @@ test('sidecars.lock.json defines all 10 archives with valid URLs and 64-char low
   }
 });
 
-test('CI workflows enforce strict verification and PowerShell script uses lock manifest + Get-FileHash', () => {
+test('CI workflows and fetch scripts enforce strict SHA-256 verification with zero Homebrew whisper-cpp dependency', () => {
   for (const wfPath of [WORKFLOW_PATH, RELEASE_WORKFLOW_PATH]) {
     const workflow = fs.readFileSync(wfPath, 'utf8');
     assert.ok(!workflow.includes('--allow-unverified'), `${wfPath} must not pass --allow-unverified`);
     assert.ok(!workflow.includes('-AllowUnverified'), `${wfPath} must not pass -AllowUnverified`);
+    assert.ok(
+      !workflow.includes('brew install whisper-cpp'),
+      `${wfPath} must not install unpinned Homebrew whisper-cpp`,
+    );
   }
+
+  const sh = fs.readFileSync(SH_SCRIPT, 'utf8');
+  assert.ok(!sh.includes('brew --prefix whisper-cpp'), 'fetch-sidecars.sh must not copy Homebrew whisper-cpp');
+  assert.ok(!sh.includes('BREW_WHISPER_PREFIX'), 'fetch-sidecars.sh must not reference Homebrew whisper prefix');
+  assert.ok(sh.includes('MACOSX_DEPLOYMENT_TARGET="11.3"'), 'fetch-sidecars.sh must set MACOSX_DEPLOYMENT_TARGET=11.3');
+  assert.ok(sh.includes('-DCMAKE_OSX_DEPLOYMENT_TARGET=11.3'), 'fetch-sidecars.sh must pass -DCMAKE_OSX_DEPLOYMENT_TARGET=11.3');
+  assert.ok(sh.includes('-DBUILD_SHARED_LIBS=OFF'), 'fetch-sidecars.sh must build static standalone whisper-cli');
 
   const ps1 = fs.readFileSync(PS1_SCRIPT, 'utf8');
   assert.ok(ps1.includes('sidecars.lock.json'));

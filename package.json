@@ -5,7 +5,7 @@
   "description": "فای بای فارسی (FYBY Farsi) — Farsi-first, offline-capable Windows & macOS desktop AI workstation",
   "author": "Shahab Mohi",
   "license": "SEE LICENSE IN LICENSE",
-  "homepage": "https://github.com/fyby-io/FYBY-Farsi#readme",
+  "homepage": "https://farsi.fyby.ai/",
   "repository": {
     "type": "git",
     "url": "https://github.com/fyby-io/FYBY-Farsi.git"

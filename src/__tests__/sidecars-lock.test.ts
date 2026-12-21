@@ -14,12 +14,12 @@ type LockManifest = {
 };
 
 describe('scripts/sidecars.lock.json manifest', () => {
-  it('defines pinned URLs and lowercase 64-char SHA-256 digests for all macOS and Windows sidecar archives', () => {
+  it('defines pinned URLs and lowercase 64-char SHA-256 digests for all 11 macOS and Windows sidecar archives', () => {
     const manifest = sidecarsLock as LockManifest;
     expect(manifest.schemaVersion).toBe(1);
 
     const expectedEntries: Record<string, string[]> = {
-      'macos-arm64': ['llama', 'piper1-gpl', 'sd'],
+      'macos-arm64': ['llama', 'piper1-gpl', 'whisper', 'sd'],
       'macos-x64': ['llama', 'piper', 'piper-phonemize'],
       'windows-x64': ['llama', 'piper', 'whisper', 'sd'],
     };
@@ -38,6 +38,7 @@ describe('scripts/sidecars.lock.json manifest', () => {
         expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
       }
     }
-    expect(totalEntries).toBe(10);
+    expect(totalEntries).toBe(11);
+    expect(manifest.targets['macos-arm64'].whisper.url).toContain('ggml-org/whisper.cpp');
   });
 });

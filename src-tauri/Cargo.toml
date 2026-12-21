@@ -5,7 +5,7 @@ description = "فای بای فارسی (FYBY Farsi) — Farsi-first, offline-ca
 authors = ["Shahab Mohi"]
 license-file = "../LICENSE"
 repository = "https://github.com/fyby-io/FYBY-Farsi"
-homepage = "https://github.com/fyby-io/FYBY-Farsi"
+homepage = "https://farsi.fyby.ai/"
 edition = "2021"
 rust-version = "1.83"
 

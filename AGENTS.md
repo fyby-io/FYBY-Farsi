@@ -25,7 +25,7 @@ Do not bypass hooks with `--no-verify`. Fix formatting or lint errors before com
 
 ## Verification Commands
 
-Run these commands locally before opening a pull request. They mirror the `test-frontend-and-rust` job in `.github/workflows/windows-build.yml` (runs automatically on `pull_request` to `main` and via `workflow_dispatch`) and `.github/workflows/release.yml`.
+Run these commands locally before opening a pull request. They mirror the `test-frontend-and-rust` job in `.github/workflows/windows-build.yml` (runs automatically on `push` and `pull_request` to `main`, plus `workflow_dispatch`) and `.github/workflows/release.yml`.
 
 ### Frontend (TypeScript / React / Biome)
 
@@ -36,7 +36,8 @@ pnpm format                       # Auto-format frontend files with Biome
 pnpm format:check                 # Verify Biome formatting without modifying files
 pnpm typecheck                    # TypeScript strict type-checking (tsc --noEmit)
 pnpm test                         # Run Vitest unit tests once (vitest run)
-node scripts/test-sidecars-lock.mjs # Verify sidecar SHA-256 lockfile & fetch scripts
+node scripts/test-sidecars-lock.mjs    # Verify sidecar SHA-256 lockfile & fetch scripts
+node scripts/check-version-parity.mjs  # Verify manifest & README version parity
 pnpm build                        # Typecheck and build production bundle (tsc --noEmit && vite build)
 ```
 
@@ -44,8 +45,8 @@ pnpm build                        # Typecheck and build production bundle (tsc -
 
 ```bash
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
 To auto-format Rust code:

@@ -20,10 +20,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test-frontend-and-rust:
     name: Test Frontend & Rust Core
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Validate release tag input
         id: validate-tag
@@ -59,37 +64,8 @@ jobs:
           echo "Validated release tag: $RELEASE_TAG"
 
       - uses: actions/checkout@v7
-
-      - name: Verify release tag matches app manifests
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ steps.validate-tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          EXPECTED_VERSION="${RELEASE_TAG#v}"
-          python3 - "$EXPECTED_VERSION" <<'PY'
-          import json, pathlib, sys, tomllib
-
-          expected = sys.argv[1]
-          manifests = {
-              "package.json": json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"],
-              "src-tauri/tauri.conf.json": json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"],
-              "src-tauri/Cargo.toml": tomllib.loads(pathlib.Path("src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"],
-          }
-          mismatches = [f"{path}={ver}" for path, ver in manifests.items() if ver != expected]
-          if mismatches:
-              print(
-                  f"Error: Release tag 'v{expected}' does not match manifest versions: {', '.join(mismatches)}",
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-          print(f"Verified all app manifests match release version {expected}: {manifests}")
-          PY
-
-      - name: Install Linux Tauri dev libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config patchelf
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         with:
@@ -100,8 +76,20 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify release tag matches app manifests, README & CHANGELOG
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.validate-tag.outputs.tag }}
+        run: node scripts/check-version-parity.mjs --tag "$RELEASE_TAG"
+
+      - name: Install Linux Tauri dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config patchelf
+
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Install frontend dependencies & test
@@ -111,22 +99,26 @@ jobs:
           pnpm typecheck
           pnpm test
           node scripts/test-sidecars-lock.mjs
+          node scripts/test-version-parity.mjs
           pnpm build
 
       - name: Check Rust formatting & lints
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Run Rust backend tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
   build-windows-installer:
     name: Build Windows x64 (.exe NSIS)
     needs: test-frontend-and-rust
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         with:
@@ -137,7 +129,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -147,7 +141,7 @@ jobs:
         run: .\scripts\fetch-sidecars.ps1
 
       - name: Run Rust tests on Windows
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri v2 Windows one-file NSIS installer (.exe)
         run: pnpm tauri build --bundles nsis
@@ -162,6 +156,7 @@ jobs:
     name: Build macOS ${{ matrix.arch }} (.dmg)
     needs: test-frontend-and-rust
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -174,6 +169,8 @@ jobs:
             runner: macos-15-intel
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         with:
@@ -184,8 +181,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
 
       - name: Ensure Rust target is installed
@@ -194,16 +192,12 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install whisper-cpp via Homebrew for bundled macOS arm64 STT
-        if: matrix.arch == 'arm64'
-        run: brew install whisper-cpp
-
       - name: Fetch macOS (${{ matrix.arch }}) llama-server, Piper TTS, whisper-cli STT & sd-cli sidecars
         run: bash ./scripts/fetch-sidecars.sh --arch ${{ matrix.arch }}
 
       - name: Run Rust tests on native macOS arm64
         if: matrix.arch == 'arm64'
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri v2 macOS one-file DMG installer (.dmg)
         run: pnpm tauri build --bundles dmg --target ${{ matrix.target }}
@@ -218,7 +212,7 @@ jobs:
           hdiutil verify "${images[0]}"
           mount=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${images[0]}"
-          trap 'hdiutil detach "$mount"' EXIT
+          trap 'hdiutil detach "$mount" || hdiutil detach -force "$mount" || true' EXIT
           app="$mount/FYBY.app/Contents"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Info.plist")
@@ -237,6 +231,21 @@ jobs:
               DYLD_LIBRARY_PATH="$(dirname "$tool")" "$tool" --help
             done
           fi
+          macho_targets=("$app/MacOS/$executable" "$bin/llama-server" "$bin/piper")
+          if [[ "$(uname -m)" == arm64 ]]; then
+            macho_targets+=("$bin/sd/sd-cli" "$bin/whisper/whisper-cli")
+          fi
+          while IFS= read -r -d '' dylib; do
+            macho_targets+=("$dylib")
+          done < <(find "$bin" -type f -name '*.dylib' -print0)
+          for binary in "${macho_targets[@]}"; do
+            leaked=$(otool -L "$binary" | tail -n +2 | grep -E '(/opt/homebrew|/usr/local/)' || true)
+            if [[ -n "$leaked" ]]; then
+              echo "Error: Mach-O binary '$binary' leaks non-bundled dylib dependency:" >&2
+              echo "$leaked" >&2
+              exit 1
+            fi
+          done
           shasum -a 256 "${images[0]}"
 
       - uses: actions/upload-artifact@v7
@@ -249,6 +258,7 @@ jobs:
     name: Publish GitHub Release (Windows .exe + macOS .dmg)
     needs: [build-windows-installer, build-macos-installer]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -298,10 +308,12 @@ jobs:
             TARGET_COMMITISH="$GIT_SHA"
           fi
 
+          RELEASE_VERSION="${RELEASE_TAG#v}"
           echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "draft=${IS_DRAFT}" >> "$GITHUB_OUTPUT"
           echo "target_commitish=${TARGET_COMMITISH}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: ${RELEASE_TAG} (draft=${IS_DRAFT}, target_commitish=${TARGET_COMMITISH:-<tag-ref>})"
+          echo "Resolved release tag: ${RELEASE_TAG} (version=${RELEASE_VERSION}, draft=${IS_DRAFT}, target_commitish=${TARGET_COMMITISH:-<tag-ref>})"
 
       - name: Download Windows & macOS installer artifacts
         uses: actions/download-artifact@v8
@@ -311,21 +323,29 @@ jobs:
 
       - name: Generate deterministic SHA256SUMS.txt
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.release-meta.outputs.version }}
         run: |
           set -euo pipefail
           cd release-assets
           shopt -s nullglob
-          exe_files=(*.exe)
-          dmg_files=(*.dmg)
-          if [ "${#exe_files[@]}" -eq 0 ]; then
-            echo "Error: No .exe installer assets found in release-assets/" >&2
+          expected=(
+            "FYBY_${RELEASE_VERSION}_aarch64.dmg"
+            "FYBY_${RELEASE_VERSION}_x64-setup.exe"
+            "FYBY_${RELEASE_VERSION}_x64.dmg"
+          )
+          all_installers=(*.exe *.dmg)
+          if [ "${#all_installers[@]}" -ne 3 ]; then
+            echo "Error: Expected exactly 3 installer assets (.exe + 2 .dmg), found ${#all_installers[@]}: ${all_installers[*]:-<none>}" >&2
             exit 1
           fi
-          if [ "${#dmg_files[@]}" -lt 2 ]; then
-            echo "Error: Expected at least 2 .dmg installer assets (arm64 and x64), found ${#dmg_files[@]} in release-assets/" >&2
-            exit 1
-          fi
-          printf '%s\n' "${exe_files[@]}" "${dmg_files[@]}" | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt
+          for asset in "${expected[@]}"; do
+            if [ ! -f "$asset" ]; then
+              echo "Error: Missing expected release installer asset '$asset'. Found: ${all_installers[*]}" >&2
+              exit 1
+            fi
+          done
+          printf '%s\n' "${expected[@]}" | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
@@ -348,7 +368,10 @@ jobs:
           tag_name: ${{ steps.release-meta.outputs.tag }}
           name: FYBY Farsi ${{ steps.release-meta.outputs.tag }} — فای بای فارسی
           draft: ${{ steps.release-meta.outputs.draft == 'true' }}
+          prerelease: ${{ contains(steps.release-meta.outputs.tag, '-') }}
+          make_latest: ${{ (steps.release-meta.outputs.draft == 'true' || contains(steps.release-meta.outputs.tag, '-')) && 'false' || 'true' }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/*.exe
             release-assets/*.dmg
@@ -362,7 +385,10 @@ jobs:
           name: FYBY Farsi ${{ steps.release-meta.outputs.tag }} — فای بای فارسی
           target_commitish: ${{ steps.release-meta.outputs.target_commitish }}
           draft: ${{ steps.release-meta.outputs.draft == 'true' }}
+          prerelease: ${{ contains(steps.release-meta.outputs.tag, '-') }}
+          make_latest: ${{ (steps.release-meta.outputs.draft == 'true' || contains(steps.release-meta.outputs.tag, '-')) && 'false' || 'true' }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/*.exe
             release-assets/*.dmg
