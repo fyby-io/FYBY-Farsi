@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g., v0.2.0). Required when dispatching from a branch.'
+        description: 'Release tag (e.g., v0.2.1). Required when dispatching from a branch.'
         required: false
         type: string
         default: ''
@@ -40,7 +40,7 @@ jobs:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+)*$'
+          TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ -n "$INPUT_RELEASE_TAG" ]]; then
@@ -56,7 +56,7 @@ jobs:
           fi
 
           if [[ ! "$RELEASE_TAG" =~ $TAG_PATTERN ]]; then
-            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.2.0)." >&2
+            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.2.1)." >&2
             exit 1
           fi
 
@@ -205,6 +205,8 @@ jobs:
       - name: Verify the disk image and its packaged application
         working-directory: src-tauri/target/${{ matrix.target }}/release/bundle/dmg
         shell: bash
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           images=(FYBY_*.dmg)
@@ -216,36 +218,262 @@ jobs:
           app="$mount/FYBY.app/Contents"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Info.plist")
+          min_os=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Info.plist")
           test -s "$app/Resources/${icon%.icns}.icns"
           bin="$app/Resources/bin"
-          for tool in "$app/MacOS/$executable" "$bin/llama-server" "$bin/piper"; do
-            test -x "$tool"
-            lipo "$tool" -verify_arch "$(uname -m)"
-          done
-          DYLD_LIBRARY_PATH="$bin" "$bin/llama-server" --version
-          DYLD_LIBRARY_PATH="$bin" "$bin/piper" --help
-          if [[ "$(uname -m)" == arm64 ]]; then
-            for tool in "$bin/sd/sd-cli" "$bin/whisper/whisper-cli"; do
-              test -x "$tool"
-              lipo "$tool" -verify_arch arm64
-              DYLD_LIBRARY_PATH="$(dirname "$tool")" "$tool" --help
-            done
+
+          expected_arch="arm64"
+          if [[ "$MATRIX_ARCH" == "x64" ]]; then
+            expected_arch="x86_64"
           fi
-          macho_targets=("$app/MacOS/$executable" "$bin/llama-server" "$bin/piper")
-          if [[ "$(uname -m)" == arm64 ]]; then
-            macho_targets+=("$bin/sd/sd-cli" "$bin/whisper/whisper-cli")
+
+          python3 - "$app" "$executable" "$min_os" "$expected_arch" "${GITHUB_WORKSPACE}/src-tauri/tauri.conf.json" <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          app_contents, executable_name, min_os, expected_arch, tauri_conf_path = sys.argv[1:6]
+          app_root = os.path.realpath(app_contents)
+          macos_dir = os.path.join(app_contents, "MacOS")
+          bin_dir = os.path.join(app_contents, "Resources", "bin")
+
+          VER_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
+          ALLOWED_DYLIB_RE = re.compile(
+              r"^(/usr/lib/|/System/Library/|@rpath/|@loader_path/|@executable_path/)"
+          )
+          MACHO_MAGICS = {
+              b"\xfe\xed\xfa\xce",
+              b"\xce\xfa\xed\xfe",
+              b"\xfe\xed\xfa\xcf",
+              b"\xcf\xfa\xed\xfe",
+              b"\xca\xfe\xba\xbe",
+              b"\xbe\xba\xfe\xca",
+              b"\xca\xfe\xba\xbf",
+              b"\xbf\xba\xfe\xca",
+          }
+
+          def parse_ver(raw: str):
+              m = VER_RE.match(raw.strip())
+              if not m:
+                  raise SystemExit(f"Error: invalid macOS version string '{raw}'")
+              return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+          def run_cmd(cmd):
+              proc = subprocess.run(cmd, capture_output=True, text=True)
+              if proc.returncode != 0:
+                  raise SystemExit(
+                      f"Error: command failed ({' '.join(cmd)}):\n{proc.stdout}\n{proc.stderr}"
+                  )
+              return proc.stdout
+
+          def is_macho(path: str) -> bool:
+              try:
+                  with open(path, "rb") as fh:
+                      magic = fh.read(4)
+              except OSError:
+                  return False
+              return magic in MACHO_MAGICS
+
+          def is_contained_regular_file(cand: str) -> bool:
+              if not (os.path.isfile(cand) and not os.path.islink(cand)):
+                  return False
+              real_cand = os.path.realpath(cand)
+              try:
+                  return os.path.commonpath([app_root, real_cand]) == app_root
+              except ValueError:
+                  return False
+
+          min_os_tuple = parse_ver(min_os)
+          if os.path.isfile(tauri_conf_path):
+              with open(tauri_conf_path, "r", encoding="utf-8") as fh:
+                  conf_min_os = (
+                      json.load(fh).get("bundle", {}).get("macOS", {}).get("minimumSystemVersion", "")
+                  )
+              if conf_min_os and conf_min_os != min_os:
+                  raise SystemExit(
+                      f"Error: Info.plist LSMinimumSystemVersion ({min_os}) != tauri.conf.json ({conf_min_os})"
+                  )
+          print(f"Verified LSMinimumSystemVersion={min_os}, expected Mach-O arch={expected_arch}")
+
+          # 1. Enforce zero symlinks and zero duplicate .dylib content inside Contents/Resources/bin
+          dylib_hashes_by_dir = {}
+          for root, dirs, files in os.walk(bin_dir):
+              for entry in list(dirs) + list(files):
+                  full = os.path.join(root, entry)
+                  if os.path.islink(full):
+                      raise SystemExit(f"Error: unexpected symlink inside Contents/Resources/bin: {full}")
+              for fname in sorted(files):
+                  if fname.endswith(".dylib"):
+                      full = os.path.join(root, fname)
+                      with open(full, "rb") as fh:
+                          digest = hashlib.sha256(fh.read()).hexdigest()
+                      seen = dylib_hashes_by_dir.setdefault(root, {})
+                      if digest in seen:
+                          raise SystemExit(
+                              f"Error: duplicate .dylib copy in {root}: '{fname}' duplicates '{seen[digest]}'"
+                          )
+                      seen[digest] = fname
+
+          # 2. Discover ALL Mach-O files under Contents/MacOS and Contents/Resources/bin
+          macho_files = []
+          for search_root in (macos_dir, bin_dir):
+              for root, _dirs, files in os.walk(search_root):
+                  for fname in sorted(files):
+                      full = os.path.join(root, fname)
+                      if os.path.isfile(full) and not os.path.islink(full) and is_macho(full):
+                          macho_files.append(full)
+
+          required_bins = [
+              os.path.join(macos_dir, executable_name),
+              os.path.join(bin_dir, "llama-server"),
+              os.path.join(bin_dir, "piper"),
+          ]
+          if expected_arch == "arm64":
+              required_bins.extend([
+                  os.path.join(bin_dir, "whisper", "whisper-cli"),
+                  os.path.join(bin_dir, "sd", "sd-cli"),
+              ])
+
+          macho_set = set(macho_files)
+          for req_bin in required_bins:
+              if not (os.path.isfile(req_bin) and os.access(req_bin, os.X_OK)):
+                  raise SystemExit(f"Error: required executable missing or not executable: {req_bin}")
+              if req_bin not in macho_set:
+                  raise SystemExit(f"Error: required executable is not a valid Mach-O binary: {req_bin}")
+
+          # 3. Inspect EVERY Mach-O file for arch slice, minos, LC_LOAD_DYLIB allowlist, and @rpath resolution
+          errors = []
+          for macho in sorted(macho_files):
+              rel = os.path.relpath(macho, app_contents)
+              macho_dir = os.path.dirname(macho)
+              errs_before = len(errors)
+
+              # 3a. Exact single-arch slice (no fat bloat, no wrong arch)
+              archs = run_cmd(["lipo", "-archs", macho]).strip().split()
+              if archs != [expected_arch]:
+                  errors.append(f"{rel}: expected single arch [{expected_arch}], found {archs}")
+
+              # 3b. minos <= LSMinimumSystemVersion (covers LC_BUILD_VERSION and LC_VERSION_MIN_MACOSX)
+              vtool_out = run_cmd(["vtool", "-show-build", macho])
+              found_minos = []
+              cur_vcmd = None
+              for line in vtool_out.splitlines():
+                  s = line.strip()
+                  if s.startswith("cmd "):
+                      cur_vcmd = s.split()[1]
+                  elif cur_vcmd == "LC_BUILD_VERSION" and s.startswith("minos "):
+                      found_minos.append(s.split()[1])
+                  elif cur_vcmd == "LC_VERSION_MIN_MACOSX" and s.startswith("version "):
+                      found_minos.append(s.split()[1])
+              if not found_minos:
+                  errors.append(f"{rel}: could not determine Mach-O minos from vtool -show-build")
+              else:
+                  for mver in found_minos:
+                      if parse_ver(mver) > min_os_tuple:
+                          errors.append(
+                              f"{rel}: Mach-O minos {mver} exceeds LSMinimumSystemVersion {min_os}"
+                          )
+
+              # 3c. Parse LC_LOAD_DYLIB* (excluding LC_ID_DYLIB) and LC_RPATH from otool -l
+              otool_out = run_cmd(["otool", "-l", macho])
+              load_dylibs = []
+              rpaths = []
+              cur_cmd = None
+              for line in otool_out.splitlines():
+                  s = line.strip()
+                  if s.startswith("cmd "):
+                      cur_cmd = s.split()[1]
+                  elif cur_cmd in (
+                      "LC_LOAD_DYLIB",
+                      "LC_LOAD_WEAK_DYLIB",
+                      "LC_REEXPORT_DYLIB",
+                      "LC_LAZY_LOAD_DYLIB",
+                  ) and s.startswith("name "):
+                      dep = re.sub(r"\s+\(offset\s+\d+\)$", "", s[len("name "):].strip())
+                      load_dylibs.append(dep)
+                  elif cur_cmd == "LC_RPATH" and s.startswith("path "):
+                      rp = re.sub(r"\s+\(offset\s+\d+\)$", "", s[len("path "):].strip())
+                      rpaths.append(rp)
+
+              # 3d. Reject non-relocatable LC_RPATH entries + enforce strict dylib allowlist and in-bundle resolution
+              relocatable_rpaths = []
+              for rp in rpaths:
+                  if (
+                      rp == "@executable_path"
+                      or rp.startswith("@executable_path/")
+                      or rp == "@loader_path"
+                      or rp.startswith("@loader_path/")
+                  ):
+                      relocatable_rpaths.append(rp)
+                  else:
+                      errors.append(f"{rel}: disallowed non-relocatable LC_RPATH '{rp}'")
+
+              for dep in load_dylibs:
+                  if not ALLOWED_DYLIB_RE.match(dep):
+                      errors.append(f"{rel}: disallowed LC_LOAD_DYLIB '{dep}'")
+                      continue
+                  if dep.startswith(("/usr/lib/", "/System/Library/")):
+                      continue
+                  if dep.startswith("@rpath/"):
+                      suffix = dep[len("@rpath/"):]
+                      if not rpaths:
+                          errors.append(
+                              f"{rel}: references '{dep}' but defines zero LC_RPATH entries"
+                          )
+                          continue
+                      resolved = False
+                      for rp in relocatable_rpaths:
+                          if rp == "@executable_path" or rp.startswith("@executable_path/"):
+                              base = os.path.normpath(
+                                  os.path.join(macho_dir, rp[len("@executable_path"):].lstrip("/"))
+                              )
+                          else:
+                              base = os.path.normpath(
+                                  os.path.join(macho_dir, rp[len("@loader_path"):].lstrip("/"))
+                              )
+                          cand = os.path.normpath(os.path.join(base, suffix))
+                          if is_contained_regular_file(cand):
+                              resolved = True
+                              break
+                      if not resolved:
+                          errors.append(
+                              f"{rel}: unresolved '{dep}' with LC_RPATH={rpaths} in dir {macho_dir}"
+                          )
+                  elif dep.startswith("@loader_path/"):
+                      cand = os.path.normpath(os.path.join(macho_dir, dep[len("@loader_path/"):]))
+                      if not is_contained_regular_file(cand):
+                          errors.append(f"{rel}: unresolved or out-of-bundle '{dep}' -> {cand}")
+                  elif dep.startswith("@executable_path/"):
+                      cand = os.path.normpath(os.path.join(macho_dir, dep[len("@executable_path/"):]))
+                      if not is_contained_regular_file(cand):
+                          errors.append(f"{rel}: unresolved or out-of-bundle '{dep}' -> {cand}")
+
+              status = "FAIL" if len(errors) > errs_before else "OK"
+              arch_display = ",".join(archs) if archs else "unknown"
+              minos_display = ",".join(found_minos) if found_minos else "unknown"
+              print(
+                  f"  {status} {rel}: arch={arch_display} minos={minos_display} rpaths={len(rpaths)} deps={len(load_dylibs)}"
+              )
+
+          if errors:
+              print("Mach-O verification failed:", file=sys.stderr)
+              for err in errors:
+                  print(f"  - {err}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified {len(macho_files)} Mach-O binaries cleanly.")
+          PY
+
+          # Smoke-run all bundled sidecars directly from the mounted DMG WITHOUT DYLD_LIBRARY_PATH
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/llama-server" --version
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/piper" --help
+          if [[ "$expected_arch" == "arm64" ]]; then
+            env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/whisper/whisper-cli" --help
+            env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/sd/sd-cli" --help
           fi
-          while IFS= read -r -d '' dylib; do
-            macho_targets+=("$dylib")
-          done < <(find "$bin" -type f -name '*.dylib' -print0)
-          for binary in "${macho_targets[@]}"; do
-            leaked=$(otool -L "$binary" | tail -n +2 | grep -E '(/opt/homebrew|/usr/local/)' || true)
-            if [[ -n "$leaked" ]]; then
-              echo "Error: Mach-O binary '$binary' leaks non-bundled dylib dependency:" >&2
-              echo "$leaked" >&2
-              exit 1
-            fi
-          done
           shasum -a 256 "${images[0]}"
 
       - uses: actions/upload-artifact@v7
@@ -276,7 +504,7 @@ jobs:
           INPUT_DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
-          TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+)*$'
+          TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ -n "$INPUT_RELEASE_TAG" ]]; then
@@ -299,7 +527,7 @@ jobs:
           fi
 
           if [[ ! "$RELEASE_TAG" =~ $TAG_PATTERN ]]; then
-            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.2.0)." >&2
+            echo "Error: Invalid release tag '$RELEASE_TAG'. Expected format matching $TAG_PATTERN (e.g. v0.2.1)." >&2
             exit 1
           fi
 
@@ -353,7 +581,7 @@ jobs:
         run: ls -lh release-assets
 
       - name: Attest build provenance
-        if: github.event_name == 'push' || inputs.draft != true
+        if: steps.release-meta.outputs.draft != 'true' && github.event.repository.private == false
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |

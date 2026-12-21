@@ -136,6 +136,7 @@ export function ImageStudioModal() {
   const activeModal = useSettingsStore((s) => s.activeModal);
   const present = useDialogPresence(activeModal, 'imagegen');
   const setActiveModal = useSettingsStore((s) => s.setActiveModal);
+  const openSettingsTab = useSettingsStore((s) => s.openSettingsTab);
   const confirmBeforeDelete = useSettingsStore((s) => s.confirmBeforeDelete);
   const requestConfirm = useSettingsStore((s) => s.requestConfirm);
   const locale = useSettingsStore((s) => s.locale);
@@ -251,6 +252,7 @@ export function ImageStudioModal() {
   const models = status?.models ?? [];
   const installedModels = models.filter((m) => m.installed);
   const hasEngine = Boolean(status?.binaryFound);
+  const hasEnginePack = Boolean(status?.enginePack);
   const hasReadyModel =
     installedModels.length > 0 ||
     (selectedModelId === 'custom' && customDiffusionPath.trim().length > 0);
@@ -494,27 +496,46 @@ export function ImageStudioModal() {
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-ink-primary">
                     {!hasEngine
-                      ? isEn
-                        ? 'One-click setup required: Install offline image engine (sd-cli)'
-                        : 'راه‌اندازی اولیه: نصب یک‌کلیکی موتور آفلاین تصویر (sd-cli)'
+                      ? hasEnginePack
+                        ? isEn
+                          ? 'One-click setup required: Install offline image engine (sd-cli)'
+                          : 'راه‌اندازی اولیه: نصب یک‌کلیکی موتور آفلاین تصویر (sd-cli)'
+                        : isEn
+                          ? 'Offline image engine (sd-cli) not detected — set a local path in Settings'
+                          : 'موتور آفلاین تصویر (sd-cli) یافت نشد — مسیر فایل را در تنظیمات وارد کنید'
                       : isEn
                         ? 'Download Z-Image-Turbo to start generating images offline'
                         : 'برای شروع ساخت تصویر، بسته پیشنهادی Z-Image-Turbo را دانلود کنید'}
                   </div>
                   <p className="mt-0.5 text-ui-11 text-ink-secondary">
-                    {isEn
-                      ? 'Zero Python needed. Uses isolated stable-diffusion.cpp binaries + Apache 2.0 Z-Image-Turbo GGUF.'
-                      : 'بدون نیاز به پایتون؛ اجرای مستقیم با باینری سبک stable-diffusion.cpp و مدل آزاد Z-Image-Turbo.'}
+                    {!hasEngine && !hasEnginePack
+                      ? isEn
+                        ? 'No one-click engine download is available on this platform. Place sd-cli in backends/sd/ inside your FYBY data folder or set its path in Settings → Hardware & Remote.'
+                        : 'نصب یک‌کلیکی موتور برای این سیستم در دسترس نیست. فایل اجرایی sd-cli را در پوشه backends/sd/ در مسیر داده‌های فای بای قرار دهید یا مسیر آن را در تنظیمات ← سخت‌افزار و سرور مشخص کنید.'
+                      : isEn
+                        ? 'Zero Python needed. Uses isolated stable-diffusion.cpp binaries + Apache 2.0 Z-Image-Turbo GGUF.'
+                        : 'بدون نیاز به پایتون؛ اجرای مستقیم با باینری سبک stable-diffusion.cpp و مدل آزاد Z-Image-Turbo.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  id="fyby-imagegen-setup-cta"
-                  onClick={() => setActiveTab('models')}
-                  className="fyby-teal-btn shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
-                >
-                  {isEn ? 'Open Models & Engine' : 'تنظیم مدل و موتور'}
-                </button>
+                {!hasEngine && !hasEnginePack ? (
+                  <button
+                    type="button"
+                    id="fyby-imagegen-setup-cta"
+                    onClick={() => openSettingsTab('hardware')}
+                    className="fyby-teal-btn shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                  >
+                    {isEn ? 'Set Path in Settings' : 'تنظیم مسیر در تنظیمات'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    id="fyby-imagegen-setup-cta"
+                    onClick={() => setActiveTab('models')}
+                    className="fyby-teal-btn shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                  >
+                    {isEn ? 'Open Models & Engine' : 'تنظیم مدل و موتور'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -1245,6 +1266,16 @@ export function ImageStudioModal() {
                       {status.binaryPath}
                     </div>
                   )}
+                  {!hasEngine && !hasEnginePack && !engineDownload && (
+                    <p
+                      data-imagegen-manual-hint
+                      className="text-ui-11 leading-relaxed text-ink-secondary"
+                    >
+                      {isEn
+                        ? 'No one-click engine download is available on this platform. Place a compatible sd-cli binary under backends/sd/ in your FYBY data folder, or configure its path in Settings → Hardware & Remote.'
+                        : 'نصب یک‌کلیکی موتور برای این سیستم در دسترس نیست. فایل اجرایی سازگار sd-cli را در پوشه backends/sd/ در مسیر داده‌های فای بای قرار دهید یا مسیر آن را در تنظیمات ← سخت‌افزار و سرور وارد کنید.'}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1278,6 +1309,25 @@ export function ImageStudioModal() {
                           : `نصب موتور تصویر (~${formatDigits(status.enginePack.approxSizeMb, displayNumerals)} MB)`}
                       </span>
                     </button>
+                  ) : !hasEngine ? (
+                    <>
+                      <button
+                        type="button"
+                        id="fyby-sd-engine-settings-btn"
+                        onClick={() => openSettingsTab('hardware')}
+                        className="fyby-teal-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
+                      >
+                        <span>{isEn ? 'Set Path in Settings' : 'تنظیم مسیر در تنظیمات'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFolder('image-models')}
+                        className="fyby-ghost-btn inline-flex items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 text-xs font-semibold text-ink-primary"
+                      >
+                        <FolderIcon size={14} />
+                        <span>{isEn ? 'Open Models Folder' : 'پوشه مدل‌های تصویر'}</span>
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"

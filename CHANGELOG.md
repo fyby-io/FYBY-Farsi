@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-21
+
+### Fixed — macOS Sidecar Compatibility (macOS 13.3–15)
+- **Static Apple Silicon `whisper-cli`:** macOS `arm64` dictation now ships a standalone, single-arch, static Metal `whisper-cli` built from SHA-256-locked `ggml-org/whisper.cpp v1.9.6` source with `MACOSX_DEPLOYMENT_TARGET=13.3`, replacing the unpinned Homebrew `whisper-cpp` build whose `/opt/homebrew` dylib references broke on Macs without Homebrew.
+- **Static Apple Silicon `sd-cli`:** Offline Image Studio on macOS `arm64` now ships a standalone, single-arch, static Metal `sd-cli` compiled from SHA-256-locked `leejet/stable-diffusion.cpp` `0915ceb` (plus its pinned `ggml` submodule) with `MACOSX_DEPLOYMENT_TARGET=13.3`. The previous upstream prebuilt targeted `minos 26.0` and crashed on launch on macOS 13–15.
+- **Intel Mac Piper TTS:** The macOS `x64` `piper` binary and `libpiper_phonemize` now carry proper `LC_RPATH` entries (`@executable_path` / `@loader_path`) and are re-signed ad hoc, so read-aloud resolves its bundled libraries without relying on `DYLD_LIBRARY_PATH`.
+- **No Broken macOS Image Engine Download:** `recommended_engine_pack` no longer offers the upstream `macOS-26.7.2` `stable-diffusion.cpp` zip on macOS (Apple Silicon bundles `sd-cli` in the DMG; Intel keeps the local override).
+- **Cross-Platform Piper Errors:** "TTS engine not found" errors and suggestions now name the correct binary per platform (`piper.exe` on Windows, `piper` on macOS/Linux) instead of always saying `piper.exe`.
+
+### Changed — Honest macOS Baseline & Leaner Installers
+- **Minimum macOS raised from 11.3 to 13.3 (Ventura):** Matches the real runtime floor of the bundled `llama-server` (`llama.cpp b12867`) and ONNX Runtime `1.22.0` (`libonnxruntime`) binaries; `LSMinimumSystemVersion` and every source-built sidecar now target `13.3`.
+- **Smaller macOS Installers:** Bundled `.dylib` files are now copied by walking each sidecar's transitive `LC_LOAD_DYLIB` graph as single regular files — eliminating symlink-dereferenced duplicate copies, unused `libllama-*-impl.dylib` binaries, and the dead universal `x86_64` slice previously shipped in the Apple Silicon `sd-cli` package.
+- **Accurate Intel Backend Label:** The macOS `x64` `llama-server` is labeled `CPU + BLAS` (the upstream Intel build is compiled without Metal).
+
+### Security & CI — Mach-O Release Gate & Release Hardening
+- **Strict Mach-O DMG Gate:** CI and release builds now inspect every Mach-O file in `FYBY.app` and fail unless it is single-arch, has `minos <= LSMinimumSystemVersion` (which must match `tauri.conf.json`), links only allowlisted `LC_LOAD_DYLIB` paths (`/usr/lib/`, `/System/Library/`, `@rpath/`, `@loader_path/`, `@executable_path/`), resolves every `@rpath/` dependency through its `LC_RPATH`, and contains no symlinked or duplicate `.dylib` files. Bundled sidecars are smoke-tested with `env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH`.
+- **Version Parity Guard:** Added `scripts/check-version-parity.mjs` (covered by `scripts/test-version-parity.mjs` self-tests) verifying `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, tag-pinned `README.md` download links, and the `CHANGELOG.md` release heading.
+- **Release Workflow Hardening:** Build-provenance attestation runs only for non-draft releases on public repositories, release tag validation accepts only `vX.Y.Z` or `vX.Y.Z-<prerelease>`, the publish step requires exactly the three expected installers before writing `SHA256SUMS.txt`, and CI pins the Rust toolchain with `--locked` Cargo checks, concurrency limits, job timeouts, and `persist-credentials: false`.
+- **Tag-Pinned README Downloads:** README installer links point at tag-pinned `/releases/download/vX.Y.Z/` assets, and the CI badge is scoped to `?branch=main`.
+
 ## [0.2.0] — 2026-12-20
 
 ### Added — HuggingFace GGUF Browser, PDF/DOCX Chat Attachments, Multi-Provider Profiles & Warm Voice Engines
@@ -161,6 +181,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added — Initial Foundation
 - Built the initial **فای بای (FYBY)** Tauri v2 + Rust + React/TypeScript Windows desktop AI chat station with isolated `llama-server.exe` sidecar management, DXGI/NVML hardware detection, embedded SQLite + FTS5 persistence, Persian/Jalali utilities, Piper/Sherpa-ONNX TTS streaming, and ShareGPT/ChatML `.jsonl` dataset export.
 
-[Unreleased]: https://github.com/fyby-io/FYBY-Farsi/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/fyby-io/FYBY-Farsi/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/fyby-io/FYBY-Farsi/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/fyby-io/FYBY-Farsi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/fyby-io/FYBY-Farsi/releases/tag/v0.1.0

@@ -79,6 +79,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const LOCK_PATH = path.join(REPO_ROOT, 'scripts/sidecars.lock.json');
 const SH_SCRIPT = path.join(REPO_ROOT, 'scripts/fetch-sidecars.sh');
 const PS1_SCRIPT = path.join(REPO_ROOT, 'scripts/fetch-sidecars.ps1');
+const TAURI_CONF_PATH = path.join(REPO_ROOT, 'src-tauri/tauri.conf.json');
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/windows-build.yml');
 const RELEASE_WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/release.yml');
 
@@ -104,12 +105,12 @@ function createTarGz(outPath, files) {
   }
 }
 
-test('sidecars.lock.json defines all 11 archives with valid URLs and 64-char lowercase SHA-256 digests', () => {
+test('sidecars.lock.json defines all 12 archives with valid URLs and 64-char lowercase SHA-256 digests', () => {
   const manifest = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
   assert.equal(manifest.schemaVersion, 1);
 
   const expected = {
-    'macos-arm64': ['llama', 'piper1-gpl', 'whisper', 'sd'],
+    'macos-arm64': ['llama', 'piper1-gpl', 'whisper', 'sd', 'sd-ggml'],
     'macos-x64': ['llama', 'piper', 'piper-phonemize'],
     'windows-x64': ['llama', 'piper', 'whisper', 'sd'],
   };
@@ -125,9 +126,21 @@ test('sidecars.lock.json defines all 11 archives with valid URLs and 64-char low
       assert.match(entry.sha256, /^[0-9a-f]{64}$/);
     }
   }
+
+  // macOS arm64 sd-cli must be built from SHA-256-locked source tarballs (never the macOS-26 prebuilt zip)
+  const macSd = manifest.targets['macos-arm64'].sd;
+  const macSdGgml = manifest.targets['macos-arm64']['sd-ggml'];
+  assert.match(macSd.commit, /^[0-9a-f]{40}$/);
+  assert.match(macSd.url, /^https:\/\/github\.com\/leejet\/stable-diffusion\.cpp\/archive\/[0-9a-f]{40}\.tar\.gz$/);
+  assert.ok(!macSd.url.includes('macOS-26'), 'macos-arm64 sd must not use broken macOS-26 zip');
+  assert.match(macSdGgml.commit, /^[0-9a-f]{40}$/);
+  assert.match(macSdGgml.url, /^https:\/\/github\.com\/leejet\/ggml\/archive\/[0-9a-f]{40}\.tar\.gz$/);
 });
 
-test('CI workflows and fetch scripts enforce strict SHA-256 verification with zero Homebrew whisper-cpp dependency', () => {
+test('CI workflows, Tauri config, and fetch scripts enforce SHA-256, macOS 13.3 floor, and static sd-cli/whisper-cli', () => {
+  const tauriConf = JSON.parse(fs.readFileSync(TAURI_CONF_PATH, 'utf8'));
+  assert.equal(tauriConf.bundle?.macOS?.minimumSystemVersion, '13.3');
+
   for (const wfPath of [WORKFLOW_PATH, RELEASE_WORKFLOW_PATH]) {
     const workflow = fs.readFileSync(wfPath, 'utf8');
     assert.ok(!workflow.includes('--allow-unverified'), `${wfPath} must not pass --allow-unverified`);
@@ -136,14 +149,40 @@ test('CI workflows and fetch scripts enforce strict SHA-256 verification with ze
       !workflow.includes('brew install whisper-cpp'),
       `${wfPath} must not install unpinned Homebrew whisper-cpp`,
     );
+    assert.ok(
+      workflow.includes('LSMinimumSystemVersion'),
+      `${wfPath} must verify LSMinimumSystemVersion against Mach-O minos`,
+    );
+    assert.ok(
+      workflow.includes('vtool -show-build'),
+      `${wfPath} must inspect Mach-O minos via vtool -show-build`,
+    );
+    assert.ok(
+      workflow.includes('env -u DYLD_LIBRARY_PATH'),
+      `${wfPath} must smoke-test macOS sidecars without DYLD_LIBRARY_PATH`,
+    );
   }
 
   const sh = fs.readFileSync(SH_SCRIPT, 'utf8');
   assert.ok(!sh.includes('brew --prefix whisper-cpp'), 'fetch-sidecars.sh must not copy Homebrew whisper-cpp');
   assert.ok(!sh.includes('BREW_WHISPER_PREFIX'), 'fetch-sidecars.sh must not reference Homebrew whisper prefix');
-  assert.ok(sh.includes('MACOSX_DEPLOYMENT_TARGET="11.3"'), 'fetch-sidecars.sh must set MACOSX_DEPLOYMENT_TARGET=11.3');
-  assert.ok(sh.includes('-DCMAKE_OSX_DEPLOYMENT_TARGET=11.3'), 'fetch-sidecars.sh must pass -DCMAKE_OSX_DEPLOYMENT_TARGET=11.3');
-  assert.ok(sh.includes('-DBUILD_SHARED_LIBS=OFF'), 'fetch-sidecars.sh must build static standalone whisper-cli');
+  assert.ok(!sh.includes('macOS-26'), 'fetch-sidecars.sh must not reference broken macOS-26 sd zip');
+  assert.ok(!sh.includes('MACOSX_DEPLOYMENT_TARGET="11.3"'), 'fetch-sidecars.sh must align deployment target to 13.3');
+  assert.ok(sh.includes('MACOSX_DEPLOYMENT_TARGET="13.3"'), 'fetch-sidecars.sh must set MACOSX_DEPLOYMENT_TARGET=13.3');
+  assert.ok(sh.includes('-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3'), 'fetch-sidecars.sh must pass -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3');
+  assert.ok(sh.includes('-DGGML_METAL_MACOSX_VERSION_MIN=13.3'), 'fetch-sidecars.sh must pass -DGGML_METAL_MACOSX_VERSION_MIN=13.3');
+  assert.ok(sh.includes('-DBUILD_SHARED_LIBS=OFF'), 'fetch-sidecars.sh must build static standalone sidecars');
+  assert.ok(sh.includes('-DSD_BUILD_SHARED_LIBS=OFF'), 'fetch-sidecars.sh must build static sd-cli');
+  assert.ok(sh.includes('-DSD_BUILD_SHARED_GGML_LIB=OFF'), 'fetch-sidecars.sh must build static ggml for sd-cli');
+  assert.ok(sh.includes('-DSD_METAL=ON'), 'fetch-sidecars.sh must enable Metal for arm64 sd-cli');
+  assert.ok(sh.includes('-DGGML_METAL_EMBED_LIBRARY=ON'), 'fetch-sidecars.sh must embed Metal shaders');
+  assert.ok(sh.includes('-DSD_WEBP=OFF'), 'fetch-sidecars.sh must disable WebP for standalone sd-cli');
+  assert.ok(sh.includes('-DSD_WEBM=OFF'), 'fetch-sidecars.sh must disable WebM for standalone sd-cli');
+  assert.ok(sh.includes('-DSD_SERVER_BUILD_FRONTEND=OFF'), 'fetch-sidecars.sh must disable sd-server frontend');
+  assert.ok(sh.includes('install_name_tool -add_rpath'), 'fetch-sidecars.sh must patch LC_RPATH for x64 piper');
+  assert.ok(sh.includes('codesign --force --sign -'), 'fetch-sidecars.sh must ad-hoc codesign patched Mach-O binaries');
+  assert.ok(sh.includes('env -u DYLD_LIBRARY_PATH'), 'fetch-sidecars.sh must smoke-test sidecars without DYLD_LIBRARY_PATH');
+  assert.ok(sh.includes('sd/sd-cli'), 'fetch-sidecars.sh must verify sd/sd-cli');
 
   const ps1 = fs.readFileSync(PS1_SCRIPT, 'utf8');
   assert.ok(ps1.includes('sidecars.lock.json'));

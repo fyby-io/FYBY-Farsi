@@ -56,9 +56,12 @@ function withFixture(overrides, fn) {
 }
 
 test('passes cleanly on the repository with and without --tag', () => {
+  const pkgVersion = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'),
+  ).version;
   const res = checkVersionParity({ rootDir: REPO_ROOT });
   assert.equal(res.ok, true, res.errors.join('\n'));
-  assert.equal(res.version, '0.2.0');
+  assert.equal(res.version, pkgVersion);
 
   const tagged = checkVersionParity({ rootDir: REPO_ROOT, tag: `v${res.version}` });
   assert.equal(tagged.ok, true, tagged.errors.join('\n'));

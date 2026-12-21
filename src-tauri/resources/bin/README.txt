@@ -8,7 +8,7 @@ or populate this directory automatically using the platform sidecar scripts
 Bundled payloads:
 1. Local LLM Inference (`llama.cpp`):
    - Windows: `llama-server.exe` + ggml / Vulkan / CPU runtime DLLs (`ggml.dll`, `ggml-base.dll`, `ggml-cpu-*.dll`, `ggml-vulkan.dll`, `llama.dll`, `llama-server-impl.dll`, `llama-common.dll`, etc.)
-   - macOS:   `llama-server` + Metal / CPU runtime `.dylib` libraries (`libllama*.dylib`, `libggml*.dylib`, `libllama-server-impl.dylib`, and `*.metal` if present)
+   - macOS:   `llama-server` + transitive runtime `.dylib` libraries (`arm64`: Metal + CPU; `x64`: CPU + BLAS; `libllama*.dylib`, `libggml*.dylib`, `libllama-server-impl.dylib`, and `*.metal` if present)
 
 2. Local Persian TTS (zero-Python CPU-only Piper ONNX):
    - Windows: `piper.exe`, `onnxruntime.dll`, `piper_phonemize.dll`, `espeak-ng.dll`, `libtashkeel_model.ort`, and `espeak-ng-data/`
@@ -22,7 +22,7 @@ Bundled payloads:
 
 4. Offline Image Studio (`stable-diffusion.cpp`, isolated under `bin/sd/`):
    - Windows: `sd/sd-cli.exe` + isolated Vulkan/CPU runtime DLLs
-   - macOS (`arm64`): `sd/sd-cli` + isolated Metal `.dylib` / `.metal` files
+   - macOS (`arm64`): standalone static single-arch Metal `sd/sd-cli` built from pinned `stable-diffusion.cpp` + `ggml` source (zero `.dylib` / `.metal` files)
    - macOS (`x64`): optional user-local override under `backends/sd/`
 
 Runtime user data directories (relocatable via `FYBY_DATA_DIR`):

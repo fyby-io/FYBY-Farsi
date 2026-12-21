@@ -1,6 +1,6 @@
 [package]
 name = "fyby"
-version = "0.2.0"
+version = "0.2.1"
 description = "فای بای فارسی (FYBY Farsi) — Farsi-first, offline-capable Windows & macOS desktop AI workstation"
 authors = ["Shahab Mohi"]
 license-file = "../LICENSE"

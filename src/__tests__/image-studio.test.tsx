@@ -231,6 +231,72 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
     expect(host.textContent).toContain('۱۰۲۴ × ۱۰۲۴');
   });
 
+  it('shows bilingual manual-path guidance instead of one-click setup when enginePack is null', async () => {
+    const prevStatus = useImageGenStore.getState().status;
+    expect(prevStatus).not.toBeNull();
+    const manualStatus = {
+      ...(prevStatus as NonNullable<typeof prevStatus>),
+      binaryFound: false,
+      binaryPath: null,
+      enginePack: null,
+    };
+
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.spyOn(api, 'getImageGenStatus').mockResolvedValue(manualStatus);
+    vi.spyOn(api, 'listGeneratedImages').mockResolvedValue([]);
+    const openSettingsSpy = vi.spyOn(useSettingsStore.getState(), 'openSettingsTab');
+
+    try {
+      useImageGenStore.setState({
+        activeTab: 'create',
+        status: manualStatus,
+      });
+
+      await act(async () => {
+        root.render(<ImageStudioModal />);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      expect(host.textContent).not.toContain('One-click setup required');
+      expect(host.textContent).toContain('backends/sd/');
+      expect(host.textContent).toContain('Settings → Hardware & Remote');
+
+      const tab1Cta = host.querySelector<HTMLButtonElement>('#fyby-imagegen-setup-cta');
+      expect(tab1Cta).not.toBeNull();
+      await act(async () => {
+        tab1Cta?.click();
+      });
+      expect(openSettingsSpy).toHaveBeenCalledWith('hardware');
+
+      // Reopen on Models & Engine tab in Persian and verify manual hint + Settings CTA (and no 1-click install button)
+      useSettingsStore.setState({ activeModal: 'imagegen', locale: 'fa' });
+      useImageGenStore.setState({ activeTab: 'models' });
+      await act(async () => {
+        root.render(<ImageStudioModal />);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      expect(host.querySelector('#fyby-install-sd-engine-btn')).toBeNull();
+      expect(host.querySelector('[data-imagegen-manual-hint]')).not.toBeNull();
+      expect(host.textContent).not.toContain('نصب یک‌کلیکی موتور آفلاین تصویر');
+      expect(host.textContent).toContain('تنظیمات ← سخت‌افزار و سرور');
+
+      const tab3SettingsBtn = host.querySelector<HTMLButtonElement>('#fyby-sd-engine-settings-btn');
+      expect(tab3SettingsBtn).not.toBeNull();
+      await act(async () => {
+        tab3SettingsBtn?.click();
+      });
+      expect(openSettingsSpy).toHaveBeenCalledTimes(2);
+      expect(openSettingsSpy).toHaveBeenLastCalledWith('hardware');
+    } finally {
+      useImageGenStore.setState({ status: prevStatus });
+    }
+  });
+
   it('gates 120-item gallery thumbnail IPC calls to visible cards and caps retained cache entries', async () => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);

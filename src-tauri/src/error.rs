@@ -652,13 +652,12 @@ impl AppError {
                 message: format!("TTS engine binary not found: {bin}"),
                 message_fa: "موتور گفتار فارسی (Piper / Sherpa-ONNX) نصب نشده است.".to_string(),
                 recoverable: true,
-                suggestion_fa: Some(
-                    "فایل piper.exe را در پوشه bin قرار دهید یا از بخش «صداهای فارسی» تنظیم کنید."
-                        .to_string(),
-                ),
-                suggestion_en: Some(
-                    "Place piper in the bin folder or configure it under Persian Voices.".to_string(),
-                ),
+                suggestion_fa: Some(format!(
+                    "فایل {bin} را در پوشه bin قرار دهید یا از بخش «صداهای فارسی» تنظیم کنید."
+                )),
+                suggestion_en: Some(format!(
+                    "Place {bin} in the bin folder or configure it under Persian Voices."
+                )),
             },
             AppError::TtsVoiceNotInstalled(voice) => ErrorPayload {
                 code: ErrorCode::TtsVoiceNotInstalled,
@@ -948,5 +947,35 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("Hugging Face"));
+    }
+
+    #[test]
+    fn tts_binary_not_found_interpolates_platform_binary_name() {
+        let mac_payload = AppError::TtsBinaryNotFound("piper".into()).to_payload();
+        assert_eq!(mac_payload.message, "TTS engine binary not found: piper");
+        let suggestion_fa = mac_payload
+            .suggestion_fa
+            .as_deref()
+            .expect("suggestion_fa should be present");
+        let suggestion_en = mac_payload
+            .suggestion_en
+            .as_deref()
+            .expect("suggestion_en should be present");
+        assert!(suggestion_fa.contains("piper"));
+        assert!(!suggestion_fa.contains("piper.exe"));
+        assert!(suggestion_en.contains("piper"));
+        assert!(!suggestion_en.contains("piper.exe"));
+
+        let win_payload = AppError::TtsBinaryNotFound("piper.exe".into()).to_payload();
+        assert!(win_payload
+            .suggestion_fa
+            .as_deref()
+            .unwrap_or("")
+            .contains("piper.exe"));
+        assert!(win_payload
+            .suggestion_en
+            .as_deref()
+            .unwrap_or("")
+            .contains("piper.exe"));
     }
 }

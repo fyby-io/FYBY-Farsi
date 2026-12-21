@@ -178,20 +178,9 @@ pub fn shared_components_dir(paths: &AppPaths) -> PathBuf {
 }
 
 pub fn recommended_engine_pack(hw: &HardwareProfile) -> Option<ImageEnginePackSpec> {
-    if hw.os == "macos" && hw.arch == "aarch64" {
-        return Some(ImageEnginePackSpec {
-            id: "sd-cpp-macos-arm64-metal".to_string(),
-            release_tag: SD_CPP_RELEASE_TAG.to_string(),
-            backend: "metal".to_string(),
-            label_en: "stable-diffusion.cpp (Apple Silicon Metal)".to_string(),
-            label_fa: "موتور تصویر stable-diffusion.cpp (شتاب‌دهنده Apple Metal)".to_string(),
-            download_url: format!(
-                "https://github.com/leejet/stable-diffusion.cpp/releases/download/{SD_CPP_RELEASE_TAG}/sd-master-{SD_CPP_COMMIT_SHORT}-bin-Darwin-macOS-26.7.2-arm64.zip"
-            ),
-            approx_size_mb: 42,
-        });
-    }
-
+    // macOS arm64 bundles a static Metal `sd-cli` (minos 13.3) directly inside the DMG, and
+    // upstream stable-diffusion.cpp macOS zips target macOS 26.0 (crashing on macOS 13-15),
+    // so do not offer an upstream macOS auto-download pack.
     if hw.os == "windows" {
         let has_vulkan_gpu = hw
             .primary_gpu
@@ -1558,10 +1547,22 @@ mod tests {
         assert_eq!(plan_mac.backend, "metal");
         assert_eq!(plan_mac.recommended_model_id, "z-image-turbo-q6_k");
         assert!(!plan_mac.offload_to_cpu);
-        assert!(recommended_engine_pack(&mac_32g)
-            .unwrap()
-            .download_url
-            .contains("Darwin-macOS"));
+        assert!(
+            recommended_engine_pack(&mac_32g).is_none(),
+            "macOS arm64 bundles static sd-cli (minos 13.3) and must not point to broken macOS-26 upstream zips"
+        );
+
+        let mac_x64 = mock_hw("macos", "x86_64", 16384, None);
+        assert!(recommended_engine_pack(&mac_x64).is_none());
+
+        let win_pack = recommended_engine_pack(&win_8g).unwrap();
+        assert_eq!(win_pack.id, "sd-cpp-win-vulkan-x64");
+        assert!(win_pack.download_url.contains("win-vulkan-x64.zip"));
+
+        let win_cpu = mock_hw("windows", "x86_64", 16384, None);
+        let win_cpu_pack = recommended_engine_pack(&win_cpu).unwrap();
+        assert_eq!(win_cpu_pack.id, "sd-cpp-win-cpu-x64");
+        assert!(win_cpu_pack.download_url.contains("win-cpu-x64.zip"));
     }
 
     #[test]

@@ -19,9 +19,16 @@
       },
       "sd": {
         "release": "master-1163-0915ceb",
-        "commit": "0915ceb",
-        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1163-0915ceb/sd-master-0915ceb-bin-Darwin-macOS-26.7.2-arm64.zip",
-        "sha256": "f1f2304ef04385440bf2f781b32c21a44f53876e2be25f2df7662e20593ff39a"
+        "commit": "0915ceba368f3413fd964639d7a23843795b59a9",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/archive/0915ceba368f3413fd964639d7a23843795b59a9.tar.gz",
+        "sha256": "0118c074a76f14ea9b6c4d7f96d41f7244f3be07300f53f7e29509ae7c574733",
+        "notes": "Source tarball built into a static single-arch arm64 Metal sd-cli binary with MACOSX_DEPLOYMENT_TARGET=13.3 (replaces upstream fat macOS-26.7.2 zip with minos=26.0)."
+      },
+      "sd-ggml": {
+        "commit": "e9e6fe2c4c460eb7e6293c512acd6df777b4a7ac",
+        "url": "https://github.com/leejet/ggml/archive/e9e6fe2c4c460eb7e6293c512acd6df777b4a7ac.tar.gz",
+        "sha256": "4e744805dd0616741e3a131548f8756f2dffea1ca0bf37b0be14635725f8f3e1",
+        "notes": "Pinned leejet/ggml submodule commit required by stable-diffusion.cpp 0915ceba368f3413fd964639d7a23843795b59a9."
       }
     },
     "macos-x64": {

@@ -38,6 +38,7 @@ pnpm typecheck                    # TypeScript strict type-checking (tsc --noEmi
 pnpm test                         # Run Vitest unit tests once (vitest run)
 node scripts/test-sidecars-lock.mjs    # Verify sidecar SHA-256 lockfile & fetch scripts
 node scripts/check-version-parity.mjs  # Verify manifest & README version parity
+node scripts/test-version-parity.mjs   # Run version parity guard self-tests
 pnpm build                        # Typecheck and build production bundle (tsc --noEmit && vite build)
 ```
 

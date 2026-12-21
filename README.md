@@ -49,45 +49,45 @@ Click your platform below to download the latest one-file installer directly fro
   <table>
     <tr>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.1/FYBY_0.2.1_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
           <img src="design/icon-packs/08-plush-kashan/artwork/windows.webp" width="96" height="96" alt="Download FYBY Farsi for Windows" />
         </a>
       </td>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.1/FYBY_0.2.1_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Apple Silicon" />
         </a>
       </td>
       <td align="center" valign="middle" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.1/FYBY_0.2.1_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <img src="design/icon-packs/08-plush-kashan/artwork/mac.webp" width="96" height="96" alt="Download FYBY Farsi for macOS Intel" />
         </a>
       </td>
     </tr>
     <tr>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.1/FYBY_0.2.1_x64-setup.exe" title="Download FYBY Farsi for Windows x64">
           <strong>Windows (x64)</strong>
         </a><br />
         <sub>Windows 10 / 11 · NSIS Installer</sub><br />
-        <sub><code>FYBY_0.2.0_x64-setup.exe</code></sub><br />
+        <sub><code>FYBY_0.2.1_x64-setup.exe</code></sub><br />
         <sub>Vulkan · CPU · Optional CUDA 12.4</sub>
       </td>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.1/FYBY_0.2.1_aarch64.dmg" title="Download FYBY Farsi for macOS Apple Silicon (M1–M4)">
           <strong>macOS (Apple Silicon)</strong>
         </a><br />
-        <sub>macOS 11.3+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
-        <sub><code>FYBY_0.2.0_aarch64.dmg</code></sub><br />
+        <sub>macOS 13.3+ · M1 / M2 / M3 / M4 (arm64)</sub><br />
+        <sub><code>FYBY_0.2.1_aarch64.dmg</code></sub><br />
         <sub>Native Metal · Piper · Whisper · SD</sub>
       </td>
       <td align="center" valign="top" width="270">
-        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.0/FYBY_0.2.0_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
+        <a href="https://github.com/fyby-io/FYBY-Farsi/releases/download/v0.2.1/FYBY_0.2.1_x64.dmg" title="Download FYBY Farsi for macOS Intel (x86_64)">
           <strong>macOS (Intel)</strong>
         </a><br />
-        <sub>macOS 11.3+ · Intel (x86_64)</sub><br />
-        <sub><code>FYBY_0.2.0_x64.dmg</code></sub><br />
-        <sub>Metal · CPU · Piper ONNX TTS</sub>
+        <sub>macOS 13.3+ · Intel (x86_64)</sub><br />
+        <sub><code>FYBY_0.2.1_x64.dmg</code></sub><br />
+        <sub>CPU · BLAS · Piper ONNX TTS</sub>
       </td>
     </tr>
   </table>
@@ -104,7 +104,8 @@ Click your platform below to download the latest one-file installer directly fro
 
 > [!NOTE]
 > - **Windows:** Per-user NSIS installer (`installMode: currentUser`) — no Administrator privileges required, featuring a Farsi/English language selector and HiDPI Plush Kashan artwork resampled via Win32 GDI+ `HighQualityBicubic`. NVIDIA GPU users (driver `>= 550.54`) can install the verified **CUDA 12.4** runtime pack in 1 click inside **Settings → Hardware**.
-> - **macOS Gatekeeper (Unsigned Community Build):** Open the `.dmg`, drag **`FYBY.app`** to **`Applications`**, then on first launch **right-click (or Control-click) `FYBY.app` → Open** (or approve under **System Settings → Privacy & Security → Open Anyway**).
+> - **macOS Gatekeeper (Unsigned Community Build):** Requires **macOS 13.3 (Ventura) or later**. Open the `.dmg`, drag **`FYBY.app`** to **`Applications`**, then on first launch **right-click (or Control-click) `FYBY.app` → Open** (or approve under **System Settings → Privacy & Security → Open Anyway**).
+> - **Verify Your Download:** Download `SHA256SUMS.txt` next to your installer, then run `grep <installer> SHA256SUMS.txt | shasum -a 256 -c` (macOS), `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), or compare `Get-FileHash .\<installer> -Algorithm SHA256` against `SHA256SUMS.txt` (Windows PowerShell). Sigstore build provenance: `gh attestation verify <installer> --repo fyby-io/FYBY-Farsi`.
 
 ---
 
@@ -142,8 +143,8 @@ Every native binary is isolated in its own directory under `Contents/Resources/b
 
 | Engine | Role | Pinned Release | Isolation Path | Windows (x64) | macOS (`arm64`) | macOS (`x64`) |
 | --- | --- | --- | --- | --- | --- | --- |
-| **`llama-server`** | Local LLM + Vision (`mmproj`) | `llama.cpp b12867` | `bin/` | Vulkan + CPU *(CUDA 12.4 pack on-demand)* | Native Metal + CPU | Metal + CPU |
-| **`sd-cli`** | Offline Image Studio (`Z-Image-Turbo`) | `stable-diffusion.cpp master-1163-0915ceb` | `bin/sd/` | Vulkan + CPU | Native Metal + CPU | Local override (`backends/sd/`) |
+| **`llama-server`** | Local LLM + Vision (`mmproj`) | `llama.cpp b12867` | `bin/` | Vulkan + CPU *(CUDA 12.4 pack on-demand)* | Native Metal + CPU | CPU + BLAS |
+| **`sd-cli`** | Offline Image Studio (`Z-Image-Turbo`) | `stable-diffusion.cpp master-1163-0915ceb` | `bin/sd/` | Vulkan + CPU | Native `arm64` static + Metal (built from pinned source) | Local override (`backends/sd/`) |
 | **`whisper-cli`** | Offline Persian & Bilingual STT | `whisper.cpp b5907` (Win) / `v1.9.6` (macOS) | `bin/whisper/` | x64 CPU | Native `arm64` static + Metal (`whisper.cpp v1.9.6`) | Local override (`backends/whisper/`) |
 | **`piper`** | CPU-Only Persian ONNX TTS | `piper 2023.11.14-2` / `piper1-gpl a95d40d` | `bin/` + `espeak-ng-data/` | x64 CPU (`onnxruntime.dll`) | Native `arm64` (`piper1-gpl` + ORT `1.22.0`) | x64 CPU (`piper-phonemize 2023.11.14-4`) |
 
@@ -332,7 +333,7 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 <details>
 <summary><strong>Reliability, VRAM Safety &amp; Privacy Hardening Details</strong></summary>
 
-- **Zero-Orphan Process Lifecycle:** Local sidecars bind strictly to `127.0.0.1` with a per-launch 256-bit random `--api-key`. On Windows, every child process attaches to a **Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** so VRAM frees instantly even on crash; on macOS, bundled dylibs resolve cleanly from `Contents/Resources/bin/`.
+- **Zero-Orphan Process Lifecycle:** Local sidecars bind strictly to `127.0.0.1` with a per-launch 256-bit random `--api-key`. On Windows, every child process attaches to a **Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** so VRAM frees instantly even on crash; on macOS, bundled dylibs resolve cleanly from `Contents/Resources/bin/` via `@rpath` / `@loader_path` (no `DYLD_LIBRARY_PATH` required).
 - **Automatic VRAM Auto-Fit &amp; OOM Recovery:** Inspects GGUF v1–v3 metadata (`architecture`, `block_count`, `context_length`, attention KV head/key/value dimensions, hybrid SSM/`rs cache` indicators) to compute exact KV-cache size and dynamic partial GPU offload, leverages `llama-server --fit on --fit-target <MiB>`, and runs a 3-step automatic startup OOM recovery ladder if VRAM is exhausted.
 - **Stable KV Prompt-Cache Reuse:** Requests set `cache_prompt: true`, and long conversations are trimmed in hysteresis chunks (down to a 70% low-water mark) instead of one message per turn, so the shared prompt prefix — and its server-side KV cache — stays reusable.
 - **Byte-Buffered UTF-8 SSE Framing:** Buffers raw TCP bytes until `\n` before UTF-8 decoding — eliminating `U+FFFD` corruption when multi-byte Persian glyphs or ZWNJ (`E2 80 8C`) split across packet boundaries — with a 180s idle timeout for large prefills.
@@ -352,7 +353,7 @@ FYBY stores all local state under **`%LOCALAPPDATA%\FYBY\`** on Windows and **`~
 - **Node.js** 22+ and **pnpm** 10+
 - **Rust** 1.83+ (`rustup` with the `rustfmt` &amp; `clippy` components)
 - **Windows:** Visual Studio C++ Build Tools (MSVC) &amp; Microsoft Edge WebView2 Runtime
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`), macOS 11.3+, and `cmake` (for native `arm64` Piper & `whisper-cli` builds)
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`), macOS 13.3+, and `cmake` (for native `arm64` Piper, `whisper-cli` & `sd-cli` builds)
 
 ### Commands
 
@@ -380,10 +381,11 @@ pnpm typecheck
 pnpm test
 node scripts/test-sidecars-lock.mjs     # Sidecar SHA-256 lock integrity
 node scripts/check-version-parity.mjs   # Manifest & README version parity
+node scripts/test-version-parity.mjs    # Version parity guard self-tests
 pnpm build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 
 # 6. Build one-file installers
 pnpm build:win          # Windows x64 NSIS (.exe)

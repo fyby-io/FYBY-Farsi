@@ -143,7 +143,8 @@ pub async fn speak_text_stream(
     {
         let mut active = state.active_tts.lock().await;
         active.remove(&session_id);
-        return Err(AppError::TtsBinaryNotFound("piper.exe".to_string()));
+        let bin_name = if cfg!(windows) { "piper.exe" } else { "piper" };
+        return Err(AppError::TtsBinaryNotFound(bin_name.to_string()));
     }
     if crate::tts::resolve_voice_files(&state.paths, &request.voice_id).is_none() {
         let mut active = state.active_tts.lock().await;
