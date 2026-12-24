@@ -224,6 +224,7 @@ export function SettingsModal() {
   const setUseRemoteProvider = useSettingsStore((s) => s.setUseRemoteProvider);
   const remoteProvider = useSettingsStore((s) => s.remoteProvider);
   const setRemoteProvider = useSettingsStore((s) => s.setRemoteProvider);
+  const flushRemoteProviderSave = useSettingsStore((s) => s.flushRemoteProviderSave);
   const remoteProviders = useSettingsStore((s) => s.remoteProviders);
   const activeRemoteProviderId = useSettingsStore((s) => s.activeRemoteProviderId);
   const selectRemoteProviderProfile = useSettingsStore((s) => s.selectRemoteProviderProfile);
@@ -320,6 +321,16 @@ export function SettingsModal() {
       setRequestedTab(settingsInitialTab);
     }
   }, [isOpen, settingsInitialTab]);
+
+  // Flush any pending debounced remote provider draft when modal closes or unmounts
+  useEffect(() => {
+    if (!isOpen) {
+      void flushRemoteProviderSave();
+    }
+    return () => {
+      void flushRemoteProviderSave();
+    };
+  }, [isOpen, flushRemoteProviderSave]);
 
   // Refresh contextual diagnostics when switching into relevant tabs
   useEffect(() => {
@@ -508,6 +519,7 @@ export function SettingsModal() {
   };
 
   const handleTestRemote = async () => {
+    await flushRemoteProviderSave();
     if (!endpointPreview.valid) {
       notify({
         message: isEn
@@ -552,6 +564,7 @@ export function SettingsModal() {
           setRemoteModelDropdownOpen(true);
           if (!remoteProvider.defaultModel.trim()) {
             setRemoteProvider({ ...remoteProvider, defaultModel: ids[0] });
+            void flushRemoteProviderSave();
           }
         }
         notify({
@@ -1012,6 +1025,11 @@ export function SettingsModal() {
     },
   ];
 
+  const handleCloseModal = () => {
+    void flushRemoteProviderSave();
+    setActiveModal(null);
+  };
+
   return (
     <StudioDialog
       titleId="fyby-settings-modal-title"
@@ -1019,7 +1037,7 @@ export function SettingsModal() {
       trapFocus
       guardOverlayDismiss
       guardImeEscape
-      onDismiss={() => setActiveModal(null)}
+      onDismiss={handleCloseModal}
     >
       <LachakCorner
         className="pointer-events-none absolute start-2.5 top-2.5 text-gold/35"
@@ -1049,7 +1067,7 @@ export function SettingsModal() {
 
         <button
           type="button"
-          onClick={() => setActiveModal(null)}
+          onClick={handleCloseModal}
           aria-label={isEn ? 'Close settings' : 'بستن تنظیمات'}
           className="fyby-ghost-btn shrink-0 rounded-xl p-2 text-ink-secondary"
         >
@@ -2597,6 +2615,9 @@ export function SettingsModal() {
                               label: e.target.value,
                             })
                           }
+                          onBlur={() => {
+                            void flushRemoteProviderSave();
+                          }}
                           placeholder={
                             isEn
                               ? 'e.g. Personal OpenAI, Work Gateway'
@@ -2616,12 +2637,13 @@ export function SettingsModal() {
                         <PackSelect
                           id="fyby-settings-protocol"
                           value={remoteProvider.format}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setRemoteProvider({
                               ...remoteProvider,
                               format: e.target.value as 'open_ai_compatible' | 'anthropic_messages',
-                            })
-                          }
+                            });
+                            void flushRemoteProviderSave();
+                          }}
                           className="fyby-inset-well w-full rounded-xl px-3 py-2 text-ink-primary outline-none"
                         >
                           <option
@@ -2677,6 +2699,9 @@ export function SettingsModal() {
                               defaultModel: e.target.value,
                             })
                           }
+                          onBlur={() => {
+                            void flushRemoteProviderSave();
+                          }}
                           placeholder="qwen2.5:7b"
                           className="fyby-inset-well bidi-ltr-isolate w-full rounded-xl px-3 py-2 font-mono text-xs text-ink-primary outline-none"
                         />
@@ -2719,6 +2744,7 @@ export function SettingsModal() {
                                       ...remoteProvider,
                                       defaultModel: modelId,
                                     });
+                                    void flushRemoteProviderSave();
                                     setRemoteModelDropdownOpen(false);
                                   }}
                                   className={`bidi-ltr-isolate flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-mono text-ui-11 ${
@@ -2755,6 +2781,9 @@ export function SettingsModal() {
                               baseUrl: e.target.value,
                             })
                           }
+                          onBlur={() => {
+                            void flushRemoteProviderSave();
+                          }}
                           placeholder="http://127.0.0.1:11434"
                           className="fyby-inset-well bidi-ltr-isolate w-full rounded-xl px-3 py-2 font-mono text-xs text-ink-primary outline-none"
                         />
@@ -2799,6 +2828,9 @@ export function SettingsModal() {
                                 apiKey: e.target.value || null,
                               })
                             }
+                            onBlur={() => {
+                              void flushRemoteProviderSave();
+                            }}
                             placeholder={
                               isEn
                                 ? 'Stored locally in SQLite only'
@@ -2820,7 +2852,10 @@ export function SettingsModal() {
                             <button
                               id="fyby-remote-apikey-clear"
                               type="button"
-                              onClick={() => setRemoteProvider({ ...remoteProvider, apiKey: null })}
+                              onClick={() => {
+                                setRemoteProvider({ ...remoteProvider, apiKey: null });
+                                void flushRemoteProviderSave();
+                              }}
                               className="fyby-ghost-btn shrink-0 rounded-xl border border-ruby-bright/50 px-2.5 py-2 text-ui-11 font-medium text-ink-secondary hover:bg-ruby-soft"
                             >
                               {isEn ? 'Clear' : 'پاک'}

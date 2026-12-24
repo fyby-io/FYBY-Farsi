@@ -16,14 +16,22 @@ Bundled payloads:
    - FYBY automatically passes `--espeak_data` pointing to `espeak-ng-data/`.
 
 3. Offline Persian & Bilingual STT (`whisper.cpp`, isolated under `bin/whisper/`):
-   - Windows: `whisper/whisper-cli.exe`, `whisper/whisper.dll`, and isolated `whisper/ggml*.dll`
-   - macOS (`arm64`): standalone static Metal-enabled `whisper/whisper-cli` built from pinned `whisper.cpp` (zero Homebrew dylib dependencies)
-   - macOS (`x64`): optional user-local override under `backends/whisper/`
+   - Windows: `whisper/whisper-server.exe` (warm daemon) + `whisper/whisper-cli.exe` (one-shot fallback),
+     `whisper/whisper.dll`, and isolated `whisper/ggml*.dll` (prebuilt `b5907` portable CPU)
+   - macOS (`arm64`): standalone static Metal `whisper/whisper-server` + `whisper/whisper-cli` built from
+     pinned `whisper.cpp v1.9.6` (zero Homebrew dylib dependencies)
+   - macOS (`x64`): standalone static CPU `whisper/whisper-server` + `whisper/whisper-cli` built from
+     pinned `whisper.cpp v1.9.6`
+   - FYBY prefers the warm `whisper-server` (loopback, per-launch random `--request-path`) and falls back
+     to `whisper-cli` automatically.
 
 4. Offline Image Studio (`stable-diffusion.cpp`, isolated under `bin/sd/`):
-   - Windows: `sd/sd-cli.exe` + isolated Vulkan/CPU runtime DLLs
-   - macOS (`arm64`): standalone static single-arch Metal `sd/sd-cli` built from pinned `stable-diffusion.cpp` + `ggml` source (zero `.dylib` / `.metal` files)
-   - macOS (`x64`): optional user-local override under `backends/sd/`
+   - Windows: `sd/sd-server.exe` (warm daemon) + `sd/sd-cli.exe` (one-shot fallback) + isolated Vulkan/CPU runtime DLLs
+   - macOS (`arm64`): standalone static single-arch Metal `sd/sd-server` + `sd/sd-cli` built from pinned
+     `stable-diffusion.cpp` + `ggml` source (zero `.dylib` / `.metal` files)
+   - macOS (`x64`): not bundled; optional user-local override under `backends/sd/`
+   - FYBY prefers the warm `sd-server` (loopback, per-launch random `--api-key`) and falls back to
+     `sd-cli` automatically.
 
 Runtime user data directories (relocatable via `FYBY_DATA_DIR`):
 - Windows default: `%LOCALAPPDATA%\FYBY\`
@@ -35,6 +43,6 @@ Subdirectories inside the runtime data folder:
                       includes BOTH CUDA runtime DLLs (`cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`)
                       AND the matching CUDA-compiled `llama-server.exe` + `ggml-cuda.dll` + `manifest.json`.
                       Used exclusively when the CUDA backend is selected; Vulkan/CPU launches remain isolated.
-- `backends/whisper/` Optional user-local override for `whisper-cli`
-- `backends/sd/`      Optional user-local override for `sd-cli`
+- `backends/whisper/` Optional user-local override for `whisper-server` / `whisper-cli`
+- `backends/sd/`      Optional user-local override for `sd-server` / `sd-cli`
 - `tts/`              Downloadable Persian ONNX voice models (`fa_IR-mana-medium`, `amir`, `ganji`, `gyro`).

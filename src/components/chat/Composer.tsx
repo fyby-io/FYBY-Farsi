@@ -4,6 +4,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -39,7 +40,7 @@ import {
 } from '@/lib/prompts';
 import { isImeComposing } from '@/lib/shortcuts';
 import { api, extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
-import type { EphemeralChatDocument } from '@/lib/types';
+import type { EphemeralChatDocument, MessageAttachment } from '@/lib/types';
 import { useAssistantStore } from '@/stores/assistantStore';
 import {
   MAX_PENDING_IMAGES,
@@ -58,6 +59,7 @@ import {
 } from '@/stores/settingsStore';
 import {
   estimateTokenCount,
+  estimateVisionImageTokens,
   selectIsConversationStreaming,
   useStreamStore,
 } from '@/stores/streamStore';
@@ -66,11 +68,11 @@ import { useSttStore } from '@/stores/sttStore';
 const MAX_ATTACHMENT_BYTES = 512 * 1024;
 const MAX_DOCUMENT_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES = 12 * 1024 * 1024;
-const MAX_IMAGE_DIMENSION = 2048;
+export const MAX_IMAGE_DIMENSION = 1280;
+const OPAQUE_PNG_REENCODE_BYTES = 1024 * 1024;
 const MAX_ATTACHMENTS = 6;
 const LARGE_PASTE_BYTES = 8 * 1024;
 const LARGE_PASTE_LINES = 150;
-const VISION_TOKENS_PER_IMAGE = 512;
 
 const ALLOWED_DOCUMENT_EXTENSIONS = new Set(['pdf', 'docx']);
 const ALLOWED_DOCUMENT_MIME_TYPES = new Set([
@@ -233,6 +235,36 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+export function resolveNormalizedCanvasMime(
+  mimeType: string,
+  fileSize: number,
+  hasAlpha: boolean,
+): 'image/png' | 'image/jpeg' {
+  if (hasAlpha) {
+    return 'image/png';
+  }
+  const oversizedPng = mimeType === 'image/png' && fileSize > OPAQUE_PNG_REENCODE_BYTES;
+  return mimeType === 'image/png' && !oversizedPng && fileSize <= 4 * 1024 * 1024
+    ? 'image/png'
+    : 'image/jpeg';
+}
+
+function canvasHasTransparency(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): boolean {
+  try {
+    const { data } = ctx.getImageData(0, 0, width, height);
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 255) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 async function prepareImageForVision(file: File): Promise<Omit<PendingImageAttachment, 'id'>> {
   const mimeType = inferImageMime(file);
   const rawDataUrl = await readFileAsDataUrl(file);
@@ -240,7 +272,7 @@ async function prepareImageForVision(file: File): Promise<Omit<PendingImageAttac
     file.name?.trim() ||
     `pasted-image-${Date.now()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png'}`;
 
-  // Inspect dimensions and gently downscale oversized >2048px images in real browsers
+  // Inspect dimensions and downscale oversized >1280px images in real browsers
   if (typeof Image === 'undefined' || typeof document === 'undefined' || mimeType === 'image/gif') {
     return {
       fileName: fallbackName,
@@ -257,8 +289,12 @@ async function prepareImageForVision(file: File): Promise<Omit<PendingImageAttac
     img.onload = () => {
       const natW = img.naturalWidth || 0;
       const natH = img.naturalHeight || 0;
+      const oversizedPng = mimeType === 'image/png' && file.size > OPAQUE_PNG_REENCODE_BYTES;
       const needsResize =
-        natW > MAX_IMAGE_DIMENSION || natH > MAX_IMAGE_DIMENSION || file.size > 4 * 1024 * 1024;
+        natW > MAX_IMAGE_DIMENSION ||
+        natH > MAX_IMAGE_DIMENSION ||
+        oversizedPng ||
+        file.size > 4 * 1024 * 1024;
 
       if (!needsResize || natW === 0 || natH === 0) {
         resolve({
@@ -292,9 +328,26 @@ async function prepareImageForVision(file: File): Promise<Omit<PendingImageAttac
           return;
         }
         ctx.drawImage(img, 0, 0, targetW, targetH);
-        const outMime =
-          mimeType === 'image/png' && file.size <= 4 * 1024 * 1024 ? 'image/png' : 'image/jpeg';
-        const resizedUrl = canvas.toDataURL(outMime, 0.9);
+        const hasAlpha = mimeType !== 'image/jpeg' && canvasHasTransparency(ctx, targetW, targetH);
+        if (
+          hasAlpha &&
+          mimeType === 'image/png' &&
+          natW <= MAX_IMAGE_DIMENSION &&
+          natH <= MAX_IMAGE_DIMENSION &&
+          file.size <= 4 * 1024 * 1024
+        ) {
+          resolve({
+            fileName: fallbackName,
+            mimeType,
+            dataUrl: rawDataUrl,
+            sizeBytes: file.size || Math.round((rawDataUrl.length * 3) / 4),
+            width: natW,
+            height: natH,
+          });
+          return;
+        }
+        const outMime = resolveNormalizedCanvasMime(mimeType, file.size, hasAlpha);
+        const resizedUrl = canvas.toDataURL(outMime, 0.88);
         resolve({
           fileName: fallbackName,
           mimeType: outMime,
@@ -435,6 +488,7 @@ const EMPTY_MESSAGES: readonly {
   role: string;
   content: string;
   tokenCount: number;
+  attachments?: readonly MessageAttachment[];
 }[] = [];
 const EMPTY_EPHEMERAL_DOCS: readonly EphemeralChatDocument[] = [];
 
@@ -711,28 +765,51 @@ export function Composer() {
     [effectiveSystemPrompt],
   );
 
+  const includeHistoricalImages = useRemoteProvider || Boolean(sidecar?.mmprojActive);
+
   // Conversation + draft token estimation & context window ratio
   const conversationTokens = useMemo(() => {
     let total = 0;
     for (const msg of activeMessages) {
       total += msg.tokenCount > 0 ? msg.tokenCount : estimateTokenCount(msg.content);
+      if (includeHistoricalImages && msg.attachments && msg.attachments.length > 0) {
+        for (const att of msg.attachments) {
+          if (att.kind === 'image') {
+            total += estimateVisionImageTokens(att.width, att.height);
+          }
+        }
+      }
     }
     return total;
-  }, [activeMessages]);
+  }, [activeMessages, includeHistoricalImages]);
 
   const attachmentPayload = useMemo(
     () => (attachments.length > 0 ? buildAttachedBlocks(attachments) : ''),
     [attachments],
   );
 
-  const draftTokens = useMemo(() => {
-    const combined = attachmentPayload
-      ? text.trim()
-        ? `${attachmentPayload}\n\n${text}`
-        : attachmentPayload
-      : text;
-    return estimateTokenCount(combined) + pendingImages.length * VISION_TOKENS_PER_IMAGE;
-  }, [attachmentPayload, pendingImages.length, text]);
+  const attachmentTokens = useMemo(
+    () => (attachmentPayload ? estimateTokenCount(attachmentPayload) : 0),
+    [attachmentPayload],
+  );
+
+  const hasAttachmentPayload = attachmentPayload.length > 0;
+  const deferredText = useDeferredValue(text);
+
+  const draftTextTokens = useMemo(() => {
+    if (hasAttachmentPayload && !deferredText.trim()) {
+      return 0;
+    }
+    return estimateTokenCount(deferredText);
+  }, [hasAttachmentPayload, deferredText]);
+
+  const pendingImageTokens = useMemo(
+    () =>
+      pendingImages.reduce((sum, img) => sum + estimateVisionImageTokens(img.width, img.height), 0),
+    [pendingImages],
+  );
+
+  const draftTokens = attachmentTokens + draftTextTokens + pendingImageTokens;
 
   const activeProfileCtx = activeProfile?.ctxSize ?? null;
 
@@ -815,7 +892,7 @@ export function Composer() {
       const targetConvId = activeConversationId;
       const startSession = draftSessionRef.current;
       const added: AttachedContextFile[] = [];
-      let cumulativeInlineTokens = attachmentPayload ? estimateTokenCount(attachmentPayload) : 0;
+      let cumulativeInlineTokens = attachmentTokens;
       let remainingSlots = Math.max(0, MAX_ATTACHMENTS - attachments.length - ephemeralDocs.length);
       let remainingImageSlots = Math.max(
         0,
@@ -909,51 +986,44 @@ export function Composer() {
                 existingInlineTokens: cumulativeInlineTokens,
               });
             } catch (invokeErr) {
-              if (!isTauriRuntime()) {
-                const msg = invokeErr instanceof Error ? invokeErr.message : String(invokeErr);
-                const isMissingTauriBridge =
-                  msg.includes('__TAURI_INTERNALS__') || msg.includes('invoke');
-                if (isMissingTauriBridge) {
-                  const ext = getFileExtension(file.name);
-                  const isLarge = file.size > 120 * 1024;
-                  result = isLarge
-                    ? {
-                        mode: 'retrieval' as const,
-                        fileName: file.name,
-                        fileKind: ext,
-                        sizeBytes: file.size,
-                        charCount: Math.max(12000, Math.round(file.size / 2)),
-                        lineCount: 240,
-                        sectionCount: Math.max(8, Math.round(file.size / 15000)),
-                        estimatedTokens: 6000,
-                        tokenBudget: Math.min(
-                          10000,
-                          Math.max(1600, Math.floor((ctxLimit * 30) / 100)),
-                        ),
-                        text: null,
-                        collectionId: activeEphemeralColId ?? `preview-eph-${Date.now()}`,
-                        documentId: `preview-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                      }
-                    : {
-                        mode: 'inline' as const,
-                        fileName: file.name,
-                        fileKind: ext,
-                        sizeBytes: file.size,
-                        charCount: 160,
-                        lineCount: 4,
-                        sectionCount: 1,
-                        estimatedTokens: 64,
-                        tokenBudget: Math.min(
-                          10000,
-                          Math.max(1600, Math.floor((ctxLimit * 30) / 100)),
-                        ),
-                        text: `### Page 1\nExtracted preview text from ${file.name}.`,
-                        collectionId: null,
-                        documentId: null,
-                      };
-                } else {
-                  throw invokeErr;
-                }
+              if (!isTauriRuntime() && invokeErr instanceof TypeError) {
+                const ext = getFileExtension(file.name);
+                const isLarge = file.size > 120 * 1024;
+                result = isLarge
+                  ? {
+                      mode: 'retrieval' as const,
+                      fileName: file.name,
+                      fileKind: ext,
+                      sizeBytes: file.size,
+                      charCount: Math.max(12000, Math.round(file.size / 2)),
+                      lineCount: 240,
+                      sectionCount: Math.max(8, Math.round(file.size / 15000)),
+                      estimatedTokens: 6000,
+                      tokenBudget: Math.min(
+                        10000,
+                        Math.max(1600, Math.floor((ctxLimit * 30) / 100)),
+                      ),
+                      text: null,
+                      collectionId: activeEphemeralColId ?? `preview-eph-${Date.now()}`,
+                      documentId: `preview-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    }
+                  : {
+                      mode: 'inline' as const,
+                      fileName: file.name,
+                      fileKind: ext,
+                      sizeBytes: file.size,
+                      charCount: 160,
+                      lineCount: 4,
+                      sectionCount: 1,
+                      estimatedTokens: 64,
+                      tokenBudget: Math.min(
+                        10000,
+                        Math.max(1600, Math.floor((ctxLimit * 30) / 100)),
+                      ),
+                      text: `### Page 1\nExtracted preview text from ${file.name}.`,
+                      collectionId: null,
+                      documentId: null,
+                    };
               } else {
                 throw invokeErr;
               }
@@ -1083,7 +1153,7 @@ export function Composer() {
     [
       activeConversationId,
       addEphemeralDocument,
-      attachmentPayload,
+      attachmentTokens,
       attachments.length,
       ctxLimit,
       dict,

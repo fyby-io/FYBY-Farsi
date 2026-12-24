@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS model_profiles (
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL DEFAULT '',
     model_profile_id TEXT,
     system_prompt_override TEXT,
     active_leaf_id TEXT,
@@ -94,6 +95,32 @@ CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF normalized_content ON m
     VALUES ('delete', old.rowid, old.normalized_content);
     INSERT INTO messages_fts(rowid, normalized_content)
     VALUES (new.rowid, new.normalized_content);
+END;
+
+-- Full-Text Search (FTS5) external-content table bound to `conversations`, indexed with
+-- Persian-normalized, diacritic-stripped, ZWNJ- and space-collapsed-tolerant titles via `rowid`.
+CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(
+    normalized_title,
+    content='conversations',
+    content_rowid='rowid',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS conversations_ai AFTER INSERT ON conversations BEGIN
+    INSERT INTO conversations_fts(rowid, normalized_title)
+    VALUES (new.rowid, new.normalized_title);
+END;
+
+CREATE TRIGGER IF NOT EXISTS conversations_ad AFTER DELETE ON conversations BEGIN
+    INSERT INTO conversations_fts(conversations_fts, rowid, normalized_title)
+    VALUES ('delete', old.rowid, old.normalized_title);
+END;
+
+CREATE TRIGGER IF NOT EXISTS conversations_au AFTER UPDATE OF normalized_title ON conversations BEGIN
+    INSERT INTO conversations_fts(conversations_fts, rowid, normalized_title)
+    VALUES ('delete', old.rowid, old.normalized_title);
+    INSERT INTO conversations_fts(rowid, normalized_title)
+    VALUES (new.rowid, new.normalized_title);
 END;
 
 -- Local RAG embeddings table ready for `sqlite-vec` (`vec0` virtual table upgrade)

@@ -89,6 +89,137 @@ function recordLastLoadedProfileId(profileId: string | null): void {
   }
 }
 
+type ModelStoreSet = (
+  partial:
+    | ModelStore
+    | Partial<ModelStore>
+    | ((state: ModelStore) => ModelStore | Partial<ModelStore>),
+) => void;
+type ModelStoreGet = () => ModelStore;
+
+interface RunModelDownloadOptions {
+  downloadId: string;
+  initialFilename: string;
+  initialTotalBytes: number | null;
+  invokeDownload: (
+    onProgress: (ev: DownloadProgressEvent) => void,
+    options: { hfToken: string | null; hfMirror: string | null },
+  ) => Promise<ModelProfile>;
+  onRetry: () => void;
+}
+
+async function runModelDownloadLifecycle(
+  set: ModelStoreSet,
+  get: ModelStoreGet,
+  {
+    downloadId,
+    initialFilename,
+    initialTotalBytes,
+    invokeDownload,
+    onRetry,
+  }: RunModelDownloadOptions,
+): Promise<ModelProfile | null> {
+  if (!isTauriRuntime()) return null;
+  const ext = readModelSettings();
+  const dict = getDict(ext.locale);
+
+  set((s) => ({
+    downloads: {
+      ...s.downloads,
+      [downloadId]: {
+        downloadId,
+        filename: initialFilename,
+        stage: 'downloading',
+        downloadedBytes: 0,
+        totalBytes: initialTotalBytes,
+        percent: 0,
+        speedBytesPerSec: 0,
+        etaSeconds: null,
+      },
+    },
+  }));
+
+  try {
+    const profile = await invokeDownload(
+      (ev) => {
+        set((s) => ({
+          downloads: { ...s.downloads, [downloadId]: ev },
+        }));
+      },
+      {
+        hfToken: ext.hfToken?.trim() || null,
+        hfMirror: ext.hfMirror?.trim() || null,
+      },
+    );
+    set((s) => {
+      const next = { ...s.downloads };
+      delete next[downloadId];
+      return {
+        downloads: next,
+        profiles: [profile, ...s.profiles.filter((p) => p.id !== profile.id)],
+      };
+    });
+    void get().refreshPartialDownloads();
+
+    const currentPrefs = readModelSettings();
+    const shouldNotifyDownload = currentPrefs.notifyOnDownloadComplete ?? true;
+    notify({
+      title: currentPrefs.locale === 'fa' ? 'دانلود مدل تکمیل شد' : 'Model Download Complete',
+      message:
+        currentPrefs.locale === 'fa'
+          ? `مدل «${profile.displayNameFa}» آماده اجراست.`
+          : `Model “${profile.name}” is downloaded and ready to load.`,
+      tone: 'success',
+      category: 'download',
+      playSound: shouldNotifyDownload,
+      desktopNotify: shouldNotifyDownload,
+      dedupeKey: `download-model-${downloadId}`,
+      action: {
+        label: currentPrefs.locale === 'fa' ? 'بارگذاری مدل' : 'Load Model',
+        onClick: () => {
+          void get().loadModel(profile.id);
+        },
+      },
+    });
+    return profile;
+  } catch (err) {
+    set((s) => {
+      const next = { ...s.downloads };
+      delete next[downloadId];
+      return { downloads: next };
+    });
+    void get().refreshPartialDownloads();
+
+    const payload = extractErrorPayload(err);
+    if (payload.code !== 'CANCELLED') {
+      notifyErrorPayload(payload, {
+        title: ext.locale === 'fa' ? 'خطا در دانلود مدل' : 'Model Download Failed',
+        category: 'download',
+        playSound: true,
+        dedupeKey: `download-model-${downloadId}`,
+        action:
+          payload.code === 'INSUFFICIENT_DISK_SPACE'
+            ? undefined
+            : {
+                label: dict.retry,
+                onClick: onRetry,
+              },
+      });
+    } else {
+      notify({
+        message:
+          ext.locale === 'fa'
+            ? 'دانلود متوقف شد؛ فایل نیمه‌تمام برای ادامه بعدی حفظ شده است.'
+            : 'Download cancelled; partial file kept for resume.',
+        tone: 'info',
+        category: 'download',
+        dedupeKey: `download-model-${downloadId}`,
+      });
+    }
+    return null;
+  }
+}
+
 export interface ModelStore {
   catalog: CatalogModel[];
   profiles: ModelProfile[];
@@ -260,106 +391,16 @@ export const useModelStore = create<ModelStore>((set, get) => ({
   },
 
   downloadCatalogModel: async (catalogId) => {
-    if (!isTauriRuntime()) return;
-    const ext = readModelSettings();
-    const dict = getDict(ext.locale);
-
-    set((s) => ({
-      downloads: {
-        ...s.downloads,
-        [catalogId]: {
-          downloadId: catalogId,
-          filename: catalogId,
-          stage: 'downloading',
-          downloadedBytes: 0,
-          totalBytes: null,
-          percent: 0,
-          speedBytesPerSec: 0,
-          etaSeconds: null,
-        },
+    await runModelDownloadLifecycle(set, get, {
+      downloadId: catalogId,
+      initialFilename: catalogId,
+      initialTotalBytes: null,
+      invokeDownload: (onProgress, options) =>
+        api.downloadCatalogModel(catalogId, onProgress, options),
+      onRetry: () => {
+        void get().downloadCatalogModel(catalogId);
       },
-    }));
-
-    try {
-      const profile = await api.downloadCatalogModel(
-        catalogId,
-        (ev) => {
-          set((s) => ({
-            downloads: { ...s.downloads, [catalogId]: ev },
-          }));
-        },
-        {
-          hfToken: ext.hfToken?.trim() || null,
-          hfMirror: ext.hfMirror?.trim() || null,
-        },
-      );
-      set((s) => {
-        const next = { ...s.downloads };
-        delete next[catalogId];
-        return {
-          downloads: next,
-          profiles: [profile, ...s.profiles.filter((p) => p.id !== profile.id)],
-        };
-      });
-      void get().refreshPartialDownloads();
-
-      const currentPrefs = readModelSettings();
-      const shouldNotifyDownload = currentPrefs.notifyOnDownloadComplete ?? true;
-      notify({
-        title: currentPrefs.locale === 'fa' ? 'دانلود مدل تکمیل شد' : 'Model Download Complete',
-        message:
-          currentPrefs.locale === 'fa'
-            ? `مدل «${profile.displayNameFa}» آماده اجراست.`
-            : `Model “${profile.name}” is downloaded and ready to load.`,
-        tone: 'success',
-        category: 'download',
-        playSound: shouldNotifyDownload,
-        desktopNotify: shouldNotifyDownload,
-        dedupeKey: `download-model-${catalogId}`,
-        action: {
-          label: currentPrefs.locale === 'fa' ? 'بارگذاری مدل' : 'Load Model',
-          onClick: () => {
-            void get().loadModel(profile.id);
-          },
-        },
-      });
-    } catch (err) {
-      set((s) => {
-        const next = { ...s.downloads };
-        delete next[catalogId];
-        return { downloads: next };
-      });
-      void get().refreshPartialDownloads();
-
-      const payload = extractErrorPayload(err);
-      if (payload.code !== 'CANCELLED') {
-        notifyErrorPayload(payload, {
-          title: ext.locale === 'fa' ? 'خطا در دانلود مدل' : 'Model Download Failed',
-          category: 'download',
-          playSound: true,
-          dedupeKey: `download-model-${catalogId}`,
-          action:
-            payload.code === 'INSUFFICIENT_DISK_SPACE'
-              ? undefined
-              : {
-                  label: dict.retry,
-                  onClick: () => {
-                    void get().downloadCatalogModel(catalogId);
-                  },
-                },
-        });
-      } else {
-        notify({
-          message:
-            ext.locale === 'fa'
-              ? 'دانلود متوقف شد؛ فایل نیمه‌تمام برای ادامه بعدی حفظ شده است.'
-              : 'Download cancelled; partial file kept for resume.',
-          tone: 'info',
-          category: 'download',
-          dedupeKey: `download-model-${catalogId}`,
-        });
-      }
-    }
+    });
   },
 
   searchHfModels: async (options) => {
@@ -382,111 +423,16 @@ export const useModelStore = create<ModelStore>((set, get) => ({
     });
   },
 
-  downloadHfModel: async (request) => {
-    if (!isTauriRuntime()) return null;
-    const ext = readModelSettings();
-    const dict = getDict(ext.locale);
-    const dlId = request.downloadId;
-
-    set((s) => ({
-      downloads: {
-        ...s.downloads,
-        [dlId]: {
-          downloadId: dlId,
-          filename: request.rfilename.split('/').pop() ?? request.rfilename,
-          stage: 'downloading',
-          downloadedBytes: 0,
-          totalBytes: request.sizeBytes ?? null,
-          percent: 0,
-          speedBytesPerSec: 0,
-          etaSeconds: null,
-        },
+  downloadHfModel: async (request) =>
+    runModelDownloadLifecycle(set, get, {
+      downloadId: request.downloadId,
+      initialFilename: request.rfilename.split('/').pop() ?? request.rfilename,
+      initialTotalBytes: request.sizeBytes ?? null,
+      invokeDownload: (onProgress, options) => api.downloadHfModel(request, onProgress, options),
+      onRetry: () => {
+        void get().downloadHfModel(request);
       },
-    }));
-
-    try {
-      const profile = await api.downloadHfModel(
-        request,
-        (ev) => {
-          set((s) => ({
-            downloads: { ...s.downloads, [dlId]: ev },
-          }));
-        },
-        {
-          hfToken: ext.hfToken?.trim() || null,
-          hfMirror: ext.hfMirror?.trim() || null,
-        },
-      );
-      set((s) => {
-        const next = { ...s.downloads };
-        delete next[dlId];
-        return {
-          downloads: next,
-          profiles: [profile, ...s.profiles.filter((p) => p.id !== profile.id)],
-        };
-      });
-      void get().refreshPartialDownloads();
-
-      const currentPrefs = readModelSettings();
-      const shouldNotifyDownload = currentPrefs.notifyOnDownloadComplete ?? true;
-      notify({
-        title: currentPrefs.locale === 'fa' ? 'دانلود مدل تکمیل شد' : 'Model Download Complete',
-        message:
-          currentPrefs.locale === 'fa'
-            ? `مدل «${profile.displayNameFa}» آماده اجراست.`
-            : `Model “${profile.name}” is downloaded and ready to load.`,
-        tone: 'success',
-        category: 'download',
-        playSound: shouldNotifyDownload,
-        desktopNotify: shouldNotifyDownload,
-        dedupeKey: `download-model-${dlId}`,
-        action: {
-          label: currentPrefs.locale === 'fa' ? 'بارگذاری مدل' : 'Load Model',
-          onClick: () => {
-            void get().loadModel(profile.id);
-          },
-        },
-      });
-      return profile;
-    } catch (err) {
-      set((s) => {
-        const next = { ...s.downloads };
-        delete next[dlId];
-        return { downloads: next };
-      });
-      void get().refreshPartialDownloads();
-
-      const payload = extractErrorPayload(err);
-      if (payload.code !== 'CANCELLED') {
-        notifyErrorPayload(payload, {
-          title: ext.locale === 'fa' ? 'خطا در دانلود مدل' : 'Model Download Failed',
-          category: 'download',
-          playSound: true,
-          dedupeKey: `download-model-${dlId}`,
-          action:
-            payload.code === 'INSUFFICIENT_DISK_SPACE'
-              ? undefined
-              : {
-                  label: dict.retry,
-                  onClick: () => {
-                    void get().downloadHfModel(request);
-                  },
-                },
-        });
-      } else {
-        notify({
-          message:
-            ext.locale === 'fa'
-              ? 'دانلود متوقف شد؛ فایل نیمه‌تمام برای ادامه بعدی حفظ شده است.'
-              : 'Download cancelled; partial file kept for resume.',
-          tone: 'info',
-          category: 'download',
-          dedupeKey: `download-model-${dlId}`,
-        });
-      }
-      return null;
-    }
-  },
+    }),
 
   cancelDownload: async (downloadId) => {
     if (!isTauriRuntime()) return;
@@ -681,13 +627,15 @@ export const useModelStore = create<ModelStore>((set, get) => ({
     set({ loadingModelId: targetId });
     try {
       // Pass null for ngl/ctx so backend computes iterative step-down from persisted profile,
-      // while preserving the user's backendPreference & llamaBinaryOverride.
+      // while preserving the user's backendPreference, llamaBinaryOverride, noMmap, & preferredGpuIndex.
       const sidecar = await api.recoverFromVramOom(
         targetId,
         null,
         null,
         settings.backendPreference === 'auto' ? null : settings.backendPreference,
         settings.llamaBinaryOverride || null,
+        ext.noMmap ?? false,
+        ext.preferredGpuIndex ?? null,
       );
       const profiles = await api.listModelProfiles();
       set({ sidecar, profiles, loadingModelId: null, oomAlert: null });

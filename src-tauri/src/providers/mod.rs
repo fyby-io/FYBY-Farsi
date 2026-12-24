@@ -14,6 +14,10 @@ use crate::error::AppError;
 pub struct ChatImagePart {
     pub mime_type: String,
     pub base64_data: String,
+    #[serde(default, skip_serializing)]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing)]
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

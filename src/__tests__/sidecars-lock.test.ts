@@ -15,13 +15,13 @@ type LockManifest = {
 };
 
 describe('scripts/sidecars.lock.json manifest', () => {
-  it('defines pinned URLs and lowercase 64-char SHA-256 digests for all 12 macOS and Windows sidecar archives', () => {
+  it('defines pinned URLs and lowercase 64-char SHA-256 digests for all 13 macOS and Windows sidecar archives', () => {
     const manifest = sidecarsLock as LockManifest;
     expect(manifest.schemaVersion).toBe(1);
 
     const expectedEntries: Record<string, string[]> = {
       'macos-arm64': ['llama', 'piper1-gpl', 'whisper', 'sd', 'sd-ggml'],
-      'macos-x64': ['llama', 'piper', 'piper-phonemize'],
+      'macos-x64': ['llama', 'piper', 'piper-phonemize', 'whisper'],
       'windows-x64': ['llama', 'piper', 'whisper', 'sd'],
     };
 
@@ -39,8 +39,16 @@ describe('scripts/sidecars.lock.json manifest', () => {
         expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
       }
     }
-    expect(totalEntries).toBe(12);
-    expect(manifest.targets['macos-arm64'].whisper.url).toContain('ggml-org/whisper.cpp');
+    expect(totalEntries).toBe(13);
+    expect(manifest.targets['macos-arm64'].whisper.url).toContain(
+      'ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz',
+    );
+    expect(manifest.targets['macos-x64'].whisper.url).toContain(
+      'ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz',
+    );
+    expect(manifest.targets['windows-x64'].whisper.url).toContain(
+      'ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip',
+    );
     expect(manifest.targets['macos-arm64'].sd.url).toContain(
       'leejet/stable-diffusion.cpp/archive/',
     );

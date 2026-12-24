@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,9 +29,15 @@ const MAX_STDERR_TAIL_BYTES: usize = 8192;
 
 const PIPER_STREAMING_DATA_PLACEHOLDER: u32 = 0x7fff_f000;
 const PIPER_STREAMING_RIFF_PLACEHOLDER: u32 = PIPER_STREAMING_DATA_PLACEHOLDER + 36;
+/// Best-effort CPU thread hints for user-supplied OpenMP or ONNX Runtime >= 1.25 Piper binaries.
+/// Shipped `rhasspy/piper` (ORT 1.14.1, Eigen threadpool) and macOS arm64 `piper1-gpl` (ORT 1.22.0)
+/// ignore these env vars, while `piper1-gpl` caps intra-op threads internally at `min(perf_cores, 4)`.
+const PIPER_INTRA_OP_THREADS: &str = "2";
+const PIPER_INTER_OP_THREADS: &str = "1";
 const WAV_FLUSH_POLL_TIMEOUT: Duration = Duration::from_millis(500);
 const WAV_FLUSH_POLL_INITIAL_DELAY: Duration = Duration::from_millis(5);
 const WAV_FLUSH_POLL_MAX_DELAY: Duration = Duration::from_millis(25);
+const WAV_STREAMING_STABILITY_WINDOW: Duration = Duration::from_millis(25);
 const WAV_REMOVE_MAX_ATTEMPTS: usize = 10;
 const WAV_REMOVE_RETRY_DELAY: Duration = Duration::from_millis(15);
 
@@ -119,16 +125,23 @@ fn resolve_tts_binary(
     None
 }
 
-fn read_voice_sample_rate(config_path: &Path) -> u32 {
-    std::fs::read_to_string(config_path)
+fn parse_voice_sample_rate(raw: &str) -> Option<u32> {
+    serde_json::from_str::<Value>(raw)
         .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .and_then(|v| {
             v.get("audio")
                 .and_then(|a| a.get("sample_rate"))
                 .and_then(|sr| sr.as_u64())
         })
-        .map(|sr| sr as u32)
+        .and_then(|sr| u32::try_from(sr).ok())
+        .filter(|&sr| sr > 0)
+}
+
+async fn read_voice_sample_rate(config_path: &Path) -> u32 {
+    tokio::fs::read_to_string(config_path)
+        .await
+        .ok()
+        .and_then(|raw| parse_voice_sample_rate(&raw))
         .unwrap_or(22_050)
 }
 
@@ -140,6 +153,7 @@ fn read_voice_sample_rate(config_path: &Path) -> u32 {
 pub struct PiperOnnxProvider {
     paths: AppPaths,
     binary_override: Option<PathBuf>,
+    sample_rate_cache: AsyncMutex<HashMap<PathBuf, u32>>,
 }
 
 impl PiperOnnxProvider {
@@ -147,6 +161,7 @@ impl PiperOnnxProvider {
         Self {
             paths,
             binary_override: binary_override.map(Into::into),
+            sample_rate_cache: AsyncMutex::new(HashMap::new()),
         }
     }
 
@@ -170,18 +185,9 @@ impl PiperOnnxProvider {
     }
 }
 
-fn build_piper_base_command(
-    bin_path: &Path,
-    onnx_path: &Path,
-    cfg_path: &Path,
-    length_scale: f32,
-) -> Command {
+fn build_tts_base_command(bin_path: &Path) -> Command {
     let mut cmd = Command::new(bin_path);
     configure_hidden_command(&mut cmd);
-
-    let onnx_arg = to_short_path_if_non_ascii(onnx_path);
-    let cfg_arg = to_short_path_if_non_ascii(cfg_path);
-
     if let Some(bin_dir) = bin_path.parent() {
         if !bin_dir.as_os_str().is_empty() {
             cmd.current_dir(bin_dir);
@@ -195,6 +201,24 @@ fn build_piper_base_command(
                     cmd.env("DYLD_LIBRARY_PATH", joined);
                 }
             }
+        }
+    }
+    cmd
+}
+
+fn build_piper_base_command(
+    bin_path: &Path,
+    onnx_path: &Path,
+    cfg_path: &Path,
+    length_scale: f32,
+) -> Command {
+    let mut cmd = build_tts_base_command(bin_path);
+
+    let onnx_arg = to_short_path_if_non_ascii(onnx_path);
+    let cfg_arg = to_short_path_if_non_ascii(cfg_path);
+
+    if let Some(bin_dir) = bin_path.parent() {
+        if !bin_dir.as_os_str().is_empty() {
             let espeak_dir = bin_dir.join("espeak-ng-data");
             if espeak_dir.is_dir() {
                 cmd.arg("--espeak_data")
@@ -213,8 +237,14 @@ fn build_piper_base_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // Force CPU execution so GPU VRAM stays untouched for the local LLM
-    cmd.env("ORT_DISABLE_CUDA", "1");
+    // Force CPU execution so GPU VRAM stays untouched for the local LLM, and pass best-effort
+    // OpenMP / ONNX Runtime >= 1.25 thread hints for user-supplied Piper builds (shipped
+    // ORT 1.14.1 / 1.22.0 builds ignore these env vars, and macOS `piper1-gpl` already caps
+    // intra-op threads internally at `min(perf_cores, 4)` with inter-op threads = 1).
+    cmd.env("ORT_DISABLE_CUDA", "1")
+        .env("OMP_NUM_THREADS", PIPER_INTRA_OP_THREADS)
+        .env("ORT_INTRA_OP_NUM_THREADS", PIPER_INTRA_OP_THREADS)
+        .env("ORT_INTER_OP_NUM_THREADS", PIPER_INTER_OP_THREADS);
     cmd
 }
 
@@ -256,14 +286,16 @@ fn make_temp_wav_path() -> PathBuf {
     base_dir.join(format!("fyby_tts_{}.wav", uuid::Uuid::new_v4()))
 }
 
-/// Returns `true` when `raw_wav` contains a complete RIFF/WAVE header and `data` chunk payload.
-/// For standard non-streaming WAVs (such as `rhasspy/piper 2023.11.14-2`), verifies both
-/// `raw_wav.len() >= 8 + riff_chunk_size` and full `data` chunk length so a mid-flush
-/// `~ofstream()` buffer is never mistaken for EOF. For streaming placeholder WAVs
-/// (`0x7ffff000`, emitted by `OHF-Voice/piper1-gpl`), verifies `>= 44` bytes and non-empty `data`.
-fn is_wav_complete(raw_wav: &[u8]) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WavCompleteness {
+    Incomplete,
+    CompleteExact,
+    CompleteStreaming,
+}
+
+fn inspect_wav_completeness(raw_wav: &[u8]) -> WavCompleteness {
     if raw_wav.len() < 44 || &raw_wav[0..4] != b"RIFF" || &raw_wav[8..12] != b"WAVE" {
-        return false;
+        return WavCompleteness::Incomplete;
     }
 
     let riff_chunk_size = u32::from_le_bytes([raw_wav[4], raw_wav[5], raw_wav[6], raw_wav[7]]);
@@ -271,10 +303,11 @@ fn is_wav_complete(raw_wav: &[u8]) -> bool {
     if !is_streaming_riff {
         let expected_total = 8usize.saturating_add(riff_chunk_size as usize);
         if raw_wav.len() < expected_total {
-            return false;
+            return WavCompleteness::Incomplete;
         }
     }
 
+    let mut frame_bytes: Option<usize> = None;
     let mut offset = 12usize;
     while offset + 8 <= raw_wav.len() {
         let chunk_id = &raw_wav[offset..offset + 4];
@@ -286,48 +319,123 @@ fn is_wav_complete(raw_wav: &[u8]) -> bool {
         ]);
         offset += 8;
 
-        if chunk_id == b"data" {
+        if chunk_id == b"fmt " {
+            if chunk_size >= 16 && offset + 16 <= raw_wav.len() {
+                let num_channels =
+                    u16::from_le_bytes([raw_wav[offset + 2], raw_wav[offset + 3]]) as usize;
+                let block_align =
+                    u16::from_le_bytes([raw_wav[offset + 12], raw_wav[offset + 13]]) as usize;
+                let bits_per_sample =
+                    u16::from_le_bytes([raw_wav[offset + 14], raw_wav[offset + 15]]) as usize;
+
+                let computed_frame =
+                    if num_channels > 0 && bits_per_sample >= 16 && bits_per_sample % 8 == 0 {
+                        num_channels.saturating_mul(bits_per_sample / 8)
+                    } else {
+                        0
+                    };
+                if computed_frame >= 2 && (block_align == 0 || block_align == computed_frame) {
+                    frame_bytes = Some(computed_frame);
+                } else {
+                    frame_bytes = None;
+                }
+            } else {
+                frame_bytes = None;
+            }
+        } else if chunk_id == b"data" {
             if is_streaming_riff || chunk_size == PIPER_STREAMING_DATA_PLACEHOLDER {
-                return offset < raw_wav.len();
+                let Some(frame_size) = frame_bytes else {
+                    return WavCompleteness::Incomplete;
+                };
+                let payload_len = raw_wav.len().saturating_sub(offset);
+                return if payload_len >= frame_size && payload_len % frame_size == 0 {
+                    WavCompleteness::CompleteStreaming
+                } else {
+                    WavCompleteness::Incomplete
+                };
             }
             if chunk_size == 0 {
-                return false;
+                return WavCompleteness::Incomplete;
             }
             let data_end = offset.saturating_add(chunk_size as usize);
-            return raw_wav.len() >= data_end;
+            return if raw_wav.len() >= data_end {
+                WavCompleteness::CompleteExact
+            } else {
+                WavCompleteness::Incomplete
+            };
         }
 
         let advance = (chunk_size as usize).saturating_add((chunk_size as usize) & 1);
         if advance > raw_wav.len().saturating_sub(offset) {
-            return false;
+            return WavCompleteness::Incomplete;
         }
         offset += advance;
     }
 
-    false
+    WavCompleteness::Incomplete
+}
+
+/// Returns `true` when `raw_wav` contains a complete RIFF/WAVE header and `data` chunk payload.
+/// For standard non-streaming WAVs (such as `rhasspy/piper 2023.11.14-2`), verifies both
+/// `raw_wav.len() >= 8 + riff_chunk_size` and full `data` chunk length so a mid-flush
+/// `~ofstream()` buffer is never mistaken for EOF. For streaming placeholder WAVs
+/// (`0x7ffff000`, emitted by `OHF-Voice/piper1-gpl`), verifies a valid `fmt ` chunk plus
+/// non-empty, sample-frame-aligned `data` payload (rejecting 1-byte or partial-frame writes).
+#[cfg(test)]
+fn is_wav_complete(raw_wav: &[u8]) -> bool {
+    !matches!(
+        inspect_wav_completeness(raw_wav),
+        WavCompleteness::Incomplete
+    )
 }
 
 /// Polls `tokio::fs::read(path)` with brief backoff up to `max_wait` until the WAV file is
 /// completely flushed to disk. Tolerates `rhasspy/piper 2023.11.14-2` writing its stdout
 /// completion line before `~ofstream()` finishes flushing and closing the file handle.
+/// For streaming placeholder WAVs (`0x7ffff000`), requires valid sample-frame alignment and
+/// file-size stability across an elapsed window `>= WAV_STREAMING_STABILITY_WINDOW` (25ms)
+/// before accepting the file. Returns an explicit I/O error if `max_wait` expires before
+/// the WAV file becomes complete.
 async fn read_completed_wav_with_retry(
     path: &Path,
     max_wait: Duration,
 ) -> Result<Vec<u8>, std::io::Error> {
     let deadline = tokio::time::Instant::now() + max_wait;
     let mut delay = WAV_FLUSH_POLL_INITIAL_DELAY;
-    let mut last_bytes: Option<Vec<u8>> = None;
+    let mut streaming_stable_since: Option<(usize, tokio::time::Instant)> = None;
+    let mut last_incomplete_len: Option<usize> = None;
     let mut last_err: Option<std::io::Error> = None;
 
     loop {
+        let read_started = tokio::time::Instant::now();
         match tokio::fs::read(path).await {
-            Ok(bytes) => {
-                if is_wav_complete(&bytes) {
+            Ok(bytes) => match inspect_wav_completeness(&bytes) {
+                WavCompleteness::CompleteExact => {
                     return Ok(bytes);
                 }
-                last_bytes = Some(bytes);
-            }
+                WavCompleteness::CompleteStreaming => {
+                    match streaming_stable_since {
+                        Some((prev_len, first_seen)) if prev_len == bytes.len() => {
+                            if read_started.saturating_duration_since(first_seen)
+                                >= WAV_STREAMING_STABILITY_WINDOW
+                            {
+                                return Ok(bytes);
+                            }
+                        }
+                        _ => {
+                            streaming_stable_since =
+                                Some((bytes.len(), tokio::time::Instant::now()));
+                        }
+                    }
+                    last_incomplete_len = Some(bytes.len());
+                }
+                WavCompleteness::Incomplete => {
+                    streaming_stable_since = None;
+                    last_incomplete_len = Some(bytes.len());
+                }
+            },
             Err(e) => {
+                streaming_stable_since = None;
                 last_err = Some(e);
             }
         }
@@ -341,8 +449,15 @@ async fn read_completed_wav_with_retry(
         delay = (delay * 2).min(WAV_FLUSH_POLL_MAX_DELAY);
     }
 
-    if let Some(bytes) = last_bytes {
-        Ok(bytes)
+    if let Some(last_len) = last_incomplete_len {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!(
+                "Timed out after {}ms waiting for complete WAV file (last size: {} bytes)",
+                max_wait.as_millis(),
+                last_len
+            ),
+        ))
     } else {
         Err(last_err.unwrap_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::NotFound, "WAV output file not ready")
@@ -574,30 +689,50 @@ pub fn normalize_piper_wav(
     })
 }
 
-/// Shared one-shot Piper synthesis path using `build_piper_command` (`--output_file`).
-#[allow(clippy::too_many_arguments)]
-async fn synthesize_piper_oneshot(
-    bin_path: &Path,
-    onnx_path: &Path,
-    cfg_path: &Path,
-    trimmed: &str,
-    length_scale: f32,
-    sample_rate: u32,
+struct OneshotEngineLabels {
+    launch: &'static str,
+    timeout: &'static str,
+    exit: &'static str,
+}
+
+const PIPER_ONESHOT_LABELS: OneshotEngineLabels = OneshotEngineLabels {
+    launch: "piper",
+    timeout: "Piper",
+    exit: "Piper",
+};
+
+const SHERPA_ONESHOT_LABELS: OneshotEngineLabels = OneshotEngineLabels {
+    launch: "sherpa-onnx",
+    timeout: "Sherpa-ONNX",
+    exit: "sherpa-onnx",
+};
+
+/// Runs a one-shot TTS CLI command with Job Object lifecycle protection, concurrent
+/// stdout/stderr pipe draining, optional stdin delivery, external/internal cancellation,
+/// timeout enforcement, exit-status verification, and temporary WAV cleanup on all error paths.
+/// Returns the drained `stderr` bytes on success.
+async fn run_oneshot_tts_command(
+    mut cmd: Command,
+    tmp_wav: &Path,
+    stdin_text: Option<&str>,
     synthesis_timeout: Duration,
     cancel: CancellationToken,
     internal_cancel: Option<CancellationToken>,
-) -> Result<SynthesizedAudio, AppError> {
+    labels: OneshotEngineLabels,
+) -> Result<Vec<u8>, AppError> {
     let job = JobGuard::new()?;
-    let tmp_wav = make_temp_wav_path();
-    let mut cmd = build_piper_command(bin_path, onnx_path, cfg_path, &tmp_wav, length_scale);
+    let mut child = cmd.spawn().map_err(|e| {
+        AppError::TtsSynthesisFailed(format!("Failed to launch {}: {e}", labels.launch))
+    })?;
+    if let Err(e) = job.assign_child(&child) {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        let _ = tokio::fs::remove_file(tmp_wav).await;
+        return Err(e);
+    }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AppError::TtsSynthesisFailed(format!("Failed to launch piper: {e}")))?;
-    job.assign_child(&child)?;
-
-    // Drain stdout/stderr concurrently BEFORE writing stdin so neither rhasspy/piper
-    // nor piper1-gpl (which prints outputPath to stdout) can ever deadlock on a full pipe.
+    // Drain stdout/stderr concurrently BEFORE writing stdin so neither Piper
+    // (rhasspy/piper or piper1-gpl) nor Sherpa-ONNX can ever deadlock on a full pipe.
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
     let stdout_task = tokio::spawn(async move {
@@ -615,11 +750,13 @@ async fn synthesize_piper_oneshot(
         buf
     });
 
-    if let Some(mut stdin) = child.stdin.take() {
-        // Ignore BrokenPipe here so we still inspect Piper's real exit status & stderr below
-        let _ = stdin.write_all(trimmed.as_bytes()).await;
-        let _ = stdin.write_all(b"\n").await;
-        let _ = stdin.shutdown().await;
+    if let Some(text) = stdin_text {
+        if let Some(mut stdin) = child.stdin.take() {
+            // Ignore BrokenPipe here so we still inspect the real exit status & stderr below
+            let _ = stdin.write_all(text.as_bytes()).await;
+            let _ = stdin.write_all(b"\n").await;
+            let _ = stdin.shutdown().await;
+        }
     }
 
     let internal_fut = async move {
@@ -633,13 +770,13 @@ async fn synthesize_piper_oneshot(
         _ = cancel.cancelled() => {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            let _ = tokio::fs::remove_file(&tmp_wav).await;
+            let _ = tokio::fs::remove_file(tmp_wav).await;
             return Err(AppError::Cancelled);
         }
         _ = internal_fut => {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            let _ = tokio::fs::remove_file(&tmp_wav).await;
+            let _ = tokio::fs::remove_file(tmp_wav).await;
             return Err(AppError::Cancelled);
         }
         wait_res = tokio::time::timeout(synthesis_timeout, child.wait()) => {
@@ -647,18 +784,19 @@ async fn synthesize_piper_oneshot(
                 Ok(res) => match res {
                     Ok(s) => s,
                     Err(e) => {
-                        let _ = tokio::fs::remove_file(&tmp_wav).await;
+                        let _ = tokio::fs::remove_file(tmp_wav).await;
                         return Err(e.into());
                     }
                 },
                 Err(_) => {
                     let _ = child.kill().await;
                     let _ = child.wait().await;
-                    let _ = tokio::fs::remove_file(&tmp_wav).await;
-                    return Err(AppError::TtsSynthesisFailed(
-                        "مهلت تبدیل جمله به گفتار توسط Piper (۳۰ ثانیه) به پایان رسید."
-                            .to_string(),
-                    ));
+                    let _ = tokio::fs::remove_file(tmp_wav).await;
+                    return Err(AppError::TtsSynthesisFailed(format!(
+                        "مهلت تبدیل جمله به گفتار توسط {} ({} ثانیه) به پایان رسید.",
+                        labels.timeout,
+                        synthesis_timeout.as_secs()
+                    )));
                 }
             }
         }
@@ -668,13 +806,43 @@ async fn synthesize_piper_oneshot(
     let stderr_bytes = stderr_task.await.unwrap_or_default();
 
     if !status.success() {
-        let _ = tokio::fs::remove_file(&tmp_wav).await;
+        let _ = tokio::fs::remove_file(tmp_wav).await;
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         return Err(AppError::TtsSynthesisFailed(format!(
-            "Piper exited with {}: {}",
-            status, stderr
+            "{} exited with {}: {}",
+            labels.exit, status, stderr
         )));
     }
+
+    Ok(stderr_bytes)
+}
+
+/// Shared one-shot Piper synthesis path using `build_piper_command` (`--output_file`).
+#[allow(clippy::too_many_arguments)]
+async fn synthesize_piper_oneshot(
+    bin_path: &Path,
+    onnx_path: &Path,
+    cfg_path: &Path,
+    trimmed: &str,
+    length_scale: f32,
+    sample_rate: u32,
+    synthesis_timeout: Duration,
+    cancel: CancellationToken,
+    internal_cancel: Option<CancellationToken>,
+) -> Result<SynthesizedAudio, AppError> {
+    let tmp_wav = make_temp_wav_path();
+    let cmd = build_piper_command(bin_path, onnx_path, cfg_path, &tmp_wav, length_scale);
+
+    let stderr_bytes = run_oneshot_tts_command(
+        cmd,
+        &tmp_wav,
+        Some(trimmed),
+        synthesis_timeout,
+        cancel,
+        internal_cancel,
+        PIPER_ONESHOT_LABELS,
+    )
+    .await?;
 
     let raw_wav = match tokio::fs::read(&tmp_wav).await {
         Ok(bytes) => {
@@ -712,28 +880,11 @@ async fn synthesize_sherpa_oneshot(
     cancel: CancellationToken,
     internal_cancel: Option<CancellationToken>,
 ) -> Result<SynthesizedAudio, AppError> {
-    let job = JobGuard::new()?;
     let tmp_wav = make_temp_wav_path();
     let onnx_arg = to_short_path_if_non_ascii(onnx_path);
     let tmp_wav_arg = to_short_path_if_non_ascii(&tmp_wav);
 
-    let mut cmd = Command::new(bin_path);
-    configure_hidden_command(&mut cmd);
-    if let Some(bin_dir) = bin_path.parent() {
-        if !bin_dir.as_os_str().is_empty() {
-            cmd.current_dir(bin_dir);
-            #[cfg(target_os = "macos")]
-            {
-                let mut dyld_paths = vec![bin_dir.to_path_buf()];
-                if let Some(existing) = std::env::var_os("DYLD_LIBRARY_PATH") {
-                    dyld_paths.extend(std::env::split_paths(&existing));
-                }
-                if let Ok(joined) = std::env::join_paths(dyld_paths) {
-                    cmd.env("DYLD_LIBRARY_PATH", joined);
-                }
-            }
-        }
-    }
+    let mut cmd = build_tts_base_command(bin_path);
     cmd.arg(format!("--vits-model={}", onnx_arg.display()))
         .arg(format!("--vits-length-scale={length_scale:.3}"))
         .arg("--provider=cpu")
@@ -742,68 +893,27 @@ async fn synthesize_sherpa_oneshot(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AppError::TtsSynthesisFailed(format!("Failed to launch sherpa-onnx: {e}")))?;
-    job.assign_child(&child)?;
+    run_oneshot_tts_command(
+        cmd,
+        &tmp_wav,
+        None,
+        synthesis_timeout,
+        cancel,
+        internal_cancel,
+        SHERPA_ONESHOT_LABELS,
+    )
+    .await?;
 
-    let mut stderr_pipe = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(ref mut err) = stderr_pipe {
-            let _ = err.read_to_end(&mut buf).await;
+    let wav_bytes = match tokio::fs::read(&tmp_wav).await {
+        Ok(bytes) => {
+            let _ = tokio::fs::remove_file(&tmp_wav).await;
+            bytes
         }
-        buf
-    });
-
-    let internal_fut = async move {
-        match internal_cancel {
-            Some(tok) => tok.cancelled().await,
-            None => std::future::pending::<()>().await,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp_wav).await;
+            return Err(e.into());
         }
     };
-
-    let status = tokio::select! {
-        _ = cancel.cancelled() => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            let _ = tokio::fs::remove_file(&tmp_wav).await;
-            return Err(AppError::Cancelled);
-        }
-        _ = internal_fut => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            let _ = tokio::fs::remove_file(&tmp_wav).await;
-            return Err(AppError::Cancelled);
-        }
-        wait_res = tokio::time::timeout(synthesis_timeout, child.wait()) => {
-            match wait_res {
-                Ok(res) => res?,
-                Err(_) => {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    let _ = tokio::fs::remove_file(&tmp_wav).await;
-                    return Err(AppError::TtsSynthesisFailed(
-                        "مهلت تبدیل جمله به گفتار توسط Sherpa-ONNX (۳۰ ثانیه) به پایان رسید."
-                            .to_string(),
-                    ));
-                }
-            }
-        }
-    };
-
-    let stderr_bytes = stderr_task.await.unwrap_or_default();
-    if !status.success() {
-        let _ = tokio::fs::remove_file(&tmp_wav).await;
-        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
-        return Err(AppError::TtsSynthesisFailed(format!(
-            "sherpa-onnx exited with {}: {}",
-            status, stderr
-        )));
-    }
-
-    let wav_bytes = tokio::fs::read(&tmp_wav).await?;
-    let _ = tokio::fs::remove_file(&tmp_wav).await;
     let pcm_len = wav_bytes.len().saturating_sub(44);
     let duration_ms = (((pcm_len / 2) as u64) * 1000) / (sample_rate.max(1) as u64);
 
@@ -925,6 +1035,7 @@ struct WorkerPoolState {
     generation: u64,
     idle_task: Option<JoinHandle<()>>,
     json_input_unsupported: HashSet<PathBuf>,
+    sample_rate_cache: HashMap<PathBuf, u32>,
     shutting_down: bool,
 }
 
@@ -935,6 +1046,7 @@ impl WorkerPoolState {
             generation: 0,
             idle_task: None,
             json_input_unsupported: HashSet::new(),
+            sample_rate_cache: HashMap::new(),
             shutting_down: false,
         }
     }
@@ -1033,6 +1145,10 @@ impl TtsWorkerManager {
         }
 
         let mut state = self.inner.lock().await;
+        let voice_dir = self.paths.tts_dir().join(voice_id);
+        state
+            .sample_rate_cache
+            .retain(|cfg_path, _| !cfg_path.starts_with(&voice_dir));
         if state
             .worker
             .as_ref()
@@ -1137,7 +1253,6 @@ impl TtsWorkerManager {
         let (onnx_path, cfg_path) = resolve_voice_files(&self.paths, voice_id)
             .ok_or_else(|| AppError::TtsVoiceNotInstalled(voice_id.to_string()))?;
 
-        let sample_rate = read_voice_sample_rate(&cfg_path);
         let (length_scale_millis, length_scale) = quantize_length_scale(speed);
 
         let mut state = tokio::select! {
@@ -1148,6 +1263,14 @@ impl TtsWorkerManager {
         if cancel.is_cancelled() || state.shutting_down {
             return Err(AppError::Cancelled);
         }
+
+        let sample_rate = if let Some(&cached) = state.sample_rate_cache.get(&cfg_path) {
+            cached
+        } else {
+            let loaded = read_voice_sample_rate(&cfg_path).await;
+            state.sample_rate_cache.insert(cfg_path.clone(), loaded);
+            loaded
+        };
 
         state.generation = state.generation.wrapping_add(1);
         state.cancel_idle_timer();
@@ -1312,9 +1435,10 @@ impl TtsWorkerManager {
                     bad.kill_and_wait().await;
                 }
                 remove_temp_wav_with_retry(&tmp_wav).await;
-                Err(AppError::TtsSynthesisFailed(
-                    "مهلت تبدیل جمله به گفتار توسط Piper (۳۰ ثانیه) به پایان رسید.".to_string(),
-                ))
+                Err(AppError::TtsSynthesisFailed(format!(
+                    "مهلت تبدیل جمله به گفتار توسط Piper ({} ثانیه) به پایان رسید.",
+                    self.synthesis_timeout.as_secs()
+                )))
             }
             Err(WorkerTurnFailure::UnexpectedExit) => {
                 let mut dead = state.worker.take().expect("worker existed");
@@ -1403,7 +1527,18 @@ impl TtsProvider for PiperOnnxProvider {
         let (onnx_path, cfg_path) = resolve_voice_files(&self.paths, voice_id)
             .ok_or_else(|| AppError::TtsVoiceNotInstalled(voice_id.to_string()))?;
 
-        let sample_rate = read_voice_sample_rate(&cfg_path);
+        let cached_sample_rate = self.sample_rate_cache.lock().await.get(&cfg_path).copied();
+        let sample_rate = match cached_sample_rate {
+            Some(cached) => cached,
+            None => {
+                let loaded = read_voice_sample_rate(&cfg_path).await;
+                self.sample_rate_cache
+                    .lock()
+                    .await
+                    .insert(cfg_path.clone(), loaded);
+                loaded
+            }
+        };
         // Piper uses length_scale = 1.0 / speed (higher length_scale = slower speech)
         let (_, length_scale) = quantize_length_scale(speed);
 
@@ -1586,6 +1721,56 @@ mod tests {
     }
 
     #[test]
+    fn piper_base_command_caps_cpu_threads_while_disabling_cuda() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin_dir = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let piper_bin = bin_dir.join("piper");
+        std::fs::write(&piper_bin, b"fake").unwrap();
+
+        let onnx = tmp.path().join("voice.onnx");
+        let cfg = tmp.path().join("voice.onnx.json");
+        let out_wav = tmp.path().join("out.wav");
+        std::fs::write(&onnx, b"onnx").unwrap();
+        std::fs::write(&cfg, b"{}").unwrap();
+
+        for cmd in [
+            build_piper_command(&piper_bin, &onnx, &cfg, &out_wav, 1.0),
+            build_piper_json_worker_command(&piper_bin, &onnx, &cfg, 1.0),
+        ] {
+            let envs: HashMap<String, Option<String>> = cmd
+                .as_std()
+                .get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().to_string(),
+                        v.map(|val| val.to_string_lossy().to_string()),
+                    )
+                })
+                .collect();
+
+            assert_eq!(
+                envs.get("ORT_DISABLE_CUDA").and_then(|v| v.as_deref()),
+                Some("1")
+            );
+            assert_eq!(
+                envs.get("OMP_NUM_THREADS").and_then(|v| v.as_deref()),
+                Some(PIPER_INTRA_OP_THREADS)
+            );
+            assert_eq!(
+                envs.get("ORT_INTRA_OP_NUM_THREADS")
+                    .and_then(|v| v.as_deref()),
+                Some(PIPER_INTRA_OP_THREADS)
+            );
+            assert_eq!(
+                envs.get("ORT_INTER_OP_NUM_THREADS")
+                    .and_then(|v| v.as_deref()),
+                Some(PIPER_INTER_OP_THREADS)
+            );
+        }
+    }
+
+    #[test]
     fn format_piper_json_request_escapes_special_chars_and_preserves_persian() {
         let out_path = PathBuf::from("/tmp/fyby_tts_test.wav");
         let text = "سلام \"فای بای\"\nخط دوم \\ تست";
@@ -1647,6 +1832,145 @@ mod tests {
         assert!(!is_wav_complete(&streaming));
         streaming.extend_from_slice(&0.5f32.to_le_bytes());
         assert!(is_wav_complete(&streaming));
+    }
+
+    fn make_streaming_float32_wav_header() -> Vec<u8> {
+        let mut hdr = Vec::with_capacity(44);
+        hdr.extend_from_slice(b"RIFF");
+        hdr.extend_from_slice(&PIPER_STREAMING_RIFF_PLACEHOLDER.to_le_bytes());
+        hdr.extend_from_slice(b"WAVE");
+        hdr.extend_from_slice(b"fmt ");
+        hdr.extend_from_slice(&16u32.to_le_bytes());
+        hdr.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+        hdr.extend_from_slice(&1u16.to_le_bytes()); // mono
+        hdr.extend_from_slice(&22_050u32.to_le_bytes());
+        hdr.extend_from_slice(&(22_050u32 * 4).to_le_bytes());
+        hdr.extend_from_slice(&4u16.to_le_bytes()); // block_align = 4
+        hdr.extend_from_slice(&32u16.to_le_bytes()); // 32-bit float
+        hdr.extend_from_slice(b"data");
+        hdr.extend_from_slice(&PIPER_STREAMING_DATA_PLACEHOLDER.to_le_bytes());
+        hdr
+    }
+
+    #[test]
+    fn is_wav_complete_rejects_one_byte_and_misaligned_streaming_payloads() {
+        let base_f32 = make_streaming_float32_wav_header();
+        // 0 bytes, 1 byte, 2 bytes, 3 bytes are all incomplete for 32-bit mono float (frame=4)
+        for bad_len in [0usize, 1, 2, 3, 5, 7] {
+            let mut wav = base_f32.clone();
+            wav.resize(base_f32.len() + bad_len, 0u8);
+            assert!(
+                !is_wav_complete(&wav),
+                "expected float32 streaming WAV with {bad_len}-byte payload to be rejected"
+            );
+        }
+        // Frame-aligned (4, 8 bytes) is accepted
+        for good_len in [4usize, 8, 16] {
+            let mut wav = base_f32.clone();
+            wav.resize(base_f32.len() + good_len, 0u8);
+            assert!(
+                is_wav_complete(&wav),
+                "expected float32 streaming WAV with {good_len}-byte payload to be accepted"
+            );
+        }
+
+        // PCM16 mono streaming WAV (frame=2): 1-byte and 3-byte payloads rejected, 2-byte accepted
+        let mut base_pcm16 = Vec::with_capacity(44);
+        base_pcm16.extend_from_slice(b"RIFF");
+        base_pcm16.extend_from_slice(&PIPER_STREAMING_RIFF_PLACEHOLDER.to_le_bytes());
+        base_pcm16.extend_from_slice(b"WAVE");
+        base_pcm16.extend_from_slice(b"fmt ");
+        base_pcm16.extend_from_slice(&16u32.to_le_bytes());
+        base_pcm16.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        base_pcm16.extend_from_slice(&1u16.to_le_bytes()); // mono
+        base_pcm16.extend_from_slice(&22_050u32.to_le_bytes());
+        base_pcm16.extend_from_slice(&(22_050u32 * 2).to_le_bytes());
+        base_pcm16.extend_from_slice(&2u16.to_le_bytes()); // block_align = 2
+        base_pcm16.extend_from_slice(&16u16.to_le_bytes());
+        base_pcm16.extend_from_slice(b"data");
+        base_pcm16.extend_from_slice(&PIPER_STREAMING_DATA_PLACEHOLDER.to_le_bytes());
+
+        let mut one_byte_pcm16 = base_pcm16.clone();
+        one_byte_pcm16.push(0x42);
+        assert!(!is_wav_complete(&one_byte_pcm16));
+
+        let mut aligned_pcm16 = base_pcm16.clone();
+        aligned_pcm16.extend_from_slice(&[0x00, 0x01]);
+        assert!(is_wav_complete(&aligned_pcm16));
+    }
+
+    #[tokio::test]
+    async fn read_completed_wav_with_retry_hardens_streaming_and_errors_on_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // 1) 1-byte 0x7ffff000 streaming WAV must be rejected with TimedOut error (never returned)
+        let one_byte_path = tmp.path().join("fyby_tts_one_byte_streaming.wav");
+        let mut one_byte_wav = make_streaming_float32_wav_header();
+        one_byte_wav.push(0x7f);
+        std::fs::write(&one_byte_path, &one_byte_wav).unwrap();
+
+        let err = read_completed_wav_with_retry(&one_byte_path, Duration::from_millis(60))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+
+        // 2) Truncated standard WAV must return TimedOut error instead of truncated last_bytes
+        let truncated_path = tmp.path().join("fyby_tts_truncated_std.wav");
+        let pcm16: Vec<u8> = (0..2048i16).flat_map(|s| s.to_le_bytes()).collect();
+        let full_std = pcm16_mono_to_wav(&pcm16, 22_050);
+        std::fs::write(&truncated_path, &full_std[..1024]).unwrap();
+
+        let err2 = read_completed_wav_with_retry(&truncated_path, Duration::from_millis(60))
+            .await
+            .unwrap_err();
+        assert_eq!(err2.kind(), std::io::ErrorKind::TimedOut);
+
+        // 3a) Incomplete unaligned streaming WAV transitions to complete frame-aligned WAV
+        let transition_path = tmp.path().join("fyby_tts_unaligned_to_complete.wav");
+        let mut unaligned_initial = make_streaming_float32_wav_header();
+        unaligned_initial.push(0x42);
+        std::fs::write(&transition_path, &unaligned_initial).unwrap();
+
+        let mut initial_streaming = make_streaming_float32_wav_header();
+        for s in [0.1f32, 0.2f32] {
+            initial_streaming.extend_from_slice(&s.to_le_bytes());
+        }
+        let mut final_streaming = initial_streaming.clone();
+        for s in [0.3f32, 0.4f32, 0.5f32, 0.6f32] {
+            final_streaming.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let transition_writer_path = transition_path.clone();
+        let transition_writer_final = final_streaming.clone();
+        let transition_writer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            std::fs::write(&transition_writer_path, &transition_writer_final).unwrap();
+        });
+
+        let transitioned_bytes =
+            read_completed_wav_with_retry(&transition_path, Duration::from_millis(500))
+                .await
+                .unwrap();
+        transition_writer.await.unwrap();
+        assert_eq!(transitioned_bytes, final_streaming);
+
+        // 3b) Growing frame-aligned 0x7ffff000 streaming WAV waits through the 25ms stability window
+        // even on Windows 15.6ms timer ticks when growth finishes within < 15ms.
+        let streaming_path = tmp.path().join("fyby_tts_growing_streaming.wav");
+        std::fs::write(&streaming_path, &initial_streaming).unwrap();
+
+        let writer_path = streaming_path.clone();
+        let writer_final = final_streaming.clone();
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            std::fs::write(&writer_path, &writer_final).unwrap();
+        });
+
+        let read_bytes = read_completed_wav_with_retry(&streaming_path, Duration::from_millis(500))
+            .await
+            .unwrap();
+        writer.await.unwrap();
+        assert_eq!(read_bytes, final_streaming);
     }
 
     #[tokio::test]
@@ -2221,6 +2545,471 @@ sys.stdout.flush()
                 .map(String::from)
                 .collect();
             assert_eq!(modes, vec!["json", "oneshot", "oneshot"]);
+        }
+
+        fn mock_sherpa_script(info_log: &Path) -> String {
+            format!(
+                r#"#!/usr/bin/env python3
+import json, os, struct, sys, time
+
+def write_wav(path, n_samples=2205):
+    sr = 22050
+    pcm = b"\x00\x00" * n_samples
+    data_len = len(pcm)
+    hdr = b"RIFF" + struct.pack("<I", 36 + data_len) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, sr, sr * 2, 2, 16) + b"data" + struct.pack("<I", data_len)
+    with open(path, "wb") as f:
+        f.write(hdr + pcm)
+
+def write_info(info_path, out_path):
+    tmp_path = info_path + ".tmp"
+    with open(tmp_path, "w") as lf:
+        json.dump({{"cwd": os.getcwd(), "argv": sys.argv[1:], "out_path": out_path}}, lf)
+    os.replace(tmp_path, info_path)
+
+out_path = None
+for arg in sys.argv[1:]:
+    if arg.startswith("--output-filename="):
+        out_path = arg.split("=", 1)[1]
+
+text = sys.argv[-1]
+info_path = {info_log:?}
+
+if text == "SLOW":
+    if out_path:
+        with open(out_path, "wb") as f:
+            f.write(b"partial-wav")
+    write_info(info_path, out_path)
+    time.sleep(5.0)
+    sys.exit(0)
+
+if text == "FAIL":
+    if out_path:
+        with open(out_path, "wb") as f:
+            f.write(b"partial-wav")
+    write_info(info_path, out_path)
+    sys.stderr.write("simulated sherpa failure\n")
+    sys.stderr.flush()
+    sys.exit(3)
+
+if text == "NO_OUTPUT":
+    write_info(info_path, out_path)
+    sys.exit(0)
+
+write_info(info_path, out_path)
+# Emit >64KB of stdout to verify concurrent stdout draining prevents pipe deadlocks
+sys.stdout.write("sherpa-log-line\n" * 6000)
+sys.stdout.flush()
+write_wav(out_path)
+"#,
+                info_log = info_log.to_string_lossy()
+            )
+        }
+
+        async fn wait_for_file(path: &Path) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+            while !path.exists() {
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        #[tokio::test]
+        async fn sherpa_oneshot_success_sets_cwd_drains_stdout_and_cleans_up_temp_wav() {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin_dir = tmp.path().join("bin");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let sherpa_bin = bin_dir.join("sherpa-onnx-offline-tts");
+            let onnx_path = tmp.path().join("voice.onnx");
+            std::fs::write(&onnx_path, b"fake-onnx").unwrap();
+
+            let info_log = tmp.path().join("sherpa_success.json");
+            write_mock_piper_script(&sherpa_bin, &mock_sherpa_script(&info_log));
+
+            let audio = synthesize_sherpa_oneshot(
+                &sherpa_bin,
+                &onnx_path,
+                "سلام دنیا.",
+                1.0,
+                22_050,
+                Duration::from_secs(5),
+                CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(audio.sample_rate, 22_050);
+            assert_eq!(audio.duration_ms, 100);
+            assert_eq!(&audio.wav_bytes[0..4], b"RIFF");
+
+            let info: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&info_log).unwrap()).unwrap();
+            assert_eq!(
+                Path::new(info["cwd"].as_str().unwrap())
+                    .canonicalize()
+                    .unwrap(),
+                bin_dir.canonicalize().unwrap()
+            );
+            let argv: Vec<&str> = info["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert!(argv.iter().any(|a| a.starts_with("--vits-model=")));
+            assert!(argv.contains(&"--vits-length-scale=1.000"));
+            assert!(argv.contains(&"--provider=cpu"));
+            assert_eq!(argv.last().copied(), Some("سلام دنیا."));
+
+            let out_path = PathBuf::from(info["out_path"].as_str().unwrap());
+            assert!(
+                !out_path.exists(),
+                "temporary WAV should be removed after successful Sherpa synthesis"
+            );
+        }
+
+        #[tokio::test]
+        async fn sherpa_oneshot_cancellation_kills_process_and_removes_temp_wav() {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin_dir = tmp.path().join("bin");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let sherpa_bin = bin_dir.join("sherpa-onnx-offline-tts");
+            let onnx_path = tmp.path().join("voice.onnx");
+            std::fs::write(&onnx_path, b"fake-onnx").unwrap();
+
+            // 1) External cancellation token
+            let info_log = tmp.path().join("sherpa_cancel_ext.json");
+            write_mock_piper_script(&sherpa_bin, &mock_sherpa_script(&info_log));
+
+            let cancel = CancellationToken::new();
+            let cancel_trigger = cancel.clone();
+            let info_log_wait = info_log.clone();
+            tokio::spawn(async move {
+                wait_for_file(&info_log_wait).await;
+                cancel_trigger.cancel();
+            });
+
+            let err = synthesize_sherpa_oneshot(
+                &sherpa_bin,
+                &onnx_path,
+                "SLOW",
+                1.0,
+                22_050,
+                Duration::from_secs(5),
+                cancel,
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, AppError::Cancelled));
+
+            let info: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&info_log).unwrap()).unwrap();
+            let out_path = PathBuf::from(info["out_path"].as_str().unwrap());
+            assert!(
+                !out_path.exists(),
+                "temporary WAV should be removed after external cancellation"
+            );
+
+            // 2) Internal cancellation token
+            let info_log_int = tmp.path().join("sherpa_cancel_int.json");
+            write_mock_piper_script(&sherpa_bin, &mock_sherpa_script(&info_log_int));
+
+            let internal_cancel = CancellationToken::new();
+            let internal_trigger = internal_cancel.clone();
+            let info_log_int_wait = info_log_int.clone();
+            tokio::spawn(async move {
+                wait_for_file(&info_log_int_wait).await;
+                internal_trigger.cancel();
+            });
+
+            let err = synthesize_sherpa_oneshot(
+                &sherpa_bin,
+                &onnx_path,
+                "SLOW",
+                1.0,
+                22_050,
+                Duration::from_secs(5),
+                CancellationToken::new(),
+                Some(internal_cancel),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, AppError::Cancelled));
+
+            let info_int: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&info_log_int).unwrap()).unwrap();
+            let out_path_int = PathBuf::from(info_int["out_path"].as_str().unwrap());
+            assert!(
+                !out_path_int.exists(),
+                "temporary WAV should be removed after internal cancellation"
+            );
+        }
+
+        #[tokio::test]
+        async fn sherpa_oneshot_timeout_returns_error_and_removes_temp_wav() {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin_dir = tmp.path().join("bin");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let sherpa_bin = bin_dir.join("sherpa-onnx-offline-tts");
+            let onnx_path = tmp.path().join("voice.onnx");
+            std::fs::write(&onnx_path, b"fake-onnx").unwrap();
+
+            let info_log = tmp.path().join("sherpa_timeout.json");
+            write_mock_piper_script(&sherpa_bin, &mock_sherpa_script(&info_log));
+
+            let err = synthesize_sherpa_oneshot(
+                &sherpa_bin,
+                &onnx_path,
+                "SLOW",
+                1.0,
+                22_050,
+                Duration::from_millis(600),
+                CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+
+            match err {
+                AppError::TtsSynthesisFailed(msg) => {
+                    assert_eq!(
+                        msg,
+                        "مهلت تبدیل جمله به گفتار توسط Sherpa-ONNX (0 ثانیه) به پایان رسید."
+                    );
+                }
+                other => panic!("expected TtsSynthesisFailed, got {other:?}"),
+            }
+
+            let info: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&info_log).unwrap()).unwrap();
+            let out_path = PathBuf::from(info["out_path"].as_str().unwrap());
+            assert!(
+                !out_path.exists(),
+                "temporary WAV should be removed after Sherpa timeout"
+            );
+        }
+
+        #[tokio::test]
+        async fn sherpa_oneshot_nonzero_exit_formats_stderr_and_removes_temp_wav() {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin_dir = tmp.path().join("bin");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let sherpa_bin = bin_dir.join("sherpa-onnx-offline-tts");
+            let onnx_path = tmp.path().join("voice.onnx");
+            std::fs::write(&onnx_path, b"fake-onnx").unwrap();
+
+            let info_log = tmp.path().join("sherpa_fail.json");
+            write_mock_piper_script(&sherpa_bin, &mock_sherpa_script(&info_log));
+
+            let err = synthesize_sherpa_oneshot(
+                &sherpa_bin,
+                &onnx_path,
+                "FAIL",
+                1.0,
+                22_050,
+                Duration::from_secs(5),
+                CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+
+            match err {
+                AppError::TtsSynthesisFailed(msg) => {
+                    assert!(
+                        msg.starts_with("sherpa-onnx exited with "),
+                        "unexpected error prefix: {msg}"
+                    );
+                    assert!(
+                        msg.contains("simulated sherpa failure"),
+                        "expected stderr in error message: {msg}"
+                    );
+                }
+                other => panic!("expected TtsSynthesisFailed, got {other:?}"),
+            }
+
+            let info: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&info_log).unwrap()).unwrap();
+            let out_path = PathBuf::from(info["out_path"].as_str().unwrap());
+            assert!(
+                !out_path.exists(),
+                "temporary WAV should be removed after Sherpa non-zero exit"
+            );
+        }
+
+        #[tokio::test]
+        async fn sherpa_oneshot_missing_output_file_propagates_io_error() {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin_dir = tmp.path().join("bin");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let sherpa_bin = bin_dir.join("sherpa-onnx-offline-tts");
+            let onnx_path = tmp.path().join("voice.onnx");
+            std::fs::write(&onnx_path, b"fake-onnx").unwrap();
+
+            let info_log = tmp.path().join("sherpa_no_output.json");
+            write_mock_piper_script(&sherpa_bin, &mock_sherpa_script(&info_log));
+
+            let err = synthesize_sherpa_oneshot(
+                &sherpa_bin,
+                &onnx_path,
+                "NO_OUTPUT",
+                1.0,
+                22_050,
+                Duration::from_secs(5),
+                CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+
+            assert!(
+                matches!(err, AppError::Io(_)),
+                "expected AppError::Io when Sherpa does not create output WAV, got {err:?}"
+            );
+        }
+
+        fn mock_zero_sr_warm_piper_script() -> &'static str {
+            r#"#!/usr/bin/env python3
+import json, struct, sys
+
+def write_wav_zero_sr(path, n_samples=1600):
+    pcm = b"\x00\x00" * n_samples
+    data_len = len(pcm)
+    # Write sample_rate=0 in WAV fmt chunk so normalize_piper_wav uses the cached .onnx.json rate
+    hdr = b"RIFF" + struct.pack("<I", 36 + data_len) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 0, 0, 2, 16) + b"data" + struct.pack("<I", data_len)
+    with open(path, "wb") as f:
+        f.write(hdr + pcm)
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    out = req["output_file"]
+    write_wav_zero_sr(out)
+    sys.stdout.write(out + "\n")
+    sys.stdout.flush()
+"#
+        }
+
+        fn mock_zero_sr_oneshot_piper_script() -> &'static str {
+            r#"#!/usr/bin/env python3
+import struct, sys
+
+def write_wav_zero_sr(path, n_samples=1600):
+    pcm = b"\x00\x00" * n_samples
+    data_len = len(pcm)
+    hdr = b"RIFF" + struct.pack("<I", 36 + data_len) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 0, 0, 2, 16) + b"data" + struct.pack("<I", data_len)
+    with open(path, "wb") as f:
+        f.write(hdr + pcm)
+
+out_idx = sys.argv.index("--output_file") + 1
+out_path = sys.argv[out_idx]
+_text = sys.stdin.read()
+write_wav_zero_sr(out_path)
+sys.stdout.write(out_path + "\n")
+sys.stdout.flush()
+"#
+        }
+
+        #[tokio::test]
+        async fn warm_worker_caches_voice_sample_rate_and_refreshes_after_evict_voice() {
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+            let voice_id = "fa_IR-mana-medium";
+            install_fake_voice(&paths, voice_id);
+            let cfg_path = paths
+                .tts_dir()
+                .join(voice_id)
+                .join(format!("{voice_id}.onnx.json"));
+            std::fs::write(&cfg_path, r#"{"audio":{"sample_rate":16000}}"#).unwrap();
+
+            let piper_bin = paths.bin_dir().join("piper");
+            write_mock_piper_script(&piper_bin, mock_zero_sr_warm_piper_script());
+
+            let mgr = TtsWorkerManager::with_timeouts(
+                paths,
+                Duration::from_secs(30),
+                Duration::from_secs(5),
+            );
+
+            // First sentence reads .onnx.json asynchronously and caches 16000 Hz
+            let audio1 = mgr
+                .synthesize_sentence(
+                    "جمله اول.",
+                    voice_id,
+                    1.0,
+                    Some(&piper_bin),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(audio1.sample_rate, 16_000);
+
+            // Mutate .onnx.json on disk without evicting: warm worker must use cached 16000 Hz
+            std::fs::write(&cfg_path, r#"{"audio":{"sample_rate":24000}}"#).unwrap();
+            let audio2 = mgr
+                .synthesize_sentence(
+                    "جمله دوم.",
+                    voice_id,
+                    1.0,
+                    Some(&piper_bin),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(audio2.sample_rate, 16_000);
+
+            // Evicting the voice invalidates cached sample_rate so reinstalled metadata is reloaded
+            mgr.evict_voice(voice_id).await;
+            let audio3 = mgr
+                .synthesize_sentence(
+                    "جمله سوم.",
+                    voice_id,
+                    1.0,
+                    Some(&piper_bin),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(audio3.sample_rate, 24_000);
+
+            mgr.stop().await;
+        }
+
+        #[tokio::test]
+        async fn piper_onnx_provider_caches_voice_sample_rate_async() {
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+            let voice_id = "fa_IR-mana-medium";
+            install_fake_voice(&paths, voice_id);
+            let cfg_path = paths
+                .tts_dir()
+                .join(voice_id)
+                .join(format!("{voice_id}.onnx.json"));
+            std::fs::write(&cfg_path, r#"{"audio":{"sample_rate":16000}}"#).unwrap();
+
+            let piper_bin = paths.bin_dir().join("piper");
+            write_mock_piper_script(&piper_bin, mock_zero_sr_oneshot_piper_script());
+
+            let provider = PiperOnnxProvider::new(paths, Some(piper_bin));
+
+            let audio1 = provider
+                .synthesize_sentence("جمله اول.", voice_id, 1.0, CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(audio1.sample_rate, 16_000);
+
+            // Mutating .onnx.json on disk does not affect cached sample_rate for the provider
+            std::fs::write(&cfg_path, r#"{"audio":{"sample_rate":24000}}"#).unwrap();
+            let audio2 = provider
+                .synthesize_sentence("جمله دوم.", voice_id, 1.0, CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(audio2.sample_rate, 16_000);
         }
     }
 }

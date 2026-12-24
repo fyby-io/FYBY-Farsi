@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Fetches all lean Windows x64 runtime sidecars bundled directly with FYBY (فای بای):
     1. llama.cpp Windows Vulkan + CPU release (`llama-server.exe` + ggml Vulkan/CPU DLLs)
@@ -6,9 +6,10 @@
          into `%LOCALAPPDATA%\FYBY\backends\cuda\` at runtime.
     2. Piper Windows x64 native ONNX TTS binary (`piper.exe` + `onnxruntime.dll` + espeak-ng-data)
        - Zero Python required.
-    3. whisper.cpp Windows x64 CLI (`whisper-cli.exe` + `whisper.dll` + `ggml*.dll`)
-       - Bundled in isolated `bin\whisper\` so its ggml DLLs never conflict with llama-server.
-    4. stable-diffusion.cpp Windows x64 Vulkan + CPU CLI (`sd-cli.exe` + `*.dll`)
+    3. whisper.cpp Windows x64 STT (`whisper-server.exe` + `whisper-cli.exe` + `whisper.dll` + `ggml*.dll`)
+       - Bundled in isolated `bin\whisper\` from SHA-256-pinned prebuilt `whisper-bin-x64.zip` (with portable
+         CPU backend variants) so its ggml DLLs never conflict with llama-server.
+    4. stable-diffusion.cpp Windows x64 Vulkan + CPU (`sd-server.exe` + `sd-cli.exe` + `*.dll`)
        - Bundled in isolated `bin\sd\` so its ggml DLLs never conflict with llama-server or whisper-cli.
 #>
 
@@ -209,10 +210,10 @@ try {
         Copy-Item -Path $_.FullName -Destination (Join-Path $DestDir $_.Name) -Recurse -Force
     }
 
-    # Bundle whisper.cpp (`whisper-cli.exe` + `whisper.dll` + `ggml*.dll`) into isolated `bin\whisper\`
+    # Bundle whisper.cpp (`whisper-server.exe` + `whisper-cli.exe` + `whisper.dll` + `ggml*.dll`) into isolated `bin\whisper\`
     $WhisperDestDir = Join-Path $DestDir "whisper"
     New-Item -ItemType Directory -Force -Path $WhisperDestDir | Out-Null
-    Write-Host "==> Fetching whisper.cpp ($WhisperRelease) Windows x64 CLI into isolated bin\whisper\..." -ForegroundColor Cyan
+    Write-Host "==> Fetching whisper.cpp ($WhisperRelease) Windows x64 bundle into isolated bin\whisper\..." -ForegroundColor Cyan
     $WhisperZip = Join-Path $TmpDir "whisper-bin-x64.zip"
     Download-VerifiedArchive -TargetName "windows-x64/whisper" -Url $WhisperUrl -OutFile $WhisperZip -ExpectedSha256 $WhisperExpectedSha -Unverified $WhisperUnverified
 
@@ -220,7 +221,7 @@ try {
     Expand-Archive -Path $WhisperZip -DestinationPath $WhisperExtract -Force
 
     Get-ChildItem -Path $WhisperExtract -Recurse -File | Where-Object {
-        $_.Name -eq "whisper-cli.exe" -or $_.Name -eq "whisper.dll" -or $_.Name -like "ggml*.dll"
+        $_.Name -eq "whisper-server.exe" -or $_.Name -eq "whisper-cli.exe" -or $_.Name -eq "whisper.dll" -or $_.Name -like "ggml*.dll"
     } | ForEach-Object {
         Copy-Item -Path $_.FullName -Destination (Join-Path $WhisperDestDir $_.Name) -Force
     }
@@ -236,7 +237,7 @@ try {
         Expand-Archive -Path $SdZip -DestinationPath $SdExtract -Force
 
         Get-ChildItem -Path $SdExtract -Recurse -File | Where-Object {
-            $_.Name -eq "sd-cli.exe" -or $_.Extension -eq ".dll"
+            $_.Name -eq "sd-server.exe" -or $_.Name -eq "sd-cli.exe" -or $_.Extension -eq ".dll"
         } | ForEach-Object {
             Copy-Item -Path $_.FullName -Destination (Join-Path $SdDestDir $_.Name) -Force
         }
@@ -253,8 +254,14 @@ try {
     if (-not (Test-Path -Path (Join-Path $DestDir "whisper\whisper-cli.exe") -PathType Leaf)) {
         $Missing += "whisper\whisper-cli.exe"
     }
+    if (-not (Test-Path -Path (Join-Path $DestDir "whisper\whisper-server.exe") -PathType Leaf)) {
+        $Missing += "whisper\whisper-server.exe"
+    }
     if (-not $SkipImageEngine -and -not (Test-Path -Path (Join-Path $DestDir "sd\sd-cli.exe") -PathType Leaf)) {
         $Missing += "sd\sd-cli.exe"
+    }
+    if (-not $SkipImageEngine -and -not (Test-Path -Path (Join-Path $DestDir "sd\sd-server.exe") -PathType Leaf)) {
+        $Missing += "sd\sd-server.exe"
     }
     $EspeakDir = Join-Path $DestDir "espeak-ng-data"
     if (-not (Test-Path -Path $EspeakDir -PathType Container) -or ((Get-ChildItem -Path $EspeakDir -Force | Measure-Object).Count -eq 0)) {

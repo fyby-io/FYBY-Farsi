@@ -143,6 +143,24 @@ impl InferenceProvider for LlamaCppProvider {
         cancel: CancellationToken,
         mut on_delta: Box<dyn FnMut(StreamDelta) + Send>,
     ) -> Result<CompletionStats, AppError> {
+        let _ = self.sidecar.active_endpoint().await?;
+        let Some(_slot_permit) = self
+            .sidecar
+            .slot_limiter()
+            .acquire_cancellable(&cancel)
+            .await
+        else {
+            return Ok(CompletionStats {
+                total_tokens: 0,
+                tokens_per_sec: 0.0,
+                ttft_ms: None,
+                cancelled: true,
+                finish_reason: Some("cancelled".to_string()),
+            });
+        };
+
+        // Re-read the active endpoint after acquiring the permit so a model reload
+        // while queued targets the live sidecar (and drops `_slot_permit` on error).
         let (base_url, api_key, cfg) = self.sidecar.active_endpoint().await?;
 
         let payload = build_llama_cpp_chat_payload(&request);
@@ -434,6 +452,8 @@ mod tests {
             binary_override: None,
             no_mmap: false,
             gpu_device_index: None,
+            resolved_device_id: None,
+            backend_device_index: None,
             cache_ram_mb: None,
             auto_fit: false,
             fit_target_mb: None,
@@ -559,5 +579,78 @@ mod tests {
         assert_eq!(body_json["stream"], json!(true));
         assert_eq!(body_json["stream_options"]["include_usage"], json!(true));
         assert_eq!(body_json["max_tokens"], json!(256));
+    }
+
+    #[tokio::test]
+    async fn cancelling_queued_stream_chat_exits_immediately_without_leaking_permit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let http = Client::builder().no_proxy().build().unwrap();
+        let sidecar = Arc::new(SidecarManager::new(paths, http.clone()));
+
+        let mut cfg = sample_sidecar_config();
+        cfg.backend = "cuda".into();
+        cfg.parallel_slots = Some(1);
+        sidecar
+            .set_test_endpoint(Some((
+                "http://127.0.0.1:1".into(),
+                "test-bearer-key".into(),
+                cfg,
+            )))
+            .await;
+
+        // Occupy the single slot so stream_chat queues on the shared SlotLimiter
+        let held_permit = sidecar.slot_limiter().acquire().await;
+        assert_eq!(sidecar.slot_limiter().in_flight(), 1);
+
+        let provider = Arc::new(LlamaCppProvider::new(Arc::clone(&sidecar), http));
+        let cancel = CancellationToken::new();
+        let cancel_clone = cancel.clone();
+
+        let chat_task = tokio::spawn(async move {
+            provider
+                .stream_chat(
+                    ChatCompletionRequest {
+                        model: "qwen2.5".into(),
+                        messages: vec![ChatMessagePayload {
+                            role: "user".into(),
+                            content: "سلام".into(),
+                            images: Vec::new(),
+                        }],
+                        temperature: 0.7,
+                        top_p: 0.9,
+                        repeat_penalty: 1.1,
+                        max_tokens: Some(64),
+                    },
+                    cancel_clone,
+                    Box::new(|_| {}),
+                )
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        cancel.cancel();
+
+        let stats = tokio::time::timeout(Duration::from_millis(250), chat_task)
+            .await
+            .expect("queued stream_chat must exit immediately on cancellation")
+            .unwrap()
+            .expect("cancelled stream_chat should return Ok(CompletionStats)");
+
+        assert!(stats.cancelled);
+        assert_eq!(stats.finish_reason.as_deref(), Some("cancelled"));
+        assert_eq!(sidecar.slot_limiter().in_flight(), 1);
+
+        drop(held_permit);
+        assert_eq!(sidecar.slot_limiter().in_flight(), 0);
+
+        // Verify the slot is immediately reusable after cancellation
+        let next = sidecar
+            .slot_limiter()
+            .acquire_timeout(Duration::from_millis(100))
+            .await
+            .expect("slot must not leak after cancelling queued stream_chat");
+        drop(next);
+        assert_eq!(sidecar.slot_limiter().in_flight(), 0);
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Read};
+use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -293,11 +293,108 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Extracts structured sections from a local file (PDF, DOCX, Markdown, Code, Plain Text).
-pub fn extract_document_from_path(
+/// Computes SHA-256 hex digest of a file using streaming buffered reads without loading the whole
+/// file into memory.
+pub fn sha256_file_streaming(path: &Path) -> Result<String, AppError> {
+    #[cfg(test)]
+    record_stream_hash_invocation();
+
+    let file = std::fs::File::open(path)?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Racy-mtime granularity window (2.5 s) protecting Stage 1 fast-skip on coarse-mtime
+/// filesystems (FAT32 2 s, HFS+/NFS/SMB 1 s, coarse kernel clocks) against same-length edits
+/// occurring within the same timestamp tick as indexing.
+pub const RACY_MTIME_GUARD_MS: i64 = 2_500;
+
+/// Parses an RFC 3339 `knowledge_documents.indexed_at` timestamp into Unix epoch milliseconds.
+pub fn parse_indexed_at_ms(indexed_at: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(indexed_at)
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// Previously indexed file fingerprint used by the two-stage incremental sync gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredFileFingerprint {
+    pub size_bytes: u64,
+    pub modified_ms: i64,
+    pub content_hash: String,
+    pub indexed_at_ms: Option<i64>,
+}
+
+/// Result of running the two-stage metadata and hash gate before document parsing.
+#[derive(Debug, Clone)]
+pub enum ExtractionOutcome {
+    /// Stage 1 metadata gate matched (`size_bytes` and non-zero `modified_ms`); zero file reads or parsing performed.
+    SkippedMetadataMatch,
+    /// Stage 2 streaming SHA-256 matched stored `content_hash`; format parsing and FTS5 reindexing skipped.
+    /// Carries the current disk `modified_ms` so callers can refresh `knowledge_documents.modified_ms`.
+    SkippedHashMatch { modified_ms: i64 },
+    /// File is new or modified and has been fully extracted.
+    Extracted(ExtractedDocument),
+}
+
+#[cfg(test)]
+thread_local! {
+    static PARSE_INVOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static STREAM_HASH_INVOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_parse_invocations() {
+    PARSE_INVOCATIONS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn parse_invocation_count() -> usize {
+    PARSE_INVOCATIONS.with(|c| c.get())
+}
+
+#[cfg(test)]
+fn record_parse_invocation() {
+    PARSE_INVOCATIONS.with(|c| c.set(c.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_stream_hash_invocations() {
+    STREAM_HASH_INVOCATIONS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn stream_hash_invocation_count() -> usize {
+    STREAM_HASH_INVOCATIONS.with(|c| c.get())
+}
+
+#[cfg(test)]
+fn record_stream_hash_invocation() {
+    STREAM_HASH_INVOCATIONS.with(|c| c.set(c.get() + 1));
+}
+
+/// Runs a two-stage metadata and streaming SHA-256 gate before reading/parsing a local file.
+///
+/// - Stage 1 validates path metadata (`is_file`, supported kind, `0 < size_bytes <= MAX_KNOWLEDGE_FILE_BYTES`)
+///   and immediately returns [`ExtractionOutcome::SkippedMetadataMatch`] when both disk and stored
+///   `modified_ms > 0` and both `size_bytes` and `modified_ms` match.
+/// - Stage 2 hashes the file via streaming buffered reads when metadata differs or `modified_ms == 0`,
+///   returning [`ExtractionOutcome::SkippedHashMatch`] when the SHA-256 digest matches `content_hash`.
+/// - Only new or content-modified files proceed to full format parsing.
+pub fn extract_document_from_path_if_changed(
     path: &Path,
     relative_path: Option<&str>,
-) -> Result<ExtractedDocument, AppError> {
+    existing: Option<&StoredFileFingerprint>,
+) -> Result<ExtractionOutcome, AppError> {
     let meta = std::fs::metadata(path)?;
     if !meta.is_file() {
         return Err(AppError::InvalidInput(format!(
@@ -326,14 +423,49 @@ pub fn extract_document_from_path(
         ))
     })?;
 
-    let bytes = std::fs::read(path)?;
-    let content_hash = sha256_hex(&bytes);
     let modified_ms = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+
+    // Stage 1: Metadata fast-skip (only when both disk and stored timestamps are > 0 and outside
+    // the racy-mtime granularity window relative to `indexed_at` / current time).
+    if let Some(fp) = existing {
+        let is_racy_mtime = fp
+            .indexed_at_ms
+            .is_some_and(|idx_ms| (idx_ms - modified_ms).abs() <= RACY_MTIME_GUARD_MS)
+            || (now_ms > 0 && (now_ms - modified_ms).abs() <= RACY_MTIME_GUARD_MS);
+
+        if modified_ms > 0
+            && fp.modified_ms > 0
+            && size_bytes == fp.size_bytes
+            && modified_ms == fp.modified_ms
+            && !is_racy_mtime
+        {
+            return Ok(ExtractionOutcome::SkippedMetadataMatch);
+        }
+
+        // Stage 2: Streaming SHA-256 verification before reading into memory or running format
+        // parsers. Skip Stage 2 when `size_bytes` changed (`fp.size_bytes > 0`) so modified files
+        // go straight to single-pass read/hash/parse without being hashed twice.
+        if fp.size_bytes == 0 || size_bytes == fp.size_bytes {
+            let streamed_hash = sha256_file_streaming(path)?;
+            if streamed_hash == fp.content_hash {
+                return Ok(ExtractionOutcome::SkippedHashMatch { modified_ms });
+            }
+        }
+    }
+
+    let bytes = std::fs::read(path)?;
+    let content_hash = sha256_hex(&bytes);
 
     let file_name = path
         .file_name()
@@ -343,6 +475,9 @@ pub fn extract_document_from_path(
     let rel = relative_path
         .map(|s| s.replace('\\', "/"))
         .unwrap_or_else(|| file_name.clone());
+
+    #[cfg(test)]
+    record_parse_invocation();
 
     let sections = match file_kind {
         "pdf" => extract_pdf_sections(&bytes)?,
@@ -379,7 +514,7 @@ pub fn extract_document_from_path(
 
     let char_count = sections.iter().map(|s| s.char_count).sum();
 
-    Ok(ExtractedDocument {
+    Ok(ExtractionOutcome::Extracted(ExtractedDocument {
         file_name,
         relative_path: rel,
         source_path: path.to_string_lossy().to_string(),
@@ -389,7 +524,20 @@ pub fn extract_document_from_path(
         content_hash,
         char_count,
         sections,
-    })
+    }))
+}
+
+/// Extracts structured sections from a local file (PDF, DOCX, Markdown, Code, Plain Text).
+pub fn extract_document_from_path(
+    path: &Path,
+    relative_path: Option<&str>,
+) -> Result<ExtractedDocument, AppError> {
+    match extract_document_from_path_if_changed(path, relative_path, None)? {
+        ExtractionOutcome::Extracted(doc) => Ok(doc),
+        ExtractionOutcome::SkippedMetadataMatch | ExtractionOutcome::SkippedHashMatch { .. } => {
+            unreachable!("extract_document_from_path passes existing = None")
+        }
+    }
 }
 
 fn decode_utf8_text(bytes: &[u8]) -> Result<String, AppError> {
@@ -1267,22 +1415,43 @@ pub fn build_knowledge_grounding_with_budget(
         user_query.to_string()
     };
 
-    let hits = db.search_knowledge_sections(Some(collection_id), &combined_query, 12)?;
+    let hits = db.search_knowledge_sections_for_grounding(collection_id, &combined_query, 12)?;
     if !hits.is_empty() {
         let mut included_section_ids: HashSet<String> = HashSet::new();
         let mut seen_citation_keys: HashSet<String> = HashSet::new();
+
+        // Check whether at least the first hit can still expand a neighbor under
+        // `used_tokens + 450 < token_budget`. Because `hits[0]` is always added first and
+        // `used_tokens` is monotonically non-decreasing, if `hits[0]` cannot expand then no
+        // subsequent hit can expand either, so we skip the batched neighbor query entirely.
+        let adjacent_sections = if used_tokens + 450 < token_budget {
+            let first_hit = &hits[0];
+            let first_entry = format!(
+                "### [{} · {}]\n{}\n\n",
+                first_hit.relative_path, first_hit.heading, first_hit.content
+            );
+            let first_entry_tokens = estimate_persian_tokens(&first_entry);
+            if used_tokens + first_entry_tokens + 450 < token_budget {
+                let neighbor_keys: Vec<(&str, usize)> = hits
+                    .iter()
+                    .map(|hit| (hit.document_id.as_str(), hit.ordinal + 1))
+                    .collect();
+                db.get_adjacent_knowledge_sections_batch(&neighbor_keys)?
+            } else {
+                HashMap::new()
+            }
+        } else {
+            HashMap::new()
+        };
 
         for hit in &hits {
             if !included_section_ids.insert(hit.section_id.clone()) {
                 continue;
             }
-            let Some(sec_content) = db.get_knowledge_section_content(&hit.section_id)? else {
-                continue;
-            };
 
             let entry = format!(
                 "### [{} · {}]\n{}\n\n",
-                hit.relative_path, hit.heading, sec_content
+                hit.relative_path, hit.heading, hit.content
             );
             let entry_tokens = estimate_persian_tokens(&entry);
             if used_tokens + entry_tokens > token_budget && !citations.is_empty() {
@@ -1299,20 +1468,20 @@ pub fn build_knowledge_grounding_with_budget(
                     file_name: hit.file_name.clone(),
                     relative_path: hit.relative_path.clone(),
                     heading: hit.heading.clone(),
-                    excerpt: truncate_excerpt(&sec_content, 160),
+                    excerpt: truncate_excerpt(&hit.content, 160),
                     mode: "bm25".to_string(),
                 });
             }
 
             // Expand next immediate section for top 3 hits if generous token room remains
             if citations.len() <= 3 && used_tokens + 450 < token_budget {
-                if let Some((next_id, next_heading, next_content)) =
-                    db.get_adjacent_knowledge_section(&hit.document_id, hit.ordinal + 1)?
+                if let Some(next_sec) =
+                    adjacent_sections.get(&(hit.document_id.clone(), hit.ordinal + 1))
                 {
-                    if included_section_ids.insert(next_id) {
+                    if included_section_ids.insert(next_sec.id.clone()) {
                         let neighbor_entry = format!(
                             "### [{} · {} (continued)]\n{}\n\n",
-                            hit.relative_path, next_heading, next_content
+                            hit.relative_path, next_sec.heading, next_sec.content
                         );
                         let n_tok = estimate_persian_tokens(&neighbor_entry);
                         if used_tokens + n_tok <= token_budget {
@@ -1333,11 +1502,12 @@ pub fn build_knowledge_grounding_with_budget(
     }
 
     // Mode C: Broad question fallback -> opening section of each document within budget
-    for doc in &docs {
-        let Some((_, heading, content)) = db.get_adjacent_knowledge_section(&doc.id, 0)? else {
-            continue;
-        };
-        let entry = format!("### [{} · {}]\n{}\n\n", doc.relative_path, heading, content);
+    let opening_sections = db.list_opening_sections_for_collection(collection_id)?;
+    for sec in opening_sections {
+        let entry = format!(
+            "### [{} · {}]\n{}\n\n",
+            sec.relative_path, sec.heading, sec.content
+        );
         let entry_tokens = estimate_persian_tokens(&entry);
         if used_tokens + entry_tokens > token_budget && !citations.is_empty() {
             break;
@@ -1345,11 +1515,11 @@ pub fn build_knowledge_grounding_with_budget(
         prompt_block.push_str(&entry);
         used_tokens += entry_tokens;
         citations.push(KnowledgeCitation {
-            document_id: doc.id.clone(),
-            file_name: doc.file_name.clone(),
-            relative_path: doc.relative_path.clone(),
-            heading,
-            excerpt: truncate_excerpt(&content, 160),
+            document_id: sec.document_id,
+            file_name: sec.file_name,
+            relative_path: sec.relative_path,
+            heading: sec.heading,
+            excerpt: truncate_excerpt(&sec.content, 160),
             mode: "outline".to_string(),
         });
     }
@@ -1456,5 +1626,313 @@ mod tests {
             err.to_string().contains("DOCUMENT_TOO_LARGE"),
             "unexpected error: {err}"
         );
+    }
+
+    fn set_file_mtime(path: &Path, time: std::time::SystemTime) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(time).unwrap();
+    }
+
+    fn file_modified_ms(path: &Path) -> i64 {
+        std::fs::metadata(path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    }
+
+    #[test]
+    fn two_stage_gate_skips_unchanged_file_in_stage1_without_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        // Sentinel: corrupt .docx bytes that would fail extract_docx_sections if parsed.
+        let sentinel_path = dir.path().join("sentinel.docx");
+        let raw = b"NOT_A_VALID_ZIP_DOCX_SENTINEL";
+        std::fs::write(&sentinel_path, raw).unwrap();
+        // Backdate mtime outside the 2.5 s racy-mtime guard window so Stage 1 fast-skip applies.
+        let historical_time = SystemTime::now() - std::time::Duration::from_secs(10);
+        set_file_mtime(&sentinel_path, historical_time);
+        let mtime = file_modified_ms(&sentinel_path);
+        assert!(mtime > 0);
+
+        let fp = StoredFileFingerprint {
+            size_bytes: raw.len() as u64,
+            modified_ms: mtime,
+            content_hash: sha256_hex(raw),
+            indexed_at_ms: Some(mtime + 10_000),
+        };
+
+        reset_parse_invocations();
+        reset_stream_hash_invocations();
+        let outcome =
+            extract_document_from_path_if_changed(&sentinel_path, Some("sentinel.docx"), Some(&fp))
+                .expect("Stage 1 must skip without parsing corrupt sentinel");
+        assert!(matches!(outcome, ExtractionOutcome::SkippedMetadataMatch));
+        assert_eq!(stream_hash_invocation_count(), 0);
+        assert_eq!(parse_invocation_count(), 0);
+    }
+
+    #[test]
+    fn two_stage_gate_skips_touched_or_zero_mtime_file_in_stage2_without_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        // Sentinel: corrupt .docx bytes that would fail extract_docx_sections if parsed.
+        let sentinel_path = dir.path().join("sentinel.docx");
+        let raw = b"NOT_A_VALID_ZIP_DOCX_SENTINEL_STAGE2";
+        std::fs::write(&sentinel_path, raw).unwrap();
+        let initial_mtime = file_modified_ms(&sentinel_path);
+        let hash = sha256_hex(raw);
+
+        // 1. Touch mtime (+10s) without editing content -> Stage 2 streaming SHA-256 skip.
+        let touched_time = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        set_file_mtime(&sentinel_path, touched_time);
+        let new_mtime = file_modified_ms(&sentinel_path);
+        assert_ne!(new_mtime, initial_mtime);
+
+        let fp = StoredFileFingerprint {
+            size_bytes: raw.len() as u64,
+            modified_ms: initial_mtime,
+            content_hash: hash.clone(),
+            indexed_at_ms: Some(initial_mtime + 10_000),
+        };
+        reset_parse_invocations();
+        let outcome =
+            extract_document_from_path_if_changed(&sentinel_path, Some("sentinel.docx"), Some(&fp))
+                .expect("Stage 2 must skip without parsing corrupt sentinel");
+        assert!(matches!(
+            outcome,
+            ExtractionOutcome::SkippedHashMatch { modified_ms } if modified_ms == new_mtime
+        ));
+        assert_eq!(parse_invocation_count(), 0);
+
+        // 2. Stored modified_ms == 0 must fall through Stage 1 to Stage 2.
+        let zero_stored_fp = StoredFileFingerprint {
+            size_bytes: raw.len() as u64,
+            modified_ms: 0,
+            content_hash: hash.clone(),
+            indexed_at_ms: None,
+        };
+        reset_parse_invocations();
+        let outcome_zero_stored = extract_document_from_path_if_changed(
+            &sentinel_path,
+            Some("sentinel.docx"),
+            Some(&zero_stored_fp),
+        )
+        .expect("stored modified_ms == 0 must verify hash in Stage 2");
+        assert!(matches!(
+            outcome_zero_stored,
+            ExtractionOutcome::SkippedHashMatch { modified_ms } if modified_ms == new_mtime
+        ));
+        assert_eq!(parse_invocation_count(), 0);
+
+        // 3. Disk modified_ms == 0 (UNIX_EPOCH) must fall through Stage 1 to Stage 2.
+        set_file_mtime(&sentinel_path, UNIX_EPOCH);
+        assert_eq!(file_modified_ms(&sentinel_path), 0);
+        let zero_disk_fp = StoredFileFingerprint {
+            size_bytes: raw.len() as u64,
+            modified_ms: 0,
+            content_hash: hash,
+            indexed_at_ms: None,
+        };
+        reset_parse_invocations();
+        let outcome_zero_disk = extract_document_from_path_if_changed(
+            &sentinel_path,
+            Some("sentinel.docx"),
+            Some(&zero_disk_fp),
+        )
+        .expect("disk modified_ms == 0 must verify hash in Stage 2");
+        assert!(matches!(
+            outcome_zero_disk,
+            ExtractionOutcome::SkippedHashMatch { modified_ms: 0 }
+        ));
+        assert_eq!(parse_invocation_count(), 0);
+    }
+
+    #[test]
+    fn two_stage_gate_reparses_same_length_content_change_with_newer_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let md_path = dir.path().join("notes.md");
+        let original = "# Guide\nalpha_token content here\n";
+        let modified = "# Guide\ngamma_token content here\n";
+        assert_eq!(original.len(), modified.len());
+
+        std::fs::write(&md_path, original).unwrap();
+        let first = extract_document_from_path(&md_path, Some("notes.md")).unwrap();
+        let fp = StoredFileFingerprint {
+            size_bytes: first.size_bytes,
+            modified_ms: first.modified_ms,
+            content_hash: first.content_hash.clone(),
+            indexed_at_ms: Some(first.modified_ms + 10_000),
+        };
+
+        std::fs::write(&md_path, modified).unwrap();
+        set_file_mtime(
+            &md_path,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(5),
+        );
+
+        reset_parse_invocations();
+        let outcome =
+            extract_document_from_path_if_changed(&md_path, Some("notes.md"), Some(&fp)).unwrap();
+        assert_eq!(parse_invocation_count(), 1);
+        match outcome {
+            ExtractionOutcome::Extracted(doc) => {
+                assert_ne!(doc.content_hash, first.content_hash);
+                assert!(doc.sections[0].content.contains("gamma_token"));
+            }
+            other => panic!("expected Extracted after same-length edit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_stage_gate_racy_mtime_falls_through_to_stage2_and_detects_same_length_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let md_path = dir.path().join("racy.md");
+        let original = "# Racy\nalpha_value_12345\n";
+        let modified = "# Racy\ngamma_value_12345\n";
+        assert_eq!(original.len(), modified.len());
+
+        // Simulate a file indexed 60 s ago within the same coarse-mtime tick as `indexed_at`
+        // (500 ms apart, inside the 2.5 s racy-mtime guard window).
+        let coarse_time = SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::write(&md_path, original).unwrap();
+        set_file_mtime(&md_path, coarse_time);
+        let first = extract_document_from_path(&md_path, Some("racy.md")).unwrap();
+        let fp = StoredFileFingerprint {
+            size_bytes: first.size_bytes,
+            modified_ms: first.modified_ms,
+            content_hash: first.content_hash.clone(),
+            indexed_at_ms: Some(first.modified_ms + 500),
+        };
+
+        // 1. Unchanged content within racy window falls through Stage 1 to Stage 2 hash check.
+        reset_parse_invocations();
+        reset_stream_hash_invocations();
+        let unchanged =
+            extract_document_from_path_if_changed(&md_path, Some("racy.md"), Some(&fp)).unwrap();
+        assert!(matches!(
+            unchanged,
+            ExtractionOutcome::SkippedHashMatch { modified_ms } if modified_ms == first.modified_ms
+        ));
+        assert_eq!(stream_hash_invocation_count(), 1);
+        assert_eq!(parse_invocation_count(), 0);
+
+        // 2. Same-byte-length edit that preserves the exact coarse mtime is still detected!
+        std::fs::write(&md_path, modified).unwrap();
+        set_file_mtime(&md_path, coarse_time);
+        assert_eq!(file_modified_ms(&md_path), first.modified_ms);
+
+        reset_parse_invocations();
+        reset_stream_hash_invocations();
+        let edited =
+            extract_document_from_path_if_changed(&md_path, Some("racy.md"), Some(&fp)).unwrap();
+        assert_eq!(stream_hash_invocation_count(), 1);
+        assert_eq!(parse_invocation_count(), 1);
+        match edited {
+            ExtractionOutcome::Extracted(doc) => {
+                assert_ne!(doc.content_hash, first.content_hash);
+                assert!(doc.sections[0].content.contains("gamma_value_12345"));
+            }
+            other => panic!("expected Extracted for racy same-length edit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_stage_gate_skips_stage2_streaming_hash_when_file_size_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let md_path = dir.path().join("growing.md");
+        let original = "# Title\nshort content\n";
+        let grown = "# Title\nshort content with additional lines appended\n";
+        assert_ne!(original.len(), grown.len());
+
+        std::fs::write(&md_path, original).unwrap();
+        let first = extract_document_from_path(&md_path, Some("growing.md")).unwrap();
+        let fp = StoredFileFingerprint {
+            size_bytes: first.size_bytes,
+            modified_ms: first.modified_ms,
+            content_hash: first.content_hash.clone(),
+            indexed_at_ms: Some(first.modified_ms + 10_000),
+        };
+
+        // Size-changed edit must bypass Stage 2 streaming SHA-256 and go straight to single-pass read/hash/parse.
+        std::fs::write(&md_path, grown).unwrap();
+        reset_parse_invocations();
+        reset_stream_hash_invocations();
+        let outcome =
+            extract_document_from_path_if_changed(&md_path, Some("growing.md"), Some(&fp)).unwrap();
+        assert_eq!(
+            stream_hash_invocation_count(),
+            0,
+            "size-changed files must not run redundant Stage 2 streaming SHA-256"
+        );
+        assert_eq!(parse_invocation_count(), 1);
+        match outcome {
+            ExtractionOutcome::Extracted(doc) => {
+                assert_eq!(doc.size_bytes, grown.len() as u64);
+                assert!(doc.sections[0].content.contains("additional lines"));
+            }
+            other => panic!("expected Extracted for size-changed edit, got {other:?}"),
+        }
+
+        // Legacy fingerprint with `size_bytes == 0` still runs Stage 2 streaming hash and fast-skips unchanged content.
+        let legacy_zero_size_fp = StoredFileFingerprint {
+            size_bytes: 0,
+            modified_ms: 0,
+            content_hash: sha256_hex(grown.as_bytes()),
+            indexed_at_ms: None,
+        };
+        reset_parse_invocations();
+        reset_stream_hash_invocations();
+        let legacy_outcome = extract_document_from_path_if_changed(
+            &md_path,
+            Some("growing.md"),
+            Some(&legacy_zero_size_fp),
+        )
+        .unwrap();
+        assert!(matches!(
+            legacy_outcome,
+            ExtractionOutcome::SkippedHashMatch { .. }
+        ));
+        assert_eq!(stream_hash_invocation_count(), 1);
+        assert_eq!(parse_invocation_count(), 0);
+    }
+
+    #[test]
+    fn two_stage_gate_preserves_validation_errors_with_existing_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let dummy_fp = StoredFileFingerprint {
+            size_bytes: 128,
+            modified_ms: 1_700_000_000_000,
+            content_hash: "deadbeef".to_string(),
+            indexed_at_ms: Some(1_700_000_010_000),
+        };
+
+        // Missing file
+        assert!(extract_document_from_path_if_changed(
+            &dir.path().join("missing.md"),
+            None,
+            Some(&dummy_fp)
+        )
+        .is_err());
+
+        // Directory instead of regular file
+        let err_dir = extract_document_from_path_if_changed(dir.path(), None, Some(&dummy_fp))
+            .expect_err("directory must be rejected");
+        assert!(err_dir.to_string().contains("مسیر فایل معتبر نیست"));
+
+        // Empty file
+        let empty_path = dir.path().join("empty.md");
+        std::fs::write(&empty_path, b"").unwrap();
+        let err_empty = extract_document_from_path_if_changed(&empty_path, None, Some(&dummy_fp))
+            .expect_err("empty file must be rejected");
+        assert!(err_empty.to_string().contains("فایل خالی است"));
+
+        // Unsupported extension
+        let unsupported_path = dir.path().join("archive.bin");
+        std::fs::write(&unsupported_path, b"12345").unwrap();
+        let err_ext =
+            extract_document_from_path_if_changed(&unsupported_path, None, Some(&dummy_fp))
+                .expect_err("unsupported extension must be rejected");
+        assert!(err_ext.to_string().contains("فرمت فایل پشتیبانی نمی‌شود"));
     }
 }

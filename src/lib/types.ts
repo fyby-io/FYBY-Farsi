@@ -91,6 +91,7 @@ export interface SendMessageRequest extends GenerationOverrides {
   webSearch?: boolean;
   webSearchConfig?: WebSearchConfig | null;
   locale?: 'fa' | 'en';
+  maxImageDimension?: number | null;
 }
 
 export interface StorageStats {
@@ -424,6 +425,7 @@ export interface HardwareProfile {
   cpuName: string;
   cpuCoresPhysical: number;
   cpuCoresLogical: number;
+  cpuCoresPerformance?: number | null;
   ramTotalMb: number;
   ramAvailableMb: number;
   gpus: GpuAdapterInfo[];

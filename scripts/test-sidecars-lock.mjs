@@ -105,13 +105,13 @@ function createTarGz(outPath, files) {
   }
 }
 
-test('sidecars.lock.json defines all 12 archives with valid URLs and 64-char lowercase SHA-256 digests', () => {
+test('sidecars.lock.json defines all 13 archives with valid URLs and 64-char lowercase SHA-256 digests', () => {
   const manifest = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
   assert.equal(manifest.schemaVersion, 1);
 
   const expected = {
     'macos-arm64': ['llama', 'piper1-gpl', 'whisper', 'sd', 'sd-ggml'],
-    'macos-x64': ['llama', 'piper', 'piper-phonemize'],
+    'macos-x64': ['llama', 'piper', 'piper-phonemize', 'whisper'],
     'windows-x64': ['llama', 'piper', 'whisper', 'sd'],
   };
 
@@ -135,6 +135,24 @@ test('sidecars.lock.json defines all 12 archives with valid URLs and 64-char low
   assert.ok(!macSd.url.includes('macOS-26'), 'macos-arm64 sd must not use broken macOS-26 zip');
   assert.match(macSdGgml.commit, /^[0-9a-f]{40}$/);
   assert.match(macSdGgml.url, /^https:\/\/github\.com\/leejet\/ggml\/archive\/[0-9a-f]{40}\.tar\.gz$/);
+
+  // macOS arm64 & x64 pin whisper.cpp v1.9.6 source archive; Windows x64 pins prebuilt b5907 zip
+  for (const target of ['macos-arm64', 'macos-x64']) {
+    const w = manifest.targets[target].whisper;
+    assert.equal(w.release, 'v1.9.6', `${target}/whisper must pin v1.9.6`);
+    assert.equal(
+      w.url,
+      'https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz',
+      `${target}/whisper must reference v1.9.6 source tarball`,
+    );
+  }
+  const winWhisper = manifest.targets['windows-x64'].whisper;
+  assert.equal(winWhisper.release, 'b5907', 'windows-x64/whisper must pin prebuilt b5907');
+  assert.equal(
+    winWhisper.url,
+    'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip',
+    'windows-x64/whisper must reference prebuilt b5907 zip (contains whisper-server.exe, whisper-cli.exe, and portable ggml-cpu-*.dll)',
+  );
 });
 
 test('CI workflows, Tauri config, and fetch scripts enforce SHA-256, macOS 13.3 floor, and static sd-cli/whisper-cli', () => {
@@ -161,6 +179,14 @@ test('CI workflows, Tauri config, and fetch scripts enforce SHA-256, macOS 13.3 
       workflow.includes('env -u DYLD_LIBRARY_PATH'),
       `${wfPath} must smoke-test macOS sidecars without DYLD_LIBRARY_PATH`,
     );
+    assert.ok(
+      workflow.includes('whisper-server'),
+      `${wfPath} must verify bundled whisper-server on macOS`,
+    );
+    assert.ok(
+      workflow.includes('sd-server'),
+      `${wfPath} must verify bundled sd-server on macOS arm64`,
+    );
   }
 
   const sh = fs.readFileSync(SH_SCRIPT, 'utf8');
@@ -183,6 +209,10 @@ test('CI workflows, Tauri config, and fetch scripts enforce SHA-256, macOS 13.3 
   assert.ok(sh.includes('codesign --force --sign -'), 'fetch-sidecars.sh must ad-hoc codesign patched Mach-O binaries');
   assert.ok(sh.includes('env -u DYLD_LIBRARY_PATH'), 'fetch-sidecars.sh must smoke-test sidecars without DYLD_LIBRARY_PATH');
   assert.ok(sh.includes('sd/sd-cli'), 'fetch-sidecars.sh must verify sd/sd-cli');
+  assert.ok(sh.includes('sd/sd-server'), 'fetch-sidecars.sh must verify sd/sd-server');
+  assert.ok(sh.includes('--target sd-cli sd-server'), 'fetch-sidecars.sh must build both sd-cli and sd-server');
+  assert.ok(sh.includes('-DWHISPER_BUILD_SERVER=ON'), 'fetch-sidecars.sh must enable whisper-server build');
+  assert.ok(sh.includes('whisper/whisper-server'), 'fetch-sidecars.sh must verify whisper/whisper-server');
 
   const ps1 = fs.readFileSync(PS1_SCRIPT, 'utf8');
   assert.ok(ps1.includes('sidecars.lock.json'));
@@ -191,6 +221,13 @@ test('CI workflows, Tauri config, and fetch scripts enforce SHA-256, macOS 13.3 
   assert.ok(ps1.includes('-Algorithm SHA256'));
   assert.ok(ps1.includes('-AllowUnverified'));
   assert.ok(ps1.includes("$PSBoundParameters.ContainsKey('LlamaRelease')"));
+  assert.ok(ps1.includes('whisper-server.exe'), 'fetch-sidecars.ps1 must bundle whisper-server.exe');
+  assert.ok(ps1.includes('whisper-cli.exe'), 'fetch-sidecars.ps1 must bundle whisper-cli.exe');
+  assert.ok(ps1.includes('whisper\\whisper-server.exe'), 'fetch-sidecars.ps1 must verify whisper\\whisper-server.exe');
+  assert.ok(ps1.includes('whisper\\whisper-cli.exe'), 'fetch-sidecars.ps1 must verify whisper\\whisper-cli.exe');
+  assert.ok(ps1.includes('sd-server.exe'), 'fetch-sidecars.ps1 must bundle sd-server.exe');
+  assert.ok(ps1.includes('sd\\sd-server.exe'), 'fetch-sidecars.ps1 must verify sd\\sd-server.exe');
+  assert.ok(!ps1.includes('-DGGML_VULKAN=OFF'), 'fetch-sidecars.ps1 must not silently build CPU-only whisper from source on Windows CI');
 });
 
 test('fetch-sidecars.sh rejects custom version overrides by default without modifying DEST_DIR', () => {

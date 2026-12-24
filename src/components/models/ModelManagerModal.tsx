@@ -20,7 +20,7 @@ import {
 } from '@/components/icons/PersianIcons';
 import { WoolSurface } from '@/components/materials/WoolSurface';
 import { getDict } from '@/lib/i18n';
-import { formatBytes, formatDigits, formatEta, formatSpeed } from '@/lib/persian';
+import { formatBytes, formatDigits } from '@/lib/persian';
 import { isTauriRuntime } from '@/lib/tauri';
 import type { ModelProfile } from '@/lib/types';
 import { useModalFocusTrap } from '@/lib/useModalFocusTrap';
@@ -28,6 +28,7 @@ import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import { CustomProfileForm } from './CustomProfileForm';
+import { DownloadProgressBar } from './DownloadProgressBar';
 import {
   type CatalogueSourceFilter,
   getGpuFitTier,
@@ -899,7 +900,6 @@ export function ModelManagerModal() {
                 const fitTier = getGpuFitTier(gpuVram, item.minVramMb);
                 const minVramGb = Math.max(1, Math.round(item.minVramMb / 1024));
                 const recRamGb = Math.max(1, Math.round(item.recommendedRamMb / 1024));
-                const clampedPercent = dl ? Math.min(100, Math.max(0, dl.percent)) : 0;
 
                 return (
                   <div
@@ -1060,43 +1060,7 @@ export function ModelManagerModal() {
                     </div>
 
                     {/* Sleek Gradient Download Progress Track */}
-                    {dl && (
-                      <div className="fyby-inset-well mt-4 space-y-2 rounded-xl p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-ui-11">
-                          <span className="font-semibold text-turquoise-bright">
-                            {dl.stage === 'verifying'
-                              ? copy(
-                                  'در حال تأیید یکپارچگی فایل (SHA-256)…',
-                                  'Verifying file checksum (SHA-256)…',
-                                )
-                              : copy('در حال دریافت فایل GGUF…', 'Downloading GGUF…')}
-                          </span>
-                          <span className="fyby-tabular-nums font-bold text-gold-bright">
-                            {formatDigits(`${dl.percent.toFixed(1)}%`, numerals)}
-                          </span>
-                        </div>
-                        <div className="fyby-progress-track h-2.5 w-full rounded-full">
-                          <div
-                            className="fyby-progress-fill h-full rounded-full"
-                            style={{ width: `${clampedPercent}%` }}
-                          />
-                        </div>
-                        <div className="fyby-tabular-nums flex flex-wrap justify-between gap-2 text-ui-11 text-ink-secondary">
-                          <span>
-                            {formatBytes(dl.downloadedBytes, locale, numerals)}
-                            {dl.totalBytes
-                              ? ` / ${formatBytes(dl.totalBytes, locale, numerals)}`
-                              : ''}
-                          </span>
-                          <span>
-                            {formatSpeed(dl.speedBytesPerSec, locale, numerals)}
-                            {dl.etaSeconds
-                              ? ` • ${copy('زمان باقی‌مانده', 'remaining')} ${formatEta(dl.etaSeconds, locale, numerals)}`
-                              : ''}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                    {dl && <DownloadProgressBar progress={dl} variant="comfortable" />}
                   </div>
                 );
               })}

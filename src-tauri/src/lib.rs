@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, PhysicalPosition, PhysicalSize, RunEvent, WindowEvent};
 
+use crate::db::Database;
 use crate::state::AppState;
 
 const WINDOW_GEOMETRY_KEY: &str = "window_geometry";
@@ -104,60 +105,161 @@ fn restore_window_geometry(window: &tauri::WebviewWindow, state: &AppState) {
     }
 }
 
-fn persist_window_geometry(window: &tauri::Window, state: &AppState) {
-    let maximized = window.is_maximized().unwrap_or(false);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowGeometrySnapshot {
+    maximized: bool,
+    outer_pos: Option<(i32, i32)>,
+    outer_size: Option<(u32, u32)>,
+}
+
+/// Captures current window geometry on the Tauri main event loop thread without
+/// acquiring any database locks or performing blocking I/O.
+fn capture_window_geometry(window: &tauri::Window) -> Option<WindowGeometrySnapshot> {
     let minimized = window.is_minimized().unwrap_or(false);
     if minimized {
-        return;
+        return None;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let outer_pos = window.outer_position().ok().map(|p| (p.x, p.y));
+    let outer_size = window.outer_size().ok().map(|s| (s.width, s.height));
+
+    if !maximized {
+        outer_pos?;
+        let (width, height) = outer_size?;
+        if width < 400 || height < 300 {
+            return None;
+        }
     }
 
-    let existing = state
-        .db
-        .get_setting(WINDOW_GEOMETRY_KEY)
-        .ok()
-        .flatten()
-        .and_then(|v| serde_json::from_value::<WindowGeometry>(v).ok());
+    Some(WindowGeometrySnapshot {
+        maximized,
+        outer_pos,
+        outer_size,
+    })
+}
 
-    let geom = if maximized {
+fn resolve_window_geometry(
+    snapshot: WindowGeometrySnapshot,
+    existing: Option<WindowGeometry>,
+) -> Option<WindowGeometry> {
+    if snapshot.maximized {
         if let Some(mut prev) = existing {
             prev.maximized = true;
-            prev
+            Some(prev)
         } else {
-            let Ok(pos) = window.outer_position() else {
-                return;
-            };
-            let Ok(size) = window.outer_size() else {
-                return;
-            };
-            WindowGeometry {
-                x: pos.x,
-                y: pos.y,
-                width: size.width.max(MIN_WINDOW_WIDTH),
-                height: size.height.max(MIN_WINDOW_HEIGHT),
+            let (x, y) = snapshot.outer_pos?;
+            let (width, height) = snapshot.outer_size?;
+            Some(WindowGeometry {
+                x,
+                y,
+                width: width.max(MIN_WINDOW_WIDTH),
+                height: height.max(MIN_WINDOW_HEIGHT),
                 maximized: true,
-            }
+            })
         }
     } else {
-        let Ok(pos) = window.outer_position() else {
-            return;
-        };
-        let Ok(size) = window.outer_size() else {
-            return;
-        };
-        if size.width < 400 || size.height < 300 {
-            return;
+        let (x, y) = snapshot.outer_pos?;
+        let (width, height) = snapshot.outer_size?;
+        if width < 400 || height < 300 {
+            return None;
         }
-        WindowGeometry {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
-            height: size.height,
+        Some(WindowGeometry {
+            x,
+            y,
+            width,
+            height,
             maximized: false,
-        }
-    };
+        })
+    }
+}
 
-    if let Ok(val) = serde_json::to_value(geom) {
-        let _ = state.db.set_setting(WINDOW_GEOMETRY_KEY, &val);
+async fn persist_window_geometry_snapshot(db: Arc<Database>, snapshot: WindowGeometrySnapshot) {
+    let _ = db
+        .run_blocking(move |db| {
+            let existing = db
+                .get_setting(WINDOW_GEOMETRY_KEY)
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_value::<WindowGeometry>(v).ok());
+            if let Some(geom) = resolve_window_geometry(snapshot, existing) {
+                if let Ok(val) = serde_json::to_value(geom) {
+                    let _ = db.set_setting(WINDOW_GEOMETRY_KEY, &val);
+                }
+            }
+            Ok(())
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct WindowGeometryWriterState {
+    pending: Option<WindowGeometrySnapshot>,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+/// Serializes and coalesces asynchronous window geometry writes off the Tauri main
+/// thread, while allowing `RunEvent::Exit` to flush the latest pending bounds.
+#[derive(Default)]
+struct WindowGeometryWriter {
+    inner: Mutex<WindowGeometryWriterState>,
+}
+
+impl WindowGeometryWriter {
+    fn enqueue(self: &Arc<Self>, db: Arc<Database>, snapshot: WindowGeometrySnapshot) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        guard.pending = Some(snapshot);
+        if guard.task.is_some() {
+            return;
+        }
+        let writer = Arc::clone(self);
+        let handle = tauri::async_runtime::spawn(async move {
+            loop {
+                let next = {
+                    let Ok(mut guard) = writer.inner.lock() else {
+                        return;
+                    };
+                    match guard.pending.take() {
+                        Some(snap) => snap,
+                        None => {
+                            guard.task = None;
+                            return;
+                        }
+                    }
+                };
+                persist_window_geometry_snapshot(Arc::clone(&db), next).await;
+            }
+        });
+        guard.task = Some(handle);
+    }
+
+    async fn flush(self: &Arc<Self>, timeout: Duration) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while let Some(handle) = self
+            .inner
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.task.take())
+        {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            if tokio::time::timeout(remaining, handle).await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
+fn persist_window_geometry(
+    window: &tauri::Window,
+    state: &AppState,
+    writer: &Arc<WindowGeometryWriter>,
+) {
+    if let Some(snapshot) = capture_window_geometry(window) {
+        writer.enqueue(Arc::clone(&state.db), snapshot);
     }
 }
 
@@ -175,6 +277,8 @@ pub fn run() {
             .checked_sub(Duration::from_secs(5))
             .unwrap_or_else(Instant::now),
     ));
+    let geom_writer = Arc::new(WindowGeometryWriter::default());
+    let geom_writer_events = Arc::clone(&geom_writer);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -203,13 +307,13 @@ pub fn run() {
                     .unwrap_or(false);
                 if should_save {
                     if let Some(state) = window.app_handle().try_state::<AppState>() {
-                        persist_window_geometry(window, &state);
+                        persist_window_geometry(window, &state, &geom_writer_events);
                     }
                 }
             }
             WindowEvent::CloseRequested { .. } => {
                 if let Some(state) = window.app_handle().try_state::<AppState>() {
-                    persist_window_geometry(window, &state);
+                    persist_window_geometry(window, &state, &geom_writer_events);
                 }
             }
             _ => {}
@@ -338,14 +442,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Failed to build FYBY Tauri application");
 
-    app.run(|app_handle, event| {
+    app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
             // Gracefully stop sidecar & any active image generation on normal exit with a hard
             // timeout so an in-flight model load can never hang shutdown (Windows Job Object
             // guarantees kernel-level cleanup on process exit).
+            let geom_writer = Arc::clone(&geom_writer);
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let sidecar = state.sidecar.clone();
+                let image_sidecar = state.image_sidecar.clone();
                 let tts_worker = state.tts_worker.clone();
+                let stt_worker = state.stt_worker.clone();
                 let active_generations = state.active_generations.clone();
                 let active_tts = state.active_tts.clone();
                 let active_imgs = state.active_image_generations.clone();
@@ -374,13 +481,22 @@ pub fn run() {
                             tok.cancel();
                         }
                     }
+                    // Flush any in-flight or coalesced window geometry write with a bounded
+                    // timeout so closing the window does not drop the final saved bounds.
+                    geom_writer.flush(Duration::from_secs(2)).await;
                     let _ = tokio::time::timeout(Duration::from_secs(3), async {
                         tts_worker.stop().await;
+                        stt_worker.stop().await;
                         api_server.stop().await;
                         mcp.disconnect_all().await;
+                        let _ = image_sidecar.stop().await;
                         let _ = sidecar.stop().await;
                     })
                     .await;
+                });
+            } else {
+                tauri::async_runtime::block_on(async move {
+                    geom_writer.flush(Duration::from_secs(2)).await;
                 });
             }
         }
@@ -433,5 +549,111 @@ mod tests {
             has("core:window:allow-destroy"),
             "missing core:window:allow-destroy"
         );
+    }
+
+    #[test]
+    fn resolve_window_geometry_preserves_previous_bounds_when_maximized() {
+        let prev = WindowGeometry {
+            x: 150,
+            y: 90,
+            width: 1280,
+            height: 820,
+            maximized: false,
+        };
+        let snap = WindowGeometrySnapshot {
+            maximized: true,
+            outer_pos: Some((0, 0)),
+            outer_size: Some((1920, 1080)),
+        };
+        let resolved = resolve_window_geometry(snap, Some(prev)).expect("should resolve");
+        assert!(resolved.maximized);
+        assert_eq!(resolved.x, 150);
+        assert_eq!(resolved.y, 90);
+        assert_eq!(resolved.width, 1280);
+        assert_eq!(resolved.height, 820);
+    }
+
+    #[tokio::test]
+    async fn async_db_and_window_geometry_do_not_block_caller_while_conn_locked() {
+        let db = Arc::new(Database::open_in_memory().expect("in-memory db"));
+        let writer = Arc::new(WindowGeometryWriter::default());
+
+        // Hold Database.conn on a background OS thread to simulate a long-running
+        // VACUUM INTO backup or knowledge base import.
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let db_holder = Arc::clone(&db);
+        let holder = std::thread::spawn(move || {
+            let _guard = db_holder.lock_conn_for_test();
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        locked_rx.recv().unwrap();
+
+        // Dispatch an async DB command (matching converted commands) and enqueue two
+        // window geometry snapshots while the mutex is held. Neither call may block
+        // the calling thread.
+        let start = Instant::now();
+        let db_query = Arc::clone(&db);
+        let mut query_task = tokio::spawn(async move {
+            db_query
+                .run_blocking(|db| db.list_conversations(false))
+                .await
+        });
+
+        writer.enqueue(
+            Arc::clone(&db),
+            WindowGeometrySnapshot {
+                maximized: false,
+                outer_pos: Some((100, 100)),
+                outer_size: Some((1000, 700)),
+            },
+        );
+        writer.enqueue(
+            Arc::clone(&db),
+            WindowGeometrySnapshot {
+                maximized: false,
+                outer_pos: Some((240, 180)),
+                outer_size: Some((1360, 860)),
+            },
+        );
+        assert!(
+            start.elapsed() < Duration::from_millis(50),
+            "dispatching async DB work and enqueueing window geometry must not block caller"
+        );
+
+        // Confirm the DB query is waiting off-thread while the lock is held.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), &mut query_task)
+                .await
+                .is_err(),
+            "query should remain pending while Database.conn is held"
+        );
+
+        // Release the lock and verify both the queued command and final coalesced
+        // window geometry write complete promptly.
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+
+        let convs = tokio::time::timeout(Duration::from_secs(2), query_task)
+            .await
+            .expect("query should complete after lock release")
+            .expect("join should succeed")
+            .expect("list_conversations should succeed");
+        assert!(convs.is_empty());
+
+        writer.flush(Duration::from_secs(2)).await;
+        let saved = db
+            .run_blocking(|db| db.get_setting(WINDOW_GEOMETRY_KEY))
+            .await
+            .expect("get_setting should succeed")
+            .expect("window_geometry should be persisted");
+        let geom: WindowGeometry =
+            serde_json::from_value(saved).expect("window_geometry should deserialize");
+        assert_eq!(geom.x, 240);
+        assert_eq!(geom.y, 180);
+        assert_eq!(geom.width, 1360);
+        assert_eq!(geom.height, 860);
+        assert!(!geom.maximized);
     }
 }

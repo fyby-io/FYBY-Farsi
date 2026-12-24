@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — Warm Image & Speech Daemons, Exact GPU Pinning & Persian Title Search
+- **Warm `sd-server` Image Daemon:** Offline Image Studio now keeps a persistent loopback `stable-diffusion.cpp` `sd-server` (bundled in `bin/sd/` on Windows x64 Vulkan + CPU and as a static single-arch Metal build from pinned source on macOS Apple Silicon), reusing the loaded model between generations. It authenticates with a per-launch random `--api-key`, coordinates the optional smart VRAM handoff with `llama-server` (restoring it after a 180s idle eviction), and falls back transparently to `sd-cli` when the daemon is missing or fails to start.
+- **Warm `whisper-server` Speech Daemon:** Dictation now runs through a persistent loopback `whisper-server` bundled alongside `whisper-cli` in `bin/whisper/` on Windows x64 (`b5907` portable CPU), macOS Apple Silicon (`v1.9.6` static Metal), and — new — macOS Intel (`v1.9.6` static CPU, built from pinned source). Requests are served only under a per-launch random `--request-path`; the daemon stops after 300s idle, on model switch, or at app exit with in-flight startup cancellation, and falls back to the sibling `whisper-cli` automatically.
+- **Exact GPU Pinning:** `llama-server --list-devices` output is parsed into backend-native devices (Vulkan, CUDA, Metal) so the selected adapter is pinned exactly via `--device`, with `CUDA_VISIBLE_DEVICES` / `GGML_VK_VISIBLE_DEVICES` as fallback; probes are cancellable, killed on drop, and failures are never cached.
+- **Persian Conversation Title Search:** New external-content `conversations_fts` FTS5 table indexes Persian-normalized, diacritic-stripped titles with space-collapsed word bigrams, is rebuilt in SQLite backups, and is covered by the FTS5 integrity check.
+- **Shared Download Progress UI:** Curated catalogue and HuggingFace downloads share one `DownloadProgressBar` (comfortable / compact variants, unified SHA-256 verification label) and one consolidated download lifecycle in the model store.
+
+### Performance — Leaner Context, Faster UI & Smarter Hardware Fitting
+- **Hardware-Accurate Fitting:** `mmproj` projector VRAM is budgeted into the fit headroom, fractional per-layer KV-head counts are averaged from GGUF arrays, macOS reads live unified memory from `/usr/bin/vm_stat` (free − speculative + inactive + purgeable), CPU threads are capped to performance / physical cores, and the fitted `n_ctx` is read back from `/props` (or `/slots`) once `llama-server` is ready.
+- **Shared `SlotLimiter`:** Local chat, the Local API server, and image prompt enhancement share one slot gate sized by `SidecarManager::start`; solo in-app chat keeps the full `--kv-unified` context, and the per-slot split applies only while the API server runs or another request is in flight.
+- **Stable KV Prompt Caching:** Knowledge grounding is attached dynamically to the latest user turn only, so the leading system prompt stays byte-stable and cacheable across turns.
+- **Context-Tier Compact Preamble:** Windows of `≤ 4096` tokens use a compact FYBY identity preamble, with FYBY creator / dedication / feature details injected on demand only when the user asks (Unicode/ASCII word-boundary matching; remote providers keep the full preamble).
+- **Budgeted MCP Tool Loops:** Multi-round tool calls trim pre-turn history, strip `<think>` blocks from earlier assistant turns, and cap each `<tool_result>` body to the remaining context budget.
+- **Vision Token & Image Pipeline:** Per-image vision tokens are estimated from real dimensions (kept through the MCP loop), and attachment Base64 payloads are reused from a `48 MiB` LRU cache.
+- **Frontend Responsiveness:** Virtualized conversation sidebar (`@tanstack/react-virtual`) with one hoisted streaming subscription, narrow per-attachment selectors over an LRU data-URL cache, memoized composer token estimates (`useDeferredValue`), and `300 ms` debounced remote-provider saves.
+- **Async Tauri Commands:** 41 formerly synchronous commands now run `async` off the main thread, and window-geometry writes are serialized and coalesced by a background writer with a deadline-bounded flush on close.
+- **Faster Knowledge Re-Sync & Grounding:** A two-stage metadata (size / mtime) → SHA-256 gate skips unchanged files (with a racy-mtime guard), and neighbor-section expansion runs in batched queries.
+- **Bulk Dataset Export:** ShareGPT / ChatML `.jsonl` export loads everything in at most 2 bulk queries with byte-for-byte identical output.
+- **Piper TTS:** Cached per-voice sample rates (evicted on voice download / removal), best-effort ONNX thread caps, a shared one-shot runner for fallback synthesis, and a 25ms WAV-size stability window before reading streamed output.
+
+### Changed
+- **Backend Image Normalization:** Chat image attachments are format-sniffed, EXIF-oriented, decoded under `16384×16384` / `128 MiB` limits, and re-encoded with PNG alpha preserved for transparent images; corrupt or over-limit files are rejected cleanly and the sniffed MIME / extension is used downstream.
+- **Pre-Persist Context Check:** Local turns are rejected before they are saved only when their text tokens alone exceed the context window (remote providers are never blocked).
+- **Tauri v2 Runtime Detection:** The frontend uses `isTauri()` from `@tauri-apps/api/core` instead of probing `window.__TAURI_INTERNALS__`.
+- **Image Engine Pack:** The recommended Windows image engine stays on the self-contained Vulkan build (the DLL-less CUDA 12.8 zip is no longer offered), and runtime status reports the backend of the binary actually installed.
+
+### Fixed
+- **OOM Recovery Keeps Your Settings:** The startup OOM ladder now preserves `no_mmap` and the pinned GPU index, and step 1 never shrinks an elevated `mmproj` fit target (`≥ 1536 MiB`); CPU fallbacks and `mmproj` clamps surface a bilingual auto-adjust note.
+- **Whisper GPU Fallback:** Only genuine GPU initialization errors trigger the CPU (`-ng`) retry, so corrupt or missing models no longer disable GPU acceleration for later transcriptions.
+- **Remote Provider Edits:** Pending debounced edits flush on `pagehide` / `beforeunload`, on Settings close, during a bounded 1.5s window-close flush, and before `importSettingsJson()`.
+- **Sidebar & Attachments:** The conversation being renamed stays mounted while virtualized, filtering scrolls back to the top, and attachment thumbnails evicted or failed in the LRU cache offer click-to-retry instead of looping.
+- **Image Studio Errors:** Fatal generation errors schedule idle eviction so a paused `llama-server` is restored, and `<sd_cpp_extra_args>` tags are stripped from user prompts.
+- **Speech Retries:** `whisper-server` retry errors schedule idle shutdown instead of leaving the daemon resident.
+
+### Security & CI
+- **Daemon Isolation:** `sd-server` and `whisper-server` bind strictly to `127.0.0.1` on OS-assigned ports with per-launch random `--api-key` / `--request-path` secrets and `kill_on_drop` lifecycles.
+- **Mach-O DMG Gate Covers New Daemons:** Release and CI disk-image verification require `whisper/whisper-cli` + `whisper/whisper-server` on both macOS architectures and `sd/sd-cli` + `sd/sd-server` on Apple Silicon, each smoke-tested with `env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH`.
+- **SHA-256 Sidecar Lock:** The macOS `x64` `whisper.cpp v1.9.6` source archive is now pinned in `scripts/sidecars.lock.json`, and Windows packaging copies both `whisper-server.exe` and `sd-server.exe` from their SHA-256-locked archives (covered by `scripts/test-sidecars-lock.mjs`).
+
 ## [0.2.1] — 2026-12-21
 
 ### Fixed — macOS Sidecar Compatibility (macOS 13.3–15)

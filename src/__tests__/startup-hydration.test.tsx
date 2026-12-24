@@ -1,6 +1,12 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tauri-apps/api/core')>();
+  return { ...actual, isTauri: vi.fn(() => false) };
+});
 
 import { App } from '@/App';
 import { AppShell } from '@/components/layout/AppShell';
@@ -206,14 +212,12 @@ describe('Startup hydration split and non-blocking diagnostics', () => {
       root = null;
     }
     container.remove();
-    const win = window as unknown as Record<string, unknown>;
-    delete win.__TAURI_INTERNALS__;
     vi.restoreAllMocks();
+    vi.mocked(isTauri).mockReturnValue(false);
   });
 
   it('starts model, TTS, remote providers, and chat hydration before background hardware/CUDA/storage probes resolve', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const hwDeferred = createDeferred<HardwareProfile>();
     const cudaDeferred = createDeferred<CudaPackStatus>();
@@ -329,8 +333,7 @@ describe('Startup hydration split and non-blocking diagnostics', () => {
   });
 
   it('reconciles uncached and empty-cached activeGenIds in parallel without re-fetching non-empty selected conversation', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const c2Deferred = createDeferred<Message[]>();
     const c3Deferred = createDeferred<Message[]>();
@@ -413,8 +416,7 @@ describe('Startup hydration split and non-blocking diagnostics', () => {
   });
 
   it('supports ttsStore.hydrate() with passed settings (0 extra IPC) AND standalone fallback via api.getAllSettings()', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const getAllSettingsSpy = vi.spyOn(tauriMod.api, 'getAllSettings').mockResolvedValue({
       ttsVoiceId: 'fa_IR-fallback-voice',
@@ -444,7 +446,7 @@ describe('Startup hydration split and non-blocking diagnostics', () => {
   });
 
   it('preserves browser preview fallbacks and themeRevision race guard during hydrate', async () => {
-    // Browser preview (no __TAURI_INTERNALS__)
+    // Browser preview (isTauri() === false)
     const previewSaved = await useSettingsStore.getState().hydrate();
     expect(previewSaved).toBeNull();
     expect(useSettingsStore.getState().settingsHydrated).toBe(true);
@@ -452,8 +454,7 @@ describe('Startup hydration split and non-blocking diagnostics', () => {
     expect(useSettingsStore.getState().storageStats?.dbBytes).toBe(262_144);
 
     // Tauri runtime race guard: user changes theme while getAllSettings is in flight
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     const settingsDeferred = createDeferred<Record<string, unknown>>();
     vi.spyOn(tauriMod.api, 'getAllSettings').mockReturnValue(settingsDeferred.promise);
     vi.spyOn(tauriMod.api, 'listRemoteProviders').mockResolvedValue([]);

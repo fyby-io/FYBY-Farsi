@@ -6,7 +6,7 @@ use crate::hardware::cuda_pack::{
     CudaPackSpec, CudaPackStatus,
 };
 use crate::hardware::{
-    inspect_cuda_pack_cached_async, invalidate_hardware_cache, probe_hardware,
+    inspect_cuda_pack_cached_async, invalidate_hardware_cache, probe_hardware_async,
     probe_hardware_fresh_async, recommend_for_model, HardwareProfile, ModelLaunchRecommendation,
 };
 use crate::models::downloader::lock_download_slot;
@@ -20,19 +20,20 @@ pub async fn probe_system_hardware(
 }
 
 #[tauri::command]
-pub fn recommend_model_launch(
+pub async fn recommend_model_launch(
     state: State<'_, AppState>,
     model_size_mb: u64,
     params_b: f32,
-) -> ModelLaunchRecommendation {
-    let hw = probe_hardware(&state.paths);
-    recommend_for_model(
+) -> Result<ModelLaunchRecommendation, AppError> {
+    let hw = probe_hardware_async(&state.paths).await?;
+    Ok(recommend_for_model(
         hw.primary_gpu.as_ref(),
         hw.ram_total_mb,
         hw.cpu_cores_physical,
+        hw.cpu_cores_performance,
         model_size_mb,
         params_b,
-    )
+    ))
 }
 
 #[tauri::command]

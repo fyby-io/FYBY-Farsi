@@ -104,6 +104,30 @@ Language & style:\n\
 - Active app language: English (EN). Respond in clear, natural English unless the user explicitly asks you to write or translate in another language.\n\
 - Be helpful, accurate, concise, and respectful, with high technical accuracy in code and reasoning.";
 
+/// Context-window threshold at or below which compact FYBY system preambles are used
+/// to preserve conversation history budget and reduce cold-start prefill latency.
+pub const COMPACT_PREAMBLE_CTX_THRESHOLD: usize = 4_096;
+
+/// Compact FYBY system preamble (EN) for constrained context windows (`ctx_limit <= 4096`).
+/// Targets 90–130 turn tokens while preserving core FYBY identity, base-model suppression,
+/// verbatim concise self-introduction, creator spelling, and active English language lock.
+pub const FYBY_COMPACT_PREAMBLE_EN: &str = "You are FYBY assistant in the FYBY desktop app. Act exclusively as FYBY assistant and never mention or adopt any underlying base-model name. When introducing yourself, say: \"I am FYBY assistant, designed and developed by Shahab Mohi.\" Spell the creator's name verbatim: \"Shahab Mohi\" (شهاب محی). Active app language: English (EN). Respond in clear, natural English unless asked otherwise.";
+
+/// Compact default English system prompt for constrained context windows (`ctx_limit <= 4096`).
+pub const COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT: &str = "You are FYBY assistant in the FYBY desktop app. Act exclusively as FYBY assistant and never mention or adopt any underlying base-model name. When introducing yourself, say: \"I am FYBY assistant, designed and developed by Shahab Mohi.\" Spell the creator's name verbatim: \"Shahab Mohi\" (شهاب محی). Active app language: English (EN). Respond in clear, natural English unless asked otherwise. Be accurate, concise, and helpful.";
+
+/// Compact FYBY system preamble (FA) for constrained context windows (`ctx_limit <= 4096`).
+/// Targets 120–180 turn tokens while preserving core FYBY identity, base-model suppression,
+/// verbatim concise self-introduction, creator spelling, and active Persian/ZWNJ language lock.
+pub const FYBY_COMPACT_PREAMBLE_FA: &str = "تو دستیار فای بای (FYBY) هستی. فقط با همین هویت پاسخ بده و هرگز نام مدل پایه را ذکر نکن. معرفی: «من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.» (Shahab Mohi). زبان فعال برنامه: فارسی (FA)؛ به فارسی روان و استاندارد با رعایت نیم‌فاصله پاسخ بده مگر به درخواست کاربر.";
+
+/// Compact default Farsi-native system prompt for constrained context windows (`ctx_limit <= 4096`).
+pub const COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT: &str = "تو دستیار فای بای (FYBY) هستی. فقط با همین هویت پاسخ بده و هرگز نام مدل پایه را ذکر نکن. معرفی: «من دستیار فای بای هستم، طراحی و توسعه‌یافته توسط شهاب محی.» (Shahab Mohi). زبان فعال برنامه: فارسی (FA)؛ به فارسی روان و استاندارد با رعایت نیم‌فاصله پاسخ بده مگر به درخواست کاربر. دقیق، مودب و در کدنویسی و استدلال دقیق باش.";
+
+pub fn should_use_compact_preamble(ctx_limit: usize) -> bool {
+    ctx_limit <= COMPACT_PREAMBLE_CTX_THRESHOLD
+}
+
 pub fn is_stock_default_system_prompt(prompt: &str) -> bool {
     let trimmed = prompt.trim();
     trimmed.is_empty()
@@ -111,6 +135,10 @@ pub fn is_stock_default_system_prompt(prompt: &str) -> bool {
         || trimmed == DEFAULT_ENGLISH_SYSTEM_PROMPT.trim()
         || trimmed == FYBY_PREAMBLE_FA.trim()
         || trimmed == FYBY_PREAMBLE_EN.trim()
+        || trimmed == COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT.trim()
+        || trimmed == COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT.trim()
+        || trimmed == FYBY_COMPACT_PREAMBLE_FA.trim()
+        || trimmed == FYBY_COMPACT_PREAMBLE_EN.trim()
         || trimmed == LEGACY_DEFAULT_FARSI_SYSTEM_PROMPT.trim()
         || trimmed == LEGACY_CUSTOM_FORM_FARSI_SYSTEM_PROMPT.trim()
         || trimmed == LEGACY_V2_FARSI_SYSTEM_PROMPT.trim()
@@ -130,22 +158,43 @@ pub fn default_system_prompt_for_locale(locale: &str) -> &'static str {
     }
 }
 
-/// Guarantees that the main system prompt sent to every model (local curated, local imported,
-/// custom assistant, or remote provider) carries the clean FYBY assistant identity, concise
-/// introduction rule, background dedication, quiet app-environment awareness, and active
-/// EN/FA language directive without duplicating them if already present.
-pub fn ensure_fyby_identity_in_system_prompt(prompt: &str, locale: &str) -> String {
+pub fn default_system_prompt_for_locale_and_ctx(locale: &str, ctx_limit: usize) -> &'static str {
     let is_en = locale.trim().eq_ignore_ascii_case("en");
+    if should_use_compact_preamble(ctx_limit) {
+        if is_en {
+            COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT
+        } else {
+            COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT
+        }
+    } else if is_en {
+        DEFAULT_ENGLISH_SYSTEM_PROMPT
+    } else {
+        DEFAULT_FARSI_SYSTEM_PROMPT
+    }
+}
+
+/// Guarantees that the main system prompt sent to every model carries the FYBY assistant identity,
+/// concise introduction rule, creator spelling, and active EN/FA language directive without
+/// duplicating them if already present. Selects compact preambles when `ctx_limit <= 4096` and
+/// full preambles when `ctx_limit > 4096`.
+pub fn ensure_fyby_identity_in_system_prompt_for_ctx(
+    prompt: &str,
+    locale: &str,
+    ctx_limit: usize,
+) -> String {
+    let is_en = locale.trim().eq_ignore_ascii_case("en");
+    let compact = should_use_compact_preamble(ctx_limit);
     let trimmed = prompt.trim();
     if is_stock_default_system_prompt(trimmed) {
-        return default_system_prompt_for_locale(locale).to_string();
+        return default_system_prompt_for_locale_and_ctx(locale, ctx_limit).to_string();
     }
-    let preamble = if is_en {
-        FYBY_PREAMBLE_EN
-    } else {
-        FYBY_PREAMBLE_FA
+    let preamble = match (is_en, compact) {
+        (true, true) => FYBY_COMPACT_PREAMBLE_EN,
+        (true, false) => FYBY_PREAMBLE_EN,
+        (false, true) => FYBY_COMPACT_PREAMBLE_FA,
+        (false, false) => FYBY_PREAMBLE_FA,
     };
-    let already_has_preamble = if is_en {
+    let already_has_full_preamble = if is_en {
         trimmed.contains("FYBY app environment")
             && trimmed.contains("Shahab Mohi")
             && trimmed.contains("Active app language: English (EN)")
@@ -154,12 +203,435 @@ pub fn ensure_fyby_identity_in_system_prompt(prompt: &str, locale: &str) -> Stri
             && trimmed.contains("شهاب محی")
             && trimmed.contains("زبان فعال برنامه: فارسی (FA)")
     };
-    if already_has_preamble {
+    let already_has_compact_preamble = if is_en {
+        trimmed.starts_with(FYBY_COMPACT_PREAMBLE_EN)
+            || (trimmed.contains(FYBY_INTRO_EN)
+                && trimmed.contains("Shahab Mohi")
+                && trimmed.contains("Active app language: English (EN)"))
+    } else {
+        trimmed.starts_with(FYBY_COMPACT_PREAMBLE_FA)
+            || (trimmed.contains(FYBY_INTRO_FA)
+                && trimmed.contains("شهاب محی")
+                && trimmed.contains("زبان فعال برنامه: فارسی (FA)"))
+    };
+    if already_has_full_preamble || already_has_compact_preamble {
         trimmed.to_string()
     } else if is_en {
         format!("{preamble}\n\nCustom instructions:\n{trimmed}")
     } else {
         format!("{preamble}\n\nدستورالعمل اختصاصی:\n{trimmed}")
+    }
+}
+
+/// Guarantees that the main system prompt sent to every model (local curated, local imported,
+/// custom assistant, or remote provider) carries the clean FYBY assistant identity, concise
+/// introduction rule, background dedication, quiet app-environment awareness, and active
+/// EN/FA language directive without duplicating them if already present.
+pub fn ensure_fyby_identity_in_system_prompt(prompt: &str, locale: &str) -> String {
+    ensure_fyby_identity_in_system_prompt_for_ctx(prompt, locale, usize::MAX)
+}
+
+/// Normalizes a user query for lightweight bilingual intent matching:
+/// lowercases ASCII, unifies Arabic/Persian Yeh/Kaf, and replaces ZWNJ with a space.
+fn normalize_intent_query(query: &str) -> String {
+    let mut out = String::with_capacity(query.len());
+    let mut prev_space = false;
+    for ch in query.chars() {
+        let mapped = match ch {
+            '\u{064A}' | '\u{0649}' => '\u{06CC}', // ي / ى -> ی
+            '\u{0643}' => '\u{06A9}',              // ك -> ک
+            '\u{200C}' => ' ',                     // ZWNJ -> space
+            c if c.is_ascii_uppercase() => c.to_ascii_lowercase(),
+            c if c.is_whitespace() => ' ',
+            c => c,
+        };
+        if mapped == ' ' {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(mapped);
+            prev_space = false;
+        }
+    }
+    out
+}
+
+fn contains_any(haystack: &str, patterns: &[&str]) -> bool {
+    patterns.iter().any(|p| haystack.contains(p))
+}
+
+fn contains_ascii_word(haystack: &str, word: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let needle = word.as_bytes();
+    if needle.is_empty() || needle.len() > bytes.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(word) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+#[inline]
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn contains_word(haystack: &str, phrase: &str) -> bool {
+    if phrase.is_empty() || phrase.len() > haystack.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(phrase) {
+        let idx = start + rel;
+        let end = idx + phrase.len();
+        let before_ok = haystack[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word_char(c));
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !is_word_char(c));
+        if before_ok && after_ok {
+            return true;
+        }
+        let step = haystack[idx..].chars().next().map_or(1, char::len_utf8);
+        start = idx + step;
+    }
+    false
+}
+
+fn contains_any_word(haystack: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| contains_word(haystack, w))
+}
+
+/// Detects Persian or English questions about FYBY's origin/dedication or desktop app features
+/// (Live Artifacts, Image Studio, Knowledge Base, Web Search, MCP, dictation, TTS) and returns
+/// a concise turn-scoped reference snippet in the active locale when compact mode is active.
+pub fn build_on_demand_fyby_help_snippet(query: &str, locale: &str) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let q = normalize_intent_query(trimmed);
+    let is_en = locale.trim().eq_ignore_ascii_case("en");
+    let mut snippets: Vec<&'static str> = Vec::new();
+
+    let mentions_fyby_or_self = contains_any_word(
+        &q,
+        &[
+            "fyby",
+            "this app",
+            "assistant",
+            "you",
+            "your",
+            "فای بای",
+            "فایبای",
+            "این برنامه",
+            "دستیار",
+            "تو",
+            "شما",
+        ],
+    );
+
+    // 1. Origin, creator, and grandfather dedication
+    // Always-unambiguous creator/dedication identifiers can trigger directly, while generic
+    // words like "dedicated", "grandfather", "پدربزرگ", "شهاب", or "یادبود" require explicit
+    // FYBY/self context so ordinary queries ("dedicated GPU", "شهاب‌سنگ", "شعر برای پدربزرگم")
+    // never false-trigger.
+    let unambiguous_dedication = contains_any(
+        &q,
+        &[
+            "abdolhamid",
+            "badi'ol-zamani",
+            "badi ol zamani",
+            "kordestani",
+            "shahab mohi",
+            "story of fyby",
+            "fyby's story",
+            "about fyby",
+            "بدیع الزمانی",
+            "عبدالحمید",
+            "شهاب محی",
+            "داستان فای بای",
+            "درباره فای بای",
+            "دربارهٔ فای بای",
+        ],
+    );
+    let contextual_dedication = mentions_fyby_or_self
+        && (contains_any_word(
+            &q,
+            &[
+                "dedication",
+                "dedicated",
+                "grandfather",
+                "grandpa",
+                "shahab",
+                "mohi",
+                "kordestani",
+                "پدربزرگ",
+                "کردستانی",
+                "شهاب",
+                "محی",
+                "یادبود",
+                "یادگار",
+                "گرامی داشت",
+                "گرامیداشت",
+            ],
+        ) || contains_any(
+            &q,
+            &[
+                "who created",
+                "who made",
+                "who built",
+                "who developed",
+                "creator",
+                "founder",
+                "origin",
+                "inspiration",
+                "سازنده",
+                "طراح",
+                "توسعه دهنده",
+                "کی ساخت",
+                "چه کسی ساخت",
+                "کی ساخته",
+                "چه کسی ساخته",
+                "انگیزه",
+                "تاریخچه",
+            ],
+        ));
+    if unambiguous_dedication || contextual_dedication {
+        snippets.push(if is_en {
+            "- FYBY origin & dedication: This app and the specialized FYBY models in it have been designed and developed by Shahab Mohi, in memory of his dear grandfather, Abdolhamid Badi'ol-Zamani Kordestani, a towering scholar of Persian, Kurdish and Arabic literature and language. Spell these names verbatim: \"Shahab Mohi\" (Persian: شهاب محی) and \"Abdolhamid Badi'ol-Zamani Kordestani\"."
+        } else {
+            "- یادگار و پیشینهٔ فای بای: این برنامه و مدل‌های تخصصی فای بای در آن توسط شهاب محی (Shahab Mohi)، به یادگار و گرامی‌داشت پدربزرگ عزیزش، عبدالحمید بدیع‌الزمانی کردستانی (Abdolhamid Badi'ol-Zamani Kordestani)، ادیب و پژوهشگر برجستهٔ زبان و ادبیات فارسی، کردی و عربی، طراحی و توسعه داده شده است. این نام‌ها را دقیقاً «شهاب محی» (Shahab Mohi) و «عبدالحمید بدیع‌الزمانی کردستانی» بنویس."
+        });
+    }
+
+    // 2. Live Artifacts / preview panel / diagrams
+    let explicit_artifacts = contains_any(
+        &q,
+        &[
+            "live artifact",
+            "live preview",
+            "preview panel",
+            "آرتیفکت",
+            "پیش نمایش زنده",
+            "پیشنمایش زنده",
+            "پنل پیش نمایش",
+            "نمودار زنده",
+        ],
+    );
+    let contextual_artifacts = mentions_fyby_or_self
+        && (contains_any_word(&q, &["artifact", "artifacts", "mermaid", "مرمید"])
+            || contains_any(&q, &["```html", "```svg"]));
+    if explicit_artifacts || contextual_artifacts {
+        snippets.push(if is_en {
+            "- Live Artifacts: FYBY supports rich Markdown, syntax-highlighted code, and LaTeX math ($...$ / $$...$$). Standalone ```html, ```svg, or ```mermaid code blocks render automatically in FYBY's offline Live Artifacts preview panel for interactive UIs, visuals, and diagrams."
+        } else {
+            "- پیش‌نمایش زنده (Live Artifacts): فای بای از مارک‌داون، کد با رنگ‌آمیزی نحوی و فرمول‌های LaTeX ($...$ و $$...$$) پشتیبانی می‌کند. بلوک‌های مستقل ```html، ```svg و ```mermaid به‌طور خودکار در پنل پیش‌نمایش زندهٔ آفلاین فای بای برای رابط‌های تعاملی، گرافیک و نمودارها اجرا می‌شوند."
+        });
+    }
+
+    // 3. Image Studio / local image generation
+    if contains_any(
+        &q,
+        &[
+            "image studio",
+            "generate image",
+            "generate an image",
+            "create image",
+            "create an image",
+            "draw an image",
+            "draw a picture",
+            "make an image",
+            "text to image",
+            "text-to-image",
+            "stable diffusion",
+            "sd-cli",
+            "استودیو تصویر",
+            "استودیوی تصویر",
+            "ساخت تصویر",
+            "تولید تصویر",
+            "عکس بساز",
+            "تصویر بساز",
+            "نقاشی بکش",
+            "تبدیل متن به تصویر",
+        ],
+    ) {
+        snippets.push(if is_en {
+            "- Image Studio: FYBY includes an offline Image Studio for local image generation. In chat, help craft prompts and suggest opening Image Studio rather than claiming to render images directly."
+        } else {
+            "- استودیو تصویر: فای بای دارای استودیو تصویر آفلاین برای ساخت تصویر است. در چت، به‌جای ادعای ساخت مستقیم تصویر، پرامپت دقیق بنویس و کاربر را به استودیو تصویر راهنمایی کن."
+        });
+    }
+
+    // 4. Local Knowledge Base & attachments
+    if contains_any(
+        &q,
+        &[
+            "knowledge base",
+            "local knowledge",
+            "attach folder",
+            "attach document",
+            "offline document",
+            "پایگاه دانش",
+            "اسناد محلی",
+            "پیوست پوشه",
+            "پیوست سند",
+            "مدل بینایی",
+        ],
+    ) || contains_ascii_word(&q, "rag")
+    {
+        snippets.push(if is_en {
+            "- Local Knowledge Base & attachments: Users can attach text/code files or images (when a vision-capable model is active), or attach a Local Knowledge Base of offline documents/folders (excerpts appear automatically in context when attached)."
+        } else {
+            "- پایگاه دانش محلی و پیوست‌ها: کاربر می‌تواند فایل متنی/کد یا تصویر (در صورت فعال بودن مدل بینایی) پیوست کند یا پایگاه دانش محلی (اسناد و پوشه‌های آفلاین) را به گفت‌وگو وصل کند؛ بخش‌های مرتبط هنگام اتصال به‌طور خودکار در زمینه قرار می‌گیرند."
+        });
+    }
+
+    // 5. Privacy Web Search
+    if contains_any(
+        &q,
+        &[
+            "web search",
+            "search the web",
+            "internet access",
+            "online search",
+            "browse the web",
+            "privacy web search",
+            "جستجوی وب",
+            "جستجو در وب",
+            "جست و جوی وب",
+            "دسترسی به اینترنت",
+            "جستجوی اینترنتی",
+            "سرچ وب",
+        ],
+    ) {
+        snippets.push(if is_en {
+            "- Privacy Web Search: Opt-in Privacy Web Search is off by default and can be toggled on by the user; never claim live internet access unless web snippets are provided in context."
+        } else {
+            "- جستجوی وب: جستجوی وب اختیاری در فای بای به‌طور پیش‌فرض خاموش است و کاربر می‌تواند آن را روشن کند؛ تا زمانی که نتایج وب در زمینه نیامده، ادعای دسترسی به اینترنت نکن."
+        });
+    }
+
+    // 6. External MCP tool servers
+    if contains_any(
+        &q,
+        &[
+            "model context protocol",
+            "tool server",
+            "external tool",
+            "ابزارهای خارجی",
+            "سرور ابزار",
+            "ام سی پی",
+        ],
+    ) || contains_ascii_word(&q, "mcp")
+    {
+        snippets.push(if is_en {
+            "- MCP tools: Users can enable external MCP tool servers in FYBY; tool definitions appear in context when active and require user approval before execution."
+        } else {
+            "- ابزارهای MCP: کاربر می‌تواند سرورهای ابزار خارجی MCP را در فای بای فعال کند؛ تعریف ابزارها هنگام فعال بودن در زمینه قرار می‌گیرد و اجرای آن‌ها با تأیید کاربر است."
+        });
+    }
+
+    // 7. Offline voice dictation (STT) & Persian TTS
+    let explicit_voice = contains_any(
+        &q,
+        &[
+            "dictation",
+            "voice input",
+            "speech to text",
+            "speech-to-text",
+            "whisper.cpp",
+            "whisper model",
+            "text to speech",
+            "text-to-speech",
+            "read aloud",
+            "piper tts",
+            "piper voice",
+            "تایپ صوتی",
+            "ورودی صوتی",
+            "گفتار به متن",
+            "خوانش صوتی",
+            "متن به گفتار",
+            "خواندن با صدا",
+            "دیکته صوتی",
+        ],
+    ) || contains_ascii_word(&q, "stt")
+        || contains_ascii_word(&q, "tts")
+        || (mentions_fyby_or_self && contains_any_word(&q, &["whisper", "piper"]));
+    if explicit_voice {
+        snippets.push(if is_en {
+            "- Voice & speech: FYBY includes offline voice dictation (speech-to-text) and offline Persian text-to-speech (TTS)."
+        } else {
+            "- صدا و گفتار: فای بای دارای تایپ صوتی آفلاین (تبدیل گفتار به متن) و خوانش صوتی فارسی (TTS) آفلاین است."
+        });
+    }
+
+    // 8. General FYBY overview / Custom Assistants / prompt templates
+    if snippets.is_empty()
+        && (contains_any(
+            &q,
+            &[
+                "fyby features",
+                "what can fyby do",
+                "what is fyby",
+                "how to use fyby",
+                "custom assistant",
+                "prompt template",
+                "فای بای چیست",
+                "فای بای چیه",
+                "قابلیت های فای بای",
+                "امکانات فای بای",
+                "ویژگی های فای بای",
+                "چطور از فای بای استفاده کنم",
+                "دستیار سفارشی",
+                "دستیارهای سفارشی",
+                "الگوهای آماده",
+            ],
+        ) || (mentions_fyby_or_self
+            && contains_any(
+                &q,
+                &[
+                    "what can you do",
+                    "چه کارهایی می توانی",
+                    "چه کاری می توانی",
+                    "چه امکاناتی داری",
+                ],
+            )))
+    {
+        snippets.push(if is_en {
+            "- FYBY app overview: FYBY is a local-first, privacy-focused desktop AI workstation (Windows & macOS) running offline local models or an optional remote API, featuring Live Artifacts, offline Image Studio, Local Knowledge Base, opt-in Privacy Web Search, MCP tool servers, offline voice dictation, Persian TTS, Custom Assistants, and prompt templates."
+        } else {
+            "- معرفی برنامهٔ فای بای: فای بای یک ایستگاه هوش مصنوعی دسکتاپ محلی و حریم‌خصوصی‌محور (ویندوز و مک) با مدل‌های آفلاین یا API دلخواه است و شامل پیش‌نمایش زنده (Artifacts)، استودیو تصویر آفلاین، پایگاه دانش محلی، جستجوی وب اختیاری، ابزارهای MCP، تایپ صوتی آفلاین، خوانش صوتی فارسی، دستیارهای سفارشی و الگوهای آماده است."
+        });
+    }
+
+    if snippets.is_empty() {
+        return None;
+    }
+
+    let body = snippets.join("\n");
+    if is_en {
+        Some(format!(
+            "[FYBY reference context for this turn — use only to answer this message]\n{body}\n[End reference]"
+        ))
+    } else {
+        Some(format!(
+            "[مرجع داخلی فای بای برای این پرسش — فقط در پاسخ به همین پیام استفاده کن]\n{body}\n[پایان مرجع]"
+        ))
     }
 }
 
@@ -205,7 +677,7 @@ pub struct GgufInspection {
     #[serde(default)]
     pub attention_head_count: Option<u32>,
     #[serde(default)]
-    pub attention_head_count_kv: Option<u32>,
+    pub attention_head_count_kv: Option<f64>,
     #[serde(default)]
     pub attention_key_length: Option<u32>,
     #[serde(default)]
@@ -479,7 +951,7 @@ struct GgufMetadataSummary {
     context_length: Option<u32>,
     has_recurrent_state: bool,
     attention_head_count: Option<u32>,
-    attention_head_count_kv: Option<u32>,
+    attention_head_count_kv: Option<f64>,
     attention_key_length: Option<u32>,
     attention_value_length: Option<u32>,
     embedding_length: Option<u32>,
@@ -591,15 +1063,16 @@ fn skip_gguf_array_body<R: Read + Seek>(
 }
 
 /// Reads a GGUF scalar integer OR a per-layer integer array (e.g., hybrid GQA
-/// `*.attention.head_count_kv`), returning the scalar value or `ceil(sum / len)`
-/// for bounded integer arrays. Always advances the stream past the full value.
+/// `*.attention.head_count_kv`), returning the scalar value or floating-point mean
+/// `sum / len` for bounded integer arrays so sparse hybrid models preserve fractional
+/// KV head averages (e.g. `0.5` or `0.25`). Always advances the stream past the full value.
 fn read_gguf_u32_or_array_mean<R: Read + Seek>(
     r: &mut BufReader<R>,
     version: u32,
     val_type: u32,
-) -> std::io::Result<Option<u32>> {
+) -> std::io::Result<Option<f64>> {
     if is_gguf_int_type(val_type) {
-        return read_gguf_int_as_u32(r, val_type);
+        return Ok(read_gguf_int_as_u32(r, val_type)?.map(f64::from));
     }
     if val_type == 9 {
         let elem_type = read_u32_le(r)?;
@@ -618,8 +1091,8 @@ fn read_gguf_u32_or_array_mean<R: Read + Seek>(
                 }
             }
             if valid_count > 0 && sum > 0 {
-                let avg_ceil = sum.div_ceil(valid_count);
-                return Ok(u32::try_from(avg_ceil).ok());
+                let mean = (sum as f64) / (valid_count as f64);
+                return Ok(mean.is_finite().then_some(mean));
             }
             return Ok(None);
         }
@@ -786,7 +1259,7 @@ fn parse_gguf_metadata_summary(
             let Ok(parsed) = read_gguf_u32_or_array_mean(&mut reader, version, val_type) else {
                 break;
             };
-            if let Some(n) = parsed.filter(|&n| (1..=1_024).contains(&n)) {
+            if let Some(n) = parsed.filter(|&n| n.is_finite() && n > 0.0 && n <= 1_024.0) {
                 out.attention_head_count_kv = Some(n);
             }
             continue;
@@ -1159,7 +1632,7 @@ mod tests {
         assert_eq!(info.context_length, Some(32_768));
         assert_eq!(info.embedding_length, Some(3_584));
         assert_eq!(info.attention_head_count, Some(28));
-        assert_eq!(info.attention_head_count_kv, Some(4));
+        assert_eq!(info.attention_head_count_kv, Some(4.0));
         assert_eq!(info.attention_key_length, Some(128));
         assert_eq!(info.attention_value_length, Some(128));
     }
@@ -1213,7 +1686,7 @@ mod tests {
         assert!(info.valid);
         assert!(info.has_recurrent_state);
         assert_eq!(info.block_count, Some(8));
-        assert_eq!(info.attention_head_count_kv, Some(2));
+        assert_eq!(info.attention_head_count_kv, Some(2.0));
         assert_eq!(info.attention_head_count, Some(32));
         assert_eq!(info.embedding_length, Some(4_096));
 
@@ -1223,9 +1696,66 @@ mod tests {
         std::fs::write(&trunc_file, &buf[..trunc_len]).unwrap();
         let trunc_info = inspect_gguf_file(&trunc_file).unwrap();
         assert!(trunc_info.valid);
-        assert_eq!(trunc_info.attention_head_count_kv, Some(2));
+        assert_eq!(trunc_info.attention_head_count_kv, Some(2.0));
         assert_eq!(trunc_info.attention_head_count, Some(32));
         assert_eq!(trunc_info.embedding_length, None);
+    }
+
+    #[test]
+    fn preserves_fractional_mean_head_count_kv_for_sparse_hybrid_arrays() {
+        let make_array_payload = |vals: &[u32]| {
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&4u32.to_le_bytes()); // elem_type = u32
+            payload.extend_from_slice(&(vals.len() as u64).to_le_bytes());
+            for &v in vals {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+            payload
+        };
+
+        // 2 KV heads across 4 layers => mean 0.5 (not rounded up to 1)
+        let half_payload = make_array_payload(&[0, 0, 0, 2]);
+        let mut reader = BufReader::new(std::io::Cursor::new(half_payload));
+        let mean_half = read_gguf_u32_or_array_mean(&mut reader, 3, 9)
+            .unwrap()
+            .unwrap();
+        assert!((mean_half - 0.5).abs() < 1e-12, "got {mean_half}");
+
+        // 2 KV heads across 8 layers => mean 0.25 (not rounded up to 1)
+        let quarter_payload = make_array_payload(&[0, 0, 0, 1, 0, 0, 0, 1]);
+        let mut reader = BufReader::new(std::io::Cursor::new(quarter_payload));
+        let mean_quarter = read_gguf_u32_or_array_mean(&mut reader, 3, 9)
+            .unwrap()
+            .unwrap();
+        assert!((mean_quarter - 0.25).abs() < 1e-12, "got {mean_quarter}");
+
+        // End-to-end GGUF inspection keeps fractional head_count_kv < 1.0
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("SparseHybrid-Q4_K_M.gguf");
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&64u64.to_le_bytes());
+        buf.extend_from_slice(&3u64.to_le_bytes());
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+        push_str(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, "qwen3next");
+        push_str(&mut buf, "qwen3next.block_count");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&64u32.to_le_bytes());
+        push_str(&mut buf, "qwen3next.attention.head_count_kv");
+        buf.extend_from_slice(&9u32.to_le_bytes());
+        buf.extend_from_slice(&make_array_payload(&[0, 0, 0, 1, 0, 0, 0, 1]));
+
+        std::fs::write(&file, &buf).unwrap();
+        let info = inspect_gguf_file(&file).unwrap();
+        assert!(info.valid);
+        assert!(info.has_recurrent_state);
+        assert!((info.attention_head_count_kv.unwrap() - 0.25).abs() < 1e-12);
     }
 
     #[test]
@@ -1284,5 +1814,252 @@ mod tests {
             ensure_fyby_identity_in_system_prompt(&custom_fa, "fa"),
             custom_fa
         );
+    }
+
+    #[test]
+    fn compact_preambles_fit_token_budget_and_preserve_identity_and_locale() {
+        use crate::commands::chat::estimate_turn_tokens;
+
+        let fa_preamble_tokens = estimate_turn_tokens(FYBY_COMPACT_PREAMBLE_FA, &[]);
+        let fa_default_tokens = estimate_turn_tokens(COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT, &[]);
+        assert!(
+            (120..=180).contains(&fa_preamble_tokens),
+            "expected FYBY_COMPACT_PREAMBLE_FA turn tokens in 120..=180, got {fa_preamble_tokens}"
+        );
+        assert!(
+            (120..=180).contains(&fa_default_tokens),
+            "expected COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT turn tokens in 120..=180, got {fa_default_tokens}"
+        );
+
+        // Verify remaining history budget at ctx_size = 2048 (budget 1536) and 4096 (budget 3072)
+        assert!(
+            1536usize.saturating_sub(fa_default_tokens) >= 1350,
+            "expected >= 1350 remaining history tokens at ctx_size=2048, got {}",
+            1536usize.saturating_sub(fa_default_tokens)
+        );
+        assert!(
+            3072usize.saturating_sub(fa_default_tokens) >= 2890,
+            "expected >= 2890 remaining history tokens at ctx_size=4096, got {}",
+            3072usize.saturating_sub(fa_default_tokens)
+        );
+
+        let en_preamble_tokens = estimate_turn_tokens(FYBY_COMPACT_PREAMBLE_EN, &[]);
+        let en_default_tokens = estimate_turn_tokens(COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT, &[]);
+        assert!(
+            (90..=130).contains(&en_preamble_tokens),
+            "expected FYBY_COMPACT_PREAMBLE_EN turn tokens in 90..=130, got {en_preamble_tokens}"
+        );
+        assert!(
+            (90..=130).contains(&en_default_tokens),
+            "expected COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT turn tokens in 90..=130, got {en_default_tokens}"
+        );
+
+        for fa_compact in [
+            FYBY_COMPACT_PREAMBLE_FA,
+            COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT,
+        ] {
+            assert!(fa_compact.contains(FYBY_INTRO_FA));
+            assert!(fa_compact.contains("شهاب محی"));
+            assert!(fa_compact.contains("Shahab Mohi"));
+            assert!(fa_compact.contains("زبان فعال برنامه: فارسی (FA)"));
+            assert!(fa_compact.contains("نیم‌فاصله"));
+            assert!(fa_compact.contains("هرگز نام مدل پایه"));
+        }
+
+        for en_compact in [
+            FYBY_COMPACT_PREAMBLE_EN,
+            COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT,
+        ] {
+            assert!(en_compact.contains(FYBY_INTRO_EN));
+            assert!(en_compact.contains("Shahab Mohi"));
+            assert!(en_compact.contains("شهاب محی"));
+            assert!(en_compact.contains("Active app language: English (EN)"));
+            assert!(en_compact.contains("never mention or adopt any underlying base-model name"));
+        }
+    }
+
+    #[test]
+    fn stock_detection_and_compact_custom_wrapping_are_idempotent() {
+        for stock in [
+            DEFAULT_FARSI_SYSTEM_PROMPT,
+            DEFAULT_ENGLISH_SYSTEM_PROMPT,
+            FYBY_PREAMBLE_FA,
+            FYBY_PREAMBLE_EN,
+            COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT,
+            COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT,
+            FYBY_COMPACT_PREAMBLE_FA,
+            FYBY_COMPACT_PREAMBLE_EN,
+        ] {
+            assert!(
+                is_stock_default_system_prompt(stock),
+                "expected stock default detection to recognize prompt"
+            );
+            assert_eq!(
+                ensure_fyby_identity_in_system_prompt_for_ctx(stock, "fa", 4096),
+                COMPACT_DEFAULT_FARSI_SYSTEM_PROMPT
+            );
+            assert_eq!(
+                ensure_fyby_identity_in_system_prompt_for_ctx(stock, "en", 2048),
+                COMPACT_DEFAULT_ENGLISH_SYSTEM_PROMPT
+            );
+            assert_eq!(
+                ensure_fyby_identity_in_system_prompt_for_ctx(stock, "fa", 8192),
+                DEFAULT_FARSI_SYSTEM_PROMPT
+            );
+            assert_eq!(
+                ensure_fyby_identity_in_system_prompt_for_ctx(stock, "en", 16384),
+                DEFAULT_ENGLISH_SYSTEM_PROMPT
+            );
+        }
+
+        let custom_fa =
+            ensure_fyby_identity_in_system_prompt_for_ctx("تو متخصص تاریخ ایران هستی.", "fa", 4096);
+        assert!(custom_fa.starts_with(FYBY_COMPACT_PREAMBLE_FA));
+        assert!(custom_fa.ends_with("تو متخصص تاریخ ایران هستی."));
+        assert_eq!(
+            ensure_fyby_identity_in_system_prompt_for_ctx(&custom_fa, "fa", 4096),
+            custom_fa
+        );
+        assert_eq!(
+            ensure_fyby_identity_in_system_prompt_for_ctx(&custom_fa, "fa", 16384),
+            custom_fa
+        );
+
+        let custom_en =
+            ensure_fyby_identity_in_system_prompt_for_ctx("You are a SQL tutor.", "en", 2048);
+        assert!(custom_en.starts_with(FYBY_COMPACT_PREAMBLE_EN));
+        assert!(custom_en.ends_with("You are a SQL tutor."));
+        assert_eq!(
+            ensure_fyby_identity_in_system_prompt_for_ctx(&custom_en, "en", 2048),
+            custom_en
+        );
+    }
+
+    #[test]
+    fn on_demand_fyby_help_matches_persian_and_english_queries_without_false_positives() {
+        // Dedication / origin in FA and EN
+        let ded_fa =
+            build_on_demand_fyby_help_snippet("فای بای به یادبود چه کسی ساخته شده؟", "fa").unwrap();
+        assert!(ded_fa.contains("عبدالحمید بدیع‌الزمانی کردستانی"));
+        assert!(ded_fa.contains("شهاب محی"));
+
+        let ded_en =
+            build_on_demand_fyby_help_snippet("Who created FYBY and what is its dedication?", "en")
+                .unwrap();
+        assert!(ded_en.contains("Abdolhamid Badi'ol-Zamani Kordestani"));
+        assert!(ded_en.contains("Shahab Mohi"));
+
+        // Feature intents in FA and EN
+        assert!(
+            build_on_demand_fyby_help_snippet("چطور از پیش‌نمایش زنده استفاده کنم؟", "fa")
+                .unwrap()
+                .contains("Live Artifacts")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("How do Live Artifacts work?", "en")
+                .unwrap()
+                .contains("```mermaid")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("می‌خوام یک عکس بسازم", "fa")
+                .unwrap()
+                .contains("استودیو تصویر")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("Can I open Image Studio?", "en")
+                .unwrap()
+                .contains("Image Studio")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("چطور پایگاه دانش را وصل کنم؟", "fa")
+                .unwrap()
+                .contains("پایگاه دانش")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("How does Privacy Web Search work?", "en")
+                .unwrap()
+                .contains("Privacy Web Search")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("How do I configure MCP servers?", "en")
+                .unwrap()
+                .contains("MCP")
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("تایپ صوتی و خوانش صوتی چطور کار می‌کند؟", "fa")
+                .unwrap()
+                .contains("TTS")
+        );
+
+        // Normal queries and substring/context traps must return None
+        assert!(
+            build_on_demand_fyby_help_snippet("سلام، یک شعر کوتاه درباره بهار بگو", "fa").is_none()
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("Explain disk storage settings in Linux", "en")
+                .is_none()
+        );
+        assert!(build_on_demand_fyby_help_snippet(
+            "Who created the Python programming language?",
+            "en"
+        )
+        .is_none());
+        assert!(
+            build_on_demand_fyby_help_snippet("تاریخچه پایتون را توضیح بده", "fa").is_none(),
+            "substring 'تو' inside 'توضیح'/'پایتون' must not false-trigger"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("تولید دستور در موتور جستجو", "fa").is_none(),
+            "substring 'تو' inside 'تولید'/'دستور'/'موتور' must not false-trigger"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("Who created this layout?", "en").is_none(),
+            "substring 'you' inside 'layout' must not false-trigger"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("How do I buy a dedicated GPU?", "en").is_none(),
+            "'dedicated GPU' without FYBY context must not trigger dedication"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("یک شعر زیبا برای پدربزرگم بگو", "fa").is_none(),
+            "'پدربزرگم' without FYBY context must not trigger dedication"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("شهاب‌سنگ چیست و از کجا می‌آید؟", "fa").is_none(),
+            "'شهاب‌سنگ' without FYBY context must not trigger creator block"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("He whispers quietly while a bagpiper plays", "en")
+                .is_none(),
+            "'whispers'/'bagpiper' must not trigger voice/TTS help"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("Fix CI build artifact upload error", "en").is_none(),
+            "CI build artifact must not trigger Live Artifacts help"
+        );
+        assert!(
+            build_on_demand_fyby_help_snippet("Debug this ```html\n<div>hi</div>\n```", "en")
+                .is_none(),
+            "debugging HTML snippet without FYBY context must not trigger Live Artifacts help"
+        );
+
+        // New common FA/EN identity & overview phrasings
+        assert!(
+            build_on_demand_fyby_help_snippet("فای بای را چه کسی ساخت؟", "fa")
+                .unwrap()
+                .contains("شهاب محی")
+        );
+        assert!(build_on_demand_fyby_help_snippet("تو را کی ساخت؟", "fa")
+            .unwrap()
+            .contains("شهاب محی"));
+        assert!(build_on_demand_fyby_help_snippet("فای بای چیست؟", "fa")
+            .unwrap()
+            .contains("معرفی برنامهٔ فای بای"));
+        assert!(build_on_demand_fyby_help_snippet("What is FYBY?", "en")
+            .unwrap()
+            .contains("FYBY app overview"));
+        assert!(build_on_demand_fyby_help_snippet("What can you do?", "en")
+            .unwrap()
+            .contains("FYBY app overview"));
     }
 }

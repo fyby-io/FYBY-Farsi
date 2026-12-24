@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
+import { isTauri } from '@tauri-apps/api/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tauri-apps/api/core')>();
+  return { ...actual, isTauri: vi.fn(() => false) };
+});
 
 import { Composer } from '@/components/chat/Composer';
 import { getDict } from '@/lib/i18n';
@@ -74,8 +80,8 @@ describe('Context-Aware PDF & DOCX Chat Attachments', () => {
       root = null;
     }
     container.remove();
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     vi.restoreAllMocks();
+    vi.mocked(isTauri).mockReturnValue(false);
   });
 
   it('accepts .pdf and .docx in #fyby-attach-input', () => {
@@ -173,7 +179,7 @@ describe('Context-Aware PDF & DOCX Chat Attachments', () => {
   });
 
   it('switches oversized DOCX to ephemeral FTS5 retrieval chip and removes FTS5 records on chip removal', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.spyOn(api, 'extractChatDocument').mockResolvedValue({
       mode: 'retrieval',
       fileName: 'manual-120p.docx',
@@ -335,7 +341,7 @@ describe('Context-Aware PDF & DOCX Chat Attachments', () => {
   });
 
   it('uses remote ctxLimit 16384, forwards cumulative existingInlineTokens, and syncs chatStore ephemeral lifecycle', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     useSettingsStore.setState({ useRemoteProvider: true });
 
     const extractSpy = vi
@@ -438,5 +444,59 @@ describe('Context-Aware PDF & DOCX Chat Attachments', () => {
       await useChatStore.getState().hydrate();
     });
     expect(listEphSpy).toHaveBeenCalledWith('conv-hit');
+  });
+
+  it('falls back to preview extraction on missing-bridge TypeError in browser mode while rethrowing structured errors and desktop TypeErrors', async () => {
+    vi.mocked(isTauri).mockReturnValue(false);
+
+    // 1. Browser preview: engine-agnostic TypeError (no private global name) falls back to preview mode
+    const extractSpy = vi
+      .spyOn(api, 'extractChatDocument')
+      .mockRejectedValueOnce(new TypeError('undefined is not an object'))
+      .mockRejectedValueOnce(new TypeError('undefined is not an object'))
+      .mockRejectedValueOnce(new Error('unexpected backend error'));
+
+    act(() => {
+      root = createRoot(container);
+      root.render(<Composer />);
+    });
+
+    const input = container.querySelector('#fyby-attach-input') as HTMLInputElement;
+    const smallPdf = createMockFile('preview-small.pdf', '%PDF-1.4', 'application/pdf', 1024);
+    const largePdf = createMockFile('preview-large.pdf', '%PDF-1.4', 'application/pdf', 200 * 1024);
+    const brokenPdf = createMockFile('broken.pdf', '%PDF-1.4', 'application/pdf', 1024);
+
+    await act(async () => {
+      Object.defineProperty(input, 'files', {
+        value: [smallPdf, largePdf, brokenPdf],
+        configurable: true,
+      });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await flushMicrotasks();
+    });
+
+    expect(extractSpy).toHaveBeenCalledTimes(3);
+    expect(container.querySelector('[data-attachment-chip="preview-small.pdf"]')).not.toBeNull();
+    expect(container.querySelector('[data-retrieval-chip="preview-large.pdf"]')).not.toBeNull();
+    expect(container.querySelector('[data-attachment-chip="broken.pdf"]')).toBeNull();
+
+    const browserErrors = useNotificationStore.getState().history.map((n) => n.message);
+    expect(browserErrors.some((m) => m.includes('broken.pdf'))).toBe(true);
+
+    // 2. Desktop Tauri runtime: TypeError must NOT fall back to preview mode and must notify error
+    useNotificationStore.setState({ history: [], toasts: [] });
+    vi.mocked(isTauri).mockReturnValue(true);
+    extractSpy.mockRejectedValueOnce(new TypeError('desktop bridge type failure'));
+
+    const desktopPdf = createMockFile('desktop-err.pdf', '%PDF-1.4', 'application/pdf', 1024);
+    await act(async () => {
+      Object.defineProperty(input, 'files', { value: [desktopPdf], configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await flushMicrotasks();
+    });
+
+    expect(container.querySelector('[data-attachment-chip="desktop-err.pdf"]')).toBeNull();
+    const desktopErrors = useNotificationStore.getState().history.map((n) => n.message);
+    expect(desktopErrors.some((m) => m.includes('desktop-err.pdf'))).toBe(true);
   });
 });

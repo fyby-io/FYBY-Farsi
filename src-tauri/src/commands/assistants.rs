@@ -34,12 +34,14 @@ fn default_icon() -> String {
 }
 
 #[tauri::command]
-pub fn list_assistants(state: State<'_, AppState>) -> Result<Vec<AssistantPersona>, AppError> {
-    state.db.list_assistants()
+pub async fn list_assistants(
+    state: State<'_, AppState>,
+) -> Result<Vec<AssistantPersona>, AppError> {
+    state.db.run_blocking(|db| db.list_assistants()).await
 }
 
 #[tauri::command]
-pub fn save_assistant(
+pub async fn save_assistant(
     state: State<'_, AppState>,
     request: SaveAssistantRequest,
 ) -> Result<AssistantPersona, AppError> {
@@ -85,12 +87,18 @@ pub fn save_assistant(
         created_at: now.clone(),
         updated_at: now,
     };
-    state.db.upsert_assistant(&persona)
+    state
+        .db
+        .run_blocking(move |db| db.upsert_assistant(&persona))
+        .await
 }
 
 #[tauri::command]
-pub fn delete_assistant(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
-    state.db.delete_assistant(&id)
+pub async fn delete_assistant(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    state
+        .db
+        .run_blocking(move |db| db.delete_assistant(&id))
+        .await
 }
 
 // ---------------------------------------------------------------------------

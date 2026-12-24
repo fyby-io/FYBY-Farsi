@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 
 import type {
@@ -62,7 +62,7 @@ import type {
 } from './types';
 
 export function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  return isTauri();
 }
 
 export function extractErrorPayload(err: unknown): ErrorPayload {
@@ -441,6 +441,8 @@ export const api = {
     overrideCtx?: number | null,
     backendOverride?: string | null,
     binaryOverride?: string | null,
+    noMmap?: boolean | null,
+    gpuDeviceIndex?: number | null,
   ) =>
     invoke<SidecarStatus>('recover_from_vram_oom', {
       profileId,
@@ -448,6 +450,8 @@ export const api = {
       overrideCtx: overrideCtx ?? null,
       backendOverride: backendOverride ?? null,
       binaryOverride: binaryOverride ?? null,
+      noMmap: noMmap ?? null,
+      gpuDeviceIndex: gpuDeviceIndex ?? null,
     }),
 
   stopLocalModel: () => invoke<SidecarStatus>('stop_local_model'),

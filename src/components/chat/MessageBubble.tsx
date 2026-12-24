@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import {
@@ -23,7 +23,7 @@ import { stripMarkdownToPlainText, stripThinkingTags } from '@/lib/markdown';
 import { formatDigits } from '@/lib/persian';
 import { isImeComposing } from '@/lib/shortcuts';
 import type { Message, MessageAttachment } from '@/lib/types';
-import { useChatStore } from '@/stores/chatStore';
+import { pinLightboxAttachment, unpinLightboxAttachment, useChatStore } from '@/stores/chatStore';
 import { notify } from '@/stores/notificationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { selectActiveMessageStream, useStreamStore } from '@/stores/streamStore';
@@ -36,6 +36,82 @@ interface MessageBubbleProps {
   isHighlighted?: boolean;
 }
 
+export const AttachmentThumb = memo(function AttachmentThumb({
+  att,
+  isEn,
+  onZoom,
+}: {
+  att: MessageAttachment;
+  isEn: boolean;
+  onZoom: (id: string, src: string, name: string) => void;
+}) {
+  const cachedDataUrl = useChatStore((s) => s.attachmentDataUrls[att.id]);
+  const ensureAttachmentDataUrl = useChatStore((s) => s.ensureAttachmentDataUrl);
+  const src = att.dataUrl || cachedDataUrl;
+  const requestedIdRef = useRef<string | null>(null);
+  const loadedIdRef = useRef<string | null>(src ? att.id : null);
+
+  const requestAttachmentLoad = useCallback(() => {
+    if (requestedIdRef.current === att.id) {
+      return;
+    }
+    requestedIdRef.current = att.id;
+    void ensureAttachmentDataUrl(att.id).then((resolved) => {
+      if (!resolved && requestedIdRef.current === att.id) {
+        requestedIdRef.current = null;
+      }
+    });
+  }, [att.id, ensureAttachmentDataUrl]);
+
+  useEffect(() => {
+    if (att.dataUrl || cachedDataUrl) {
+      loadedIdRef.current = att.id;
+      requestedIdRef.current = null;
+      return;
+    }
+    // If this attachment was already loaded and later evicted by the LRU cache while
+    // mounted, clear the request guard without auto-refetching in a loop so clicking the
+    // blank placeholder can cleanly retry on demand.
+    if (loadedIdRef.current === att.id) {
+      requestedIdRef.current = null;
+      return;
+    }
+    requestAttachmentLoad();
+  }, [att.dataUrl, att.id, cachedDataUrl, requestAttachmentLoad]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (src) {
+          onZoom(att.id, src, att.fileName);
+          return;
+        }
+        requestAttachmentLoad();
+      }}
+      title={att.fileName}
+      aria-label={
+        isEn ? `Preview attached image ${att.fileName}` : `بزرگ‌نمایی تصویر پیوست‌شده ${att.fileName}`
+      }
+      data-attachment-thumb={att.id}
+      className="group relative overflow-hidden rounded-xl border border-gold-hairline/45 bg-inset-well/65 p-0 text-start transition-colors hover:border-gold"
+    >
+      {src ? (
+        <img
+          src={src}
+          alt={att.fileName}
+          loading="lazy"
+          className="block max-h-48 max-w-[240px] object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+        />
+      ) : (
+        <div className="flex h-28 w-36 items-center justify-center text-ink-muted">
+          <ImageStudioIcon size={24} className="opacity-55" />
+        </div>
+      )}
+    </button>
+  );
+});
+
 function MessageAttachmentsStrip({
   attachments,
   isEn,
@@ -43,17 +119,20 @@ function MessageAttachmentsStrip({
   attachments: MessageAttachment[];
   isEn: boolean;
 }) {
-  const attachmentDataUrls = useChatStore((s) => s.attachmentDataUrls);
-  const ensureAttachmentDataUrl = useChatStore((s) => s.ensureAttachmentDataUrl);
-  const [zoomed, setZoomed] = useState<{ src: string; name: string } | null>(null);
+  const [zoomed, setZoomed] = useState<{ id: string; src: string; name: string } | null>(null);
+
+  const handleZoom = useCallback((id: string, src: string, name: string) => {
+    setZoomed({ id, src, name });
+  }, []);
 
   useEffect(() => {
-    for (const att of attachments) {
-      if (att.kind === 'image' && !att.dataUrl && !attachmentDataUrls[att.id]) {
-        void ensureAttachmentDataUrl(att.id);
-      }
-    }
-  }, [attachmentDataUrls, attachments, ensureAttachmentDataUrl]);
+    const id = zoomed?.id;
+    if (!id) return;
+    pinLightboxAttachment(id);
+    return () => {
+      unpinLightboxAttachment(id);
+    };
+  }, [zoomed?.id]);
 
   useEffect(() => {
     if (!zoomed) return;
@@ -74,39 +153,9 @@ function MessageAttachmentsStrip({
   return (
     <>
       <div data-message-attachments="" className="mb-2.5 flex flex-wrap items-start gap-2">
-        {images.map((att) => {
-          const src = att.dataUrl || attachmentDataUrls[att.id];
-          return (
-            <button
-              key={att.id}
-              type="button"
-              onClick={() => {
-                if (src) setZoomed({ src, name: att.fileName });
-              }}
-              title={att.fileName}
-              aria-label={
-                isEn
-                  ? `Preview attached image ${att.fileName}`
-                  : `بزرگ‌نمایی تصویر پیوست‌شده ${att.fileName}`
-              }
-              data-attachment-thumb={att.id}
-              className="group relative overflow-hidden rounded-xl border border-gold-hairline/45 bg-inset-well/65 p-0 text-start transition-colors hover:border-gold"
-            >
-              {src ? (
-                <img
-                  src={src}
-                  alt={att.fileName}
-                  loading="lazy"
-                  className="block max-h-48 max-w-[240px] object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                />
-              ) : (
-                <div className="flex h-28 w-36 items-center justify-center text-ink-muted">
-                  <ImageStudioIcon size={24} className="opacity-55" />
-                </div>
-              )}
-            </button>
-          );
-        })}
+        {images.map((att) => (
+          <AttachmentThumb key={att.id} att={att} isEn={isEn} onZoom={handleZoom} />
+        ))}
       </div>
 
       {zoomed &&

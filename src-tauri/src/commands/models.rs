@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::Utc;
 use serde::Deserialize;
@@ -12,8 +13,9 @@ use crate::db::ModelProfile;
 use crate::error::AppError;
 use crate::hardware::cuda_pack::compute_file_sha256;
 use crate::hardware::{
-    compute_smart_oom_fallback, derive_sidecar_performance_tuning, probe_hardware,
-    probe_hardware_fresh, recommend_for_model_detailed, GgufKvMetadata, HardwareProfile,
+    compute_smart_oom_fallback, derive_sidecar_performance_tuning,
+    estimate_mmproj_vram_overhead_mb, probe_hardware, probe_hardware_fresh,
+    recommend_for_model_detailed, GgufKvMetadata, HardwareProfile, ModelLaunchRecommendation,
 };
 use crate::models::downloader::{
     cleanup_partial_downloads_on_disk, download_file_resumable_with_options, ensure_disk_space,
@@ -29,7 +31,7 @@ use crate::models::{
     build_profile_from_catalog, curated_farsi_catalog, detect_gguf_shard_info, inspect_gguf_file,
     CatalogModel, GgufInspection, DEFAULT_FARSI_SYSTEM_PROMPT,
 };
-use crate::paths::remove_file_with_retry;
+use crate::paths::{remove_file_with_retry, AppPaths};
 use crate::sidecar::{compute_conservative_cache_ram_mb, SidecarLaunchConfig, SidecarStatus};
 use crate::state::AppState;
 
@@ -76,39 +78,27 @@ pub fn get_model_catalog() -> Vec<CatalogModel> {
 }
 
 #[tauri::command]
-pub fn list_model_profiles(state: State<'_, AppState>) -> Result<Vec<ModelProfile>, AppError> {
-    state.db.list_model_profiles()
-}
-
-#[tauri::command]
-pub fn inspect_local_gguf(file_path: String) -> Result<GgufInspection, AppError> {
-    inspect_gguf_file(std::path::Path::new(&file_path))
-}
-
-#[tauri::command]
-pub fn import_custom_model(
+pub async fn list_model_profiles(
     state: State<'_, AppState>,
-    request: ImportCustomModelRequest,
-) -> Result<ModelProfile, AppError> {
-    let path = PathBuf::from(&request.file_path);
-    let gguf = inspect_gguf_file(&path)?;
+) -> Result<Vec<ModelProfile>, AppError> {
+    state.db.run_blocking(|db| db.list_model_profiles()).await
+}
 
-    if let Some(ref lora) = request.lora_path {
-        if !lora.trim().is_empty() {
-            inspect_gguf_file(std::path::Path::new(lora))?;
-        }
-    }
-    if let Some(ref mmproj) = request.mmproj_path {
-        if !mmproj.trim().is_empty() {
-            inspect_gguf_file(std::path::Path::new(mmproj))?;
-        }
-    }
+#[tauri::command]
+pub async fn inspect_local_gguf(file_path: String) -> Result<GgufInspection, AppError> {
+    tokio::task::spawn_blocking(move || inspect_gguf_file(Path::new(&file_path)))
+        .await
+        .map_err(|e| AppError::Io(format!("GGUF inspection task failed: {e}")))?
+}
 
-    let hw = probe_hardware(&state.paths);
+fn compute_gguf_hardware_fit(
+    paths: &AppPaths,
+    gguf: &GgufInspection,
+    params_b: f32,
+    mmproj_size_mb: u64,
+) -> ModelLaunchRecommendation {
+    let hw = probe_hardware(paths);
     let size_mb = gguf.size_bytes / (1024 * 1024);
-    let params_b = request
-        .params_b
-        .unwrap_or_else(|| ((size_mb as f32) / 620.0).clamp(1.0, 72.0));
     let kv_meta = GgufKvMetadata {
         context_length: gguf.context_length,
         head_count: gguf.attention_head_count,
@@ -117,91 +107,132 @@ pub fn import_custom_model(
         value_length: gguf.attention_value_length,
         embedding_length: gguf.embedding_length,
     };
-    let rec = recommend_for_model_detailed(
+    let mut rec = recommend_for_model_detailed(
         hw.primary_gpu.as_ref(),
         hw.ram_total_mb,
         hw.cpu_cores_physical,
+        hw.cpu_cores_performance,
         size_mb,
         params_b,
         gguf.block_count,
         gguf.has_recurrent_state,
         Some(&kv_meta),
+        mmproj_size_mb,
     );
-    let max_model_ctx = gguf.context_length.filter(|&c| c >= 512);
-    let recommended_ctx = max_model_ctx
-        .map(|limit| rec.ctx_size.min(limit))
-        .unwrap_or(rec.ctx_size);
-
-    let file_stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Custom-GGUF")
-        .to_string();
-    let now = Utc::now().to_rfc3339();
-
-    let profile = ModelProfile {
-        id: Uuid::new_v4().to_string(),
-        name: request
-            .name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| file_stem.clone()),
-        display_name_fa: request
-            .display_name_fa
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(file_stem),
-        file_path: request.file_path,
-        catalog_id: None,
-        size_bytes: gguf.size_bytes as i64,
-        quantization: gguf.inferred_quant,
-        architecture: gguf
-            .architecture
-            .unwrap_or_else(|| "custom-gguf".to_string()),
-        params_b,
-        system_prompt: request
-            .system_prompt
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_FARSI_SYSTEM_PROMPT.to_string()),
-        chat_template: request.chat_template.filter(|s| !s.trim().is_empty()),
-        temperature: request.temperature.unwrap_or(0.7),
-        top_p: request.top_p.unwrap_or(0.9),
-        repeat_penalty: request.repeat_penalty.unwrap_or(1.1),
-        ctx_size: request
-            .ctx_size
-            .map(|c| c.max(512))
-            .unwrap_or(recommended_ctx),
-        n_gpu_layers: request.n_gpu_layers.unwrap_or(rec.n_gpu_layers),
-        flash_attn: request.flash_attn.unwrap_or(rec.flash_attn),
-        kv_cache_type: request
-            .kv_cache_type
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(rec.kv_cache_type),
-        mmproj_path: request.mmproj_path.filter(|s| !s.trim().is_empty()),
-        lora_path: request.lora_path.filter(|s| !s.trim().is_empty()),
-        lora_scale: request.lora_scale.unwrap_or(1.0),
-        is_custom: true,
-        created_at: now.clone(),
-        updated_at: now,
-    };
-
-    state.db.upsert_model_profile(&profile)
+    if let Some(limit) = gguf.context_length.filter(|&c| c >= 512) {
+        rec.ctx_size = rec.ctx_size.min(limit);
+    }
+    rec
 }
 
 #[tauri::command]
-pub fn save_model_profile(
+pub async fn import_custom_model(
+    state: State<'_, AppState>,
+    request: ImportCustomModelRequest,
+) -> Result<ModelProfile, AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let path = PathBuf::from(&request.file_path);
+        let gguf = inspect_gguf_file(&path)?;
+
+        if let Some(ref lora) = request.lora_path {
+            if !lora.trim().is_empty() {
+                inspect_gguf_file(Path::new(lora))?;
+            }
+        }
+        let mmproj_size_mb = if let Some(ref mmproj) = request.mmproj_path {
+            if !mmproj.trim().is_empty() {
+                let mmproj_gguf = inspect_gguf_file(Path::new(mmproj))?;
+                mmproj_gguf.size_bytes.div_ceil(1024 * 1024)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        let size_mb = gguf.size_bytes / (1024 * 1024);
+        let params_b = request
+            .params_b
+            .unwrap_or_else(|| ((size_mb as f32) / 620.0).clamp(1.0, 72.0));
+        let rec = compute_gguf_hardware_fit(&paths, &gguf, params_b, mmproj_size_mb);
+
+        let file_stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Custom-GGUF")
+            .to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let profile = ModelProfile {
+            id: Uuid::new_v4().to_string(),
+            name: request
+                .name
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| file_stem.clone()),
+            display_name_fa: request
+                .display_name_fa
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(file_stem),
+            file_path: request.file_path,
+            catalog_id: None,
+            size_bytes: gguf.size_bytes as i64,
+            quantization: gguf.inferred_quant,
+            architecture: gguf
+                .architecture
+                .unwrap_or_else(|| "custom-gguf".to_string()),
+            params_b,
+            system_prompt: request
+                .system_prompt
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_FARSI_SYSTEM_PROMPT.to_string()),
+            chat_template: request.chat_template.filter(|s| !s.trim().is_empty()),
+            temperature: request.temperature.unwrap_or(0.7),
+            top_p: request.top_p.unwrap_or(0.9),
+            repeat_penalty: request.repeat_penalty.unwrap_or(1.1),
+            ctx_size: request.ctx_size.map(|c| c.max(512)).unwrap_or(rec.ctx_size),
+            n_gpu_layers: request.n_gpu_layers.unwrap_or(rec.n_gpu_layers),
+            flash_attn: request.flash_attn.unwrap_or(rec.flash_attn),
+            kv_cache_type: request
+                .kv_cache_type
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(rec.kv_cache_type),
+            mmproj_path: request.mmproj_path.filter(|s| !s.trim().is_empty()),
+            lora_path: request.lora_path.filter(|s| !s.trim().is_empty()),
+            lora_scale: request.lora_scale.unwrap_or(1.0),
+            is_custom: true,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+
+        db.upsert_model_profile(&profile)
+    })
+    .await
+    .map_err(|e| AppError::Io(format!("Import custom model task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn save_model_profile(
     state: State<'_, AppState>,
     profile: ModelProfile,
 ) -> Result<ModelProfile, AppError> {
-    if let Some(ref lora) = profile.lora_path {
-        if !lora.trim().is_empty() {
-            inspect_gguf_file(std::path::Path::new(lora))?;
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || {
+        if let Some(ref lora) = profile.lora_path {
+            if !lora.trim().is_empty() {
+                inspect_gguf_file(Path::new(lora))?;
+            }
         }
-    }
-    if let Some(ref mmproj) = profile.mmproj_path {
-        if !mmproj.trim().is_empty() {
-            inspect_gguf_file(std::path::Path::new(mmproj))?;
+        if let Some(ref mmproj) = profile.mmproj_path {
+            if !mmproj.trim().is_empty() {
+                inspect_gguf_file(Path::new(mmproj))?;
+            }
         }
-    }
-    state.db.upsert_model_profile(&profile)
+        db.upsert_model_profile(&profile)
+    })
+    .await
+    .map_err(|e| AppError::Io(format!("Save model profile task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -301,34 +332,11 @@ pub async fn download_catalog_model(
         .run_blocking(move |db| {
             let gguf = inspect_gguf_file(&saved_path)?;
 
-            let hw = probe_hardware(&paths);
-            let size_mb = gguf.size_bytes / (1024 * 1024);
-            let kv_meta = GgufKvMetadata {
-                context_length: gguf.context_length,
-                head_count: gguf.attention_head_count,
-                head_count_kv: gguf.attention_head_count_kv,
-                key_length: gguf.attention_key_length,
-                value_length: gguf.attention_value_length,
-                embedding_length: gguf.embedding_length,
-            };
-            let rec = recommend_for_model_detailed(
-                hw.primary_gpu.as_ref(),
-                hw.ram_total_mb,
-                hw.cpu_cores_physical,
-                size_mb,
-                entry.params_b,
-                gguf.block_count,
-                gguf.has_recurrent_state,
-                Some(&kv_meta),
-            );
+            let rec = compute_gguf_hardware_fit(&paths, &gguf, entry.params_b, 0);
 
             let mut profile = build_profile_from_catalog(&entry, &saved_path);
             profile.n_gpu_layers = rec.n_gpu_layers;
-            profile.ctx_size = gguf
-                .context_length
-                .filter(|&c| c >= 512)
-                .map(|limit| rec.ctx_size.min(limit))
-                .unwrap_or(rec.ctx_size);
+            profile.ctx_size = rec.ctx_size;
             profile.flash_attn = rec.flash_attn;
             profile.kv_cache_type = rec.kv_cache_type;
             if let Some(arch) = gguf.architecture {
@@ -779,41 +787,20 @@ pub async fn download_hf_model(
             // Inspect downloaded primary GGUF (validates header + all companion split shards)
             let gguf = inspect_gguf_file(&primary_path)?;
 
-            let mmproj_path = if let Some(idx) = mmproj_index {
+            let (mmproj_path, mmproj_size_mb) = if let Some(idx) = mmproj_index {
                 let p = &saved_paths[idx];
-                inspect_gguf_file(p)?;
-                Some(p.to_string_lossy().to_string())
+                let mmproj_gguf = inspect_gguf_file(p)?;
+                (
+                    Some(p.to_string_lossy().to_string()),
+                    mmproj_gguf.size_bytes.div_ceil(1024 * 1024),
+                )
             } else {
-                None
+                (None, 0)
             };
 
-            let hw = probe_hardware(&paths);
-            let size_mb = gguf.size_bytes / (1024 * 1024);
             let params_b =
                 estimate_params_b_from_name(&repo_id, &primary_safe_name, gguf.size_bytes);
-            let kv_meta = GgufKvMetadata {
-                context_length: gguf.context_length,
-                head_count: gguf.attention_head_count,
-                head_count_kv: gguf.attention_head_count_kv,
-                key_length: gguf.attention_key_length,
-                value_length: gguf.attention_value_length,
-                embedding_length: gguf.embedding_length,
-            };
-            let rec = recommend_for_model_detailed(
-                hw.primary_gpu.as_ref(),
-                hw.ram_total_mb,
-                hw.cpu_cores_physical,
-                size_mb,
-                params_b,
-                gguf.block_count,
-                gguf.has_recurrent_state,
-                Some(&kv_meta),
-            );
-            let recommended_ctx = gguf
-                .context_length
-                .filter(|&c| c >= 512)
-                .map(|limit| rec.ctx_size.min(limit))
-                .unwrap_or(rec.ctx_size);
+            let rec = compute_gguf_hardware_fit(&paths, &gguf, params_b, mmproj_size_mb);
 
             let repo_short_name = repo_id
                 .split('/')
@@ -845,7 +832,7 @@ pub async fn download_hf_model(
                 temperature: 0.7,
                 top_p: 0.9,
                 repeat_penalty: 1.1,
-                ctx_size: recommended_ctx,
+                ctx_size: rec.ctx_size,
                 n_gpu_layers: rec.n_gpu_layers,
                 flash_attn: rec.flash_attn,
                 kv_cache_type: rec.kv_cache_type,
@@ -925,24 +912,61 @@ pub async fn load_local_model(
                 return Err(AppError::ModelNotFound(profile.file_path.clone()));
             }
             let gguf = inspect_gguf_file(&model_path)?;
+            let mmproj_size_mb = resolve_mmproj_size_mb(profile.mmproj_path.as_deref());
             let hw = probe_hardware(&paths);
-            Ok(build_load_launch_config(&profile, &request, &gguf, &hw))
+            Ok(build_load_launch_config_with_note(
+                &profile,
+                &request,
+                &gguf,
+                &hw,
+                mmproj_size_mb,
+            ))
         })
         .await?;
 
-    state.sidecar.start(launch_cfg).await
+    let (launch_cfg, initial_note) = launch_cfg;
+    state
+        .sidecar
+        .start_with_adjustment_note(launch_cfg, initial_note)
+        .await
 }
 
+fn resolve_mmproj_size_mb(mmproj_path: Option<&str>) -> u64 {
+    mmproj_path
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len().div_ceil(1024 * 1024))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
 fn build_load_launch_config(
     profile: &ModelProfile,
     request: &LoadModelRequest,
     gguf: &GgufInspection,
     hw: &HardwareProfile,
+    mmproj_size_mb: u64,
 ) -> SidecarLaunchConfig {
-    let effective_ngl = request
+    build_load_launch_config_with_note(profile, request, gguf, hw, mmproj_size_mb).0
+}
+
+fn build_load_launch_config_with_note(
+    profile: &ModelProfile,
+    request: &LoadModelRequest,
+    gguf: &GgufInspection,
+    hw: &HardwareProfile,
+    mmproj_size_mb: u64,
+) -> (SidecarLaunchConfig, Option<(String, String)>) {
+    let has_mmproj = profile
+        .mmproj_path
+        .as_deref()
+        .is_some_and(|p| !p.trim().is_empty());
+
+    let mut effective_ngl = request
         .n_gpu_layers_override
         .unwrap_or(profile.n_gpu_layers);
-    let backend = if effective_ngl == 0 {
+    let mut backend = if effective_ngl == 0 {
         "cpu".to_string()
     } else {
         request
@@ -951,6 +975,62 @@ fn build_load_launch_config(
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| hw.recommended_backend.clone())
     };
+    let mut mmproj_adjustment_note: Option<(String, String)> = None;
+
+    // For partial-offload multimodal launches (which skip `--fit`), cap `-ngl` using the
+    // mmproj-aware VRAM estimator so projector weights and vision scratchpad fit safely,
+    // and surface a bilingual adjustment note whenever the profile's layers are clamped.
+    if backend != "cpu"
+        && has_mmproj
+        && mmproj_size_mb > 0
+        && request.n_gpu_layers_override.is_none()
+        && effective_ngl > 0
+        && effective_ngl < 999
+    {
+        let original_ngl = effective_ngl;
+        let size_mb = gguf.size_bytes / (1024 * 1024);
+        let kv_meta = GgufKvMetadata {
+            context_length: gguf.context_length,
+            head_count: gguf.attention_head_count,
+            head_count_kv: gguf.attention_head_count_kv,
+            key_length: gguf.attention_key_length,
+            value_length: gguf.attention_value_length,
+            embedding_length: gguf.embedding_length,
+        };
+        let rec = recommend_for_model_detailed(
+            hw.primary_gpu.as_ref(),
+            hw.ram_total_mb,
+            hw.cpu_cores_physical,
+            hw.cpu_cores_performance,
+            size_mb,
+            profile.params_b,
+            gguf.block_count,
+            gguf.has_recurrent_state,
+            Some(&kv_meta),
+            mmproj_size_mb,
+        );
+        effective_ngl = effective_ngl.min(rec.n_gpu_layers);
+        if effective_ngl == 0 {
+            backend = "cpu".to_string();
+            mmproj_adjustment_note = Some((
+                format!(
+                    "به دلیل نیاز حافظه گرافیکی پروژکتور بینایی (mmproj، حدود {mmproj_size_mb} مگابایت)، لایه‌های GPU به صورت خودکار از {original_ngl} به ۰ کاهش یافت و مدل روی پردازنده (CPU) بارگذاری شد."
+                ),
+                format!(
+                    "Vision projector (mmproj, ~{mmproj_size_mb} MiB) exceeded available GPU VRAM, so FYBY automatically reduced GPU layers from {original_ngl} to 0 and loaded the model on CPU."
+                ),
+            ));
+        } else if effective_ngl < original_ngl {
+            mmproj_adjustment_note = Some((
+                format!(
+                    "برای جا شدن پروژکتور بینایی (mmproj، حدود {mmproj_size_mb} مگابایت) در حافظه گرافیکی، لایه‌های GPU به صورت خودکار از {original_ngl} به {effective_ngl} کاهش یافت."
+                ),
+                format!(
+                    "To reserve VRAM for the vision projector (mmproj, ~{mmproj_size_mb} MiB), FYBY automatically reduced GPU layers from {original_ngl} to {effective_ngl}."
+                ),
+            ));
+        }
+    }
 
     let raw_ctx = request
         .ctx_size_override
@@ -962,19 +1042,23 @@ fn build_load_launch_config(
         .map(|limit| raw_ctx.min(limit))
         .unwrap_or(raw_ctx);
 
-    let has_mmproj = profile
-        .mmproj_path
-        .as_deref()
-        .is_some_and(|p| !p.trim().is_empty());
     // Auto-fit VRAM whenever full/auto GPU offload (`ngl >= 999`) is requested on a GPU backend;
-    // keep extra VRAM margin (1536 MiB) for vision projectors or hybrid SSM/DeltaNet (`rs cache`) models.
+    // reserve extra VRAM margin for vision projectors (`mmproj` weights + scratchpad) or hybrid SSM/DeltaNet (`rs cache`) models.
     let auto_fit = backend != "cpu" && effective_ngl >= 999;
     let fit_target_mb = if auto_fit {
-        Some(if has_mmproj || gguf.has_recurrent_state {
-            1536
+        let base_target: u64 = if gguf.has_recurrent_state { 1536 } else { 1024 };
+        let target = if has_mmproj {
+            if mmproj_size_mb > 0 {
+                base_target
+                    .saturating_add(estimate_mmproj_vram_overhead_mb(mmproj_size_mb))
+                    .clamp(1536, 4096)
+            } else {
+                base_target.max(1536)
+            }
         } else {
-            1024
-        })
+            base_target
+        };
+        Some(target as u32)
     } else {
         None
     };
@@ -987,46 +1071,54 @@ fn build_load_launch_config(
         gguf.has_recurrent_state,
     );
 
-    SidecarLaunchConfig {
-        model_profile_id: profile.id.clone(),
-        model_name: profile.display_name_fa.clone(),
-        model_path: profile.file_path.clone(),
-        ctx_size: effective_ctx,
-        n_gpu_layers: effective_ngl,
-        threads: hw.default_recommendation.threads,
-        flash_attn: profile.flash_attn,
-        kv_cache_type: request
-            .kv_cache_type_override
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| profile.kv_cache_type.clone()),
-        lora_path: profile.lora_path.clone(),
-        lora_scale: Some(profile.lora_scale),
-        mmproj_path: profile.mmproj_path.clone(),
-        chat_template: profile.chat_template.clone(),
-        backend,
-        enable_embeddings: request.enable_embeddings.unwrap_or(false),
-        binary_override: request.binary_override.clone(),
-        no_mmap: request.no_mmap.unwrap_or(false),
-        gpu_device_index: request.gpu_device_index,
-        cache_ram_mb: Some(compute_conservative_cache_ram_mb(hw.ram_total_mb)),
-        auto_fit,
-        fit_target_mb,
-        fit_auto_ctx: false,
-        model_block_count: gguf.block_count,
-        threads_batch: Some(tuning.threads_batch),
-        batch_size: Some(tuning.batch_size),
-        ubatch_size: Some(tuning.ubatch_size),
-        parallel_slots: Some(tuning.parallel_slots),
-        cache_reuse_tokens: Some(tuning.cache_reuse_tokens),
-    }
+    (
+        SidecarLaunchConfig {
+            model_profile_id: profile.id.clone(),
+            model_name: profile.display_name_fa.clone(),
+            model_path: profile.file_path.clone(),
+            ctx_size: effective_ctx,
+            n_gpu_layers: effective_ngl,
+            threads: hw.default_recommendation.threads,
+            flash_attn: profile.flash_attn,
+            kv_cache_type: request
+                .kv_cache_type_override
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| profile.kv_cache_type.clone()),
+            lora_path: profile.lora_path.clone(),
+            lora_scale: Some(profile.lora_scale),
+            mmproj_path: profile.mmproj_path.clone(),
+            chat_template: profile.chat_template.clone(),
+            backend,
+            enable_embeddings: request.enable_embeddings.unwrap_or(false),
+            binary_override: request.binary_override.clone(),
+            no_mmap: request.no_mmap.unwrap_or(false),
+            gpu_device_index: request.gpu_device_index,
+            resolved_device_id: None,
+            backend_device_index: None,
+            cache_ram_mb: Some(compute_conservative_cache_ram_mb(hw.ram_total_mb)),
+            auto_fit,
+            fit_target_mb,
+            fit_auto_ctx: false,
+            model_block_count: gguf.block_count,
+            threads_batch: Some(tuning.threads_batch),
+            batch_size: Some(tuning.batch_size),
+            ubatch_size: Some(tuning.ubatch_size),
+            parallel_slots: Some(tuning.parallel_slots),
+            cache_reuse_tokens: Some(tuning.cache_reuse_tokens),
+        },
+        mmproj_adjustment_note,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_oom_recovery_launch_config(
     saved: &ModelProfile,
     hw: &HardwareProfile,
     backend_override: Option<String>,
     binary_override: Option<String>,
+    no_mmap: Option<bool>,
+    gpu_device_index: Option<usize>,
     block_count: Option<u32>,
     has_recurrent_state: bool,
 ) -> SidecarLaunchConfig {
@@ -1056,8 +1148,10 @@ fn build_oom_recovery_launch_config(
         backend,
         enable_embeddings: false,
         binary_override,
-        no_mmap: false,
-        gpu_device_index: None,
+        no_mmap: no_mmap.unwrap_or(false),
+        gpu_device_index,
+        resolved_device_id: None,
+        backend_device_index: None,
         cache_ram_mb: Some(compute_conservative_cache_ram_mb(hw.ram_total_mb)),
         auto_fit: false,
         fit_target_mb: None,
@@ -1072,9 +1166,11 @@ fn build_oom_recovery_launch_config(
 }
 
 /// 1-click VRAM OOM recovery: inspects actual GGUF layer count, lowers `-ngl` cleanly,
-/// tightens `ctx_size`, enables `q8_0` KV cache compression, preserves user's `backend_override`
-/// & `binary_override`, persists updated profile settings, and restarts the sidecar.
+/// tightens `ctx_size`, enables `q8_0` KV cache compression, preserves user's `backend_override`,
+/// `binary_override`, `no_mmap`, & `gpu_device_index`, persists updated profile settings, and
+/// restarts the sidecar.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn recover_from_vram_oom(
     state: State<'_, AppState>,
     profile_id: String,
@@ -1082,6 +1178,8 @@ pub async fn recover_from_vram_oom(
     override_ctx: Option<u32>,
     backend_override: Option<String>,
     binary_override: Option<String>,
+    no_mmap: Option<bool>,
+    gpu_device_index: Option<usize>,
 ) -> Result<SidecarStatus, AppError> {
     let paths = state.paths.clone();
     let launch_cfg = state
@@ -1113,6 +1211,8 @@ pub async fn recover_from_vram_oom(
                 &hw,
                 backend_override,
                 binary_override,
+                no_mmap,
+                gpu_device_index,
                 block_count,
                 has_recurrent_state,
             ))
@@ -1140,11 +1240,14 @@ pub async fn get_sidecar_status(
 }
 
 #[tauri::command]
-pub fn export_finetune_dataset(
+pub async fn export_finetune_dataset(
     state: State<'_, AppState>,
     request: ExportDatasetRequest,
 ) -> Result<ExportDatasetResult, AppError> {
-    export_curated_jsonl(&state.db, &request)
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || export_curated_jsonl(&db, &request))
+        .await
+        .map_err(|e| AppError::Io(format!("Finetune dataset export task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -1207,27 +1310,29 @@ mod tests {
             context_length: Some(32768),
             has_recurrent_state: false,
             attention_head_count: Some(28),
-            attention_head_count_kv: Some(4),
+            attention_head_count_kv: Some(4.0),
             attention_key_length: Some(128),
             attention_value_length: Some(128),
             embedding_length: Some(3_584),
         }
     }
 
-    fn sample_hw(
+    fn sample_hw_with_perf(
         gpu: Option<GpuAdapterInfo>,
         ram_mb: u64,
         phys: usize,
         log: usize,
+        perf: Option<usize>,
         backend: &str,
     ) -> HardwareProfile {
-        let rec = recommend_for_model(gpu.as_ref(), ram_mb, phys, 4_600, 7.0);
+        let rec = recommend_for_model(gpu.as_ref(), ram_mb, phys, perf, 4_600, 7.0);
         HardwareProfile {
             os: "linux".into(),
             arch: "x86_64".into(),
             cpu_name: "CPU".into(),
             cpu_cores_physical: phys,
             cpu_cores_logical: log,
+            cpu_cores_performance: perf,
             ram_total_mb: ram_mb,
             ram_available_mb: ram_mb / 2,
             gpus: gpu.iter().cloned().collect(),
@@ -1238,6 +1343,16 @@ mod tests {
             cuda_pack_dir: String::new(),
             default_recommendation: rec,
         }
+    }
+
+    fn sample_hw(
+        gpu: Option<GpuAdapterInfo>,
+        ram_mb: u64,
+        phys: usize,
+        log: usize,
+        backend: &str,
+    ) -> HardwareProfile {
+        sample_hw_with_perf(gpu, ram_mb, phys, log, None, backend)
     }
 
     #[test]
@@ -1269,33 +1384,52 @@ mod tests {
         };
         let gpu_hw = sample_hw(Some(gpu), 32_768, 8, 16, "cuda");
 
-        // Capable GPU normal load
-        let gpu_cfg = build_load_launch_config(&profile, &request, &gguf, &gpu_hw);
+        // Capable GPU normal load (8C/16T x86 caps threads_batch at physical cores = 8)
+        let gpu_cfg = build_load_launch_config(&profile, &request, &gguf, &gpu_hw, 0);
         assert_eq!(gpu_cfg.backend, "cuda");
-        assert_eq!(gpu_cfg.threads_batch, Some(14));
+        assert_eq!(gpu_cfg.threads, 7);
+        assert_eq!(gpu_cfg.threads_batch, Some(8));
         assert_eq!(gpu_cfg.batch_size, Some(2048));
         assert_eq!(gpu_cfg.ubatch_size, Some(512));
         assert_eq!(gpu_cfg.parallel_slots, Some(2));
         assert_eq!(gpu_cfg.cache_reuse_tokens, Some(256));
 
+        // Apple Silicon 4P+4E host caps both decode threads and threads_batch at 4 P-cores
+        let apple_gpu = GpuAdapterInfo {
+            name: "Apple M2".into(),
+            vendor: GpuVendor::Apple,
+            vram_total_mb: 12_288,
+            vram_free_mb: None,
+            driver_version: None,
+            cuda_capable: false,
+            compute_capability: None,
+            pci_vendor_id: None,
+            source: "metal".into(),
+        };
+        let apple_hw = sample_hw_with_perf(Some(apple_gpu), 16_384, 8, 8, Some(4), "metal");
+        let apple_cfg = build_load_launch_config(&profile, &request, &gguf, &apple_hw, 0);
+        assert_eq!(apple_cfg.backend, "metal");
+        assert_eq!(apple_cfg.threads, 4);
+        assert_eq!(apple_cfg.threads_batch, Some(4));
+
         // Hybrid recurrent-state model forces parallel_slots = 1 even on capable GPU
         let mut hybrid_gguf = gguf.clone();
         hybrid_gguf.has_recurrent_state = true;
-        let hybrid_cfg = build_load_launch_config(&profile, &request, &hybrid_gguf, &gpu_hw);
+        let hybrid_cfg = build_load_launch_config(&profile, &request, &hybrid_gguf, &gpu_hw, 0);
         assert_eq!(hybrid_cfg.parallel_slots, Some(1));
         assert_eq!(hybrid_cfg.fit_target_mb, Some(1536));
 
         // Small effective_ctx (< 2048) forces parallel_slots = 1
         let mut small_ctx_req = request.clone();
         small_ctx_req.ctx_size_override = Some(1024);
-        let small_ctx_cfg = build_load_launch_config(&profile, &small_ctx_req, &gguf, &gpu_hw);
+        let small_ctx_cfg = build_load_launch_config(&profile, &small_ctx_req, &gguf, &gpu_hw, 0);
         assert_eq!(small_ctx_cfg.parallel_slots, Some(1));
 
         // CPU-only load (ngl == 0)
         let mut cpu_req = request.clone();
         cpu_req.n_gpu_layers_override = Some(0);
         let cpu_hw = sample_hw(None, 8_192, 4, 8, "cpu");
-        let cpu_cfg = build_load_launch_config(&profile, &cpu_req, &gguf, &cpu_hw);
+        let cpu_cfg = build_load_launch_config(&profile, &cpu_req, &gguf, &cpu_hw, 0);
         assert_eq!(cpu_cfg.backend, "cpu");
         assert_eq!(cpu_cfg.batch_size, Some(512));
         assert_eq!(cpu_cfg.ubatch_size, Some(256));
@@ -1305,12 +1439,134 @@ mod tests {
         let mut oom_profile = profile.clone();
         oom_profile.n_gpu_layers = 16;
         oom_profile.ctx_size = 4096;
-        let oom_cfg =
-            build_oom_recovery_launch_config(&oom_profile, &gpu_hw, None, None, Some(28), false);
+        let oom_cfg = build_oom_recovery_launch_config(
+            &oom_profile,
+            &gpu_hw,
+            None,
+            None,
+            None,
+            None,
+            Some(28),
+            false,
+        );
         assert_eq!(oom_cfg.batch_size, Some(512));
         assert_eq!(oom_cfg.ubatch_size, Some(256));
         assert_eq!(oom_cfg.parallel_slots, Some(1));
         assert_eq!(oom_cfg.cache_reuse_tokens, Some(256));
+        assert!(!oom_cfg.no_mmap);
+        assert_eq!(oom_cfg.gpu_device_index, None);
+
+        // OOM recovery preserves explicit no_mmap and gpu_device_index settings
+        let pinned_oom_cfg = build_oom_recovery_launch_config(
+            &oom_profile,
+            &gpu_hw,
+            Some("vulkan".into()),
+            Some("/custom/llama-server".into()),
+            Some(true),
+            Some(1),
+            Some(28),
+            false,
+        );
+        assert_eq!(pinned_oom_cfg.backend, "vulkan");
+        assert_eq!(
+            pinned_oom_cfg.binary_override.as_deref(),
+            Some("/custom/llama-server")
+        );
+        assert!(pinned_oom_cfg.no_mmap);
+        assert_eq!(pinned_oom_cfg.gpu_device_index, Some(1));
+    }
+
+    #[test]
+    fn build_load_launch_config_applies_mmproj_headroom_for_full_and_partial_offload() {
+        let mut profile = sample_profile();
+        profile.mmproj_path = Some("/tmp/mmproj-F16.gguf".into());
+        let gguf = sample_gguf();
+        let request = LoadModelRequest {
+            profile_id: profile.id.clone(),
+            backend_override: None,
+            n_gpu_layers_override: None,
+            ctx_size_override: None,
+            kv_cache_type_override: None,
+            enable_embeddings: None,
+            binary_override: None,
+            no_mmap: None,
+            gpu_device_index: None,
+        };
+
+        // 1. Full offload scales fit_target_mb with mmproj weights + vision scratchpad
+        let gpu_12gb = GpuAdapterInfo {
+            name: "NVIDIA RTX 4070".into(),
+            vendor: GpuVendor::Nvidia,
+            vram_total_mb: 12_288,
+            vram_free_mb: Some(11_000),
+            driver_version: Some("566.14".into()),
+            cuda_capable: true,
+            compute_capability: Some("8.9".into()),
+            pci_vendor_id: Some(0x10DE),
+            source: "nvml".into(),
+        };
+        let hw_12gb = sample_hw(Some(gpu_12gb), 32_768, 8, 16, "cuda");
+        let full_cfg = build_load_launch_config(&profile, &request, &gguf, &hw_12gb, 900);
+        assert!(full_cfg.auto_fit);
+        assert_eq!(full_cfg.fit_target_mb, Some(1024 + 900 + 512));
+
+        // 2. Partial offload accounts for mmproj memory in n_gpu_layers WITHOUT relying on --fit
+        let gpu_6gb = GpuAdapterInfo {
+            name: "NVIDIA RTX 3060 Laptop 6GB".into(),
+            vendor: GpuVendor::Nvidia,
+            vram_total_mb: 6_144,
+            vram_free_mb: Some(5_400), // usable = min(4894, 4760) = 4760 MiB
+            driver_version: Some("566.14".into()),
+            cuda_capable: true,
+            compute_capability: Some("8.6".into()),
+            pci_vendor_id: Some(0x10DE),
+            source: "nvml".into(),
+        };
+        let hw_6gb = sample_hw(Some(gpu_6gb), 16_384, 8, 16, "cuda");
+        let mut partial_profile = profile.clone();
+        partial_profile.n_gpu_layers = 24; // saved without mmproj accounting
+
+        let text_only_partial = {
+            let mut p = partial_profile.clone();
+            p.mmproj_path = None;
+            build_load_launch_config(&p, &request, &gguf, &hw_6gb, 0)
+        };
+        assert!(!text_only_partial.auto_fit);
+        assert_eq!(text_only_partial.fit_target_mb, None);
+        assert_eq!(text_only_partial.n_gpu_layers, 24);
+
+        let (mmproj_partial, partial_note) =
+            build_load_launch_config_with_note(&partial_profile, &request, &gguf, &hw_6gb, 1_200);
+        assert!(!mmproj_partial.auto_fit);
+        assert_eq!(mmproj_partial.fit_target_mb, None);
+        assert!(
+            mmproj_partial.n_gpu_layers < 24,
+            "partial-offload multimodal launch must reduce n_gpu_layers for mmproj without --fit, got {}",
+            mmproj_partial.n_gpu_layers
+        );
+        let (note_fa, note_en) =
+            partial_note.expect("clamped mmproj partial-offload must emit bilingual note");
+        assert!(note_fa.contains("mmproj") && note_en.contains("mmproj"));
+
+        // 3. Tight GPU where mmproj forces CPU fallback emits a CPU-fallback bilingual note
+        let gpu_2gb = GpuAdapterInfo {
+            name: "NVIDIA MX450 2GB".into(),
+            vendor: GpuVendor::Nvidia,
+            vram_total_mb: 2_048,
+            vram_free_mb: Some(1_800),
+            driver_version: Some("566.14".into()),
+            cuda_capable: true,
+            compute_capability: Some("7.5".into()),
+            pci_vendor_id: Some(0x10DE),
+            source: "nvml".into(),
+        };
+        let hw_2gb = sample_hw(Some(gpu_2gb), 16_384, 8, 16, "cuda");
+        let (mmproj_cpu, cpu_note) =
+            build_load_launch_config_with_note(&partial_profile, &request, &gguf, &hw_2gb, 1_200);
+        assert_eq!(mmproj_cpu.backend, "cpu");
+        assert_eq!(mmproj_cpu.n_gpu_layers, 0);
+        let (cpu_fa, cpu_en) = cpu_note.expect("mmproj CPU fallback must emit bilingual note");
+        assert!(cpu_fa.contains("CPU") && cpu_en.contains("CPU"));
     }
 
     fn minimal_gguf_bytes(extra_len: usize) -> Vec<u8> {
@@ -1600,5 +1856,48 @@ mod tests {
             0,
             "verified shard 2 must be skipped"
         );
+    }
+
+    #[test]
+    fn compute_gguf_hardware_fit_clamps_context_length_when_at_least_512() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+
+        let make_gguf = |context_length: Option<u32>| GgufInspection {
+            valid: true,
+            version: 3,
+            tensor_count: 100,
+            kv_count: 20,
+            size_bytes: 2 * 1024 * 1024 * 1024,
+            inferred_quant: "Q4_K_M".into(),
+            architecture: Some("qwen2".into()),
+            block_count: Some(28),
+            context_length,
+            has_recurrent_state: false,
+            attention_head_count: Some(28),
+            attention_head_count_kv: Some(4.0),
+            attention_key_length: Some(128),
+            attention_value_length: Some(128),
+            embedding_length: Some(3584),
+        };
+
+        let baseline = compute_gguf_hardware_fit(&paths, &make_gguf(None), 4.0, 0);
+        assert!(
+            baseline.ctx_size >= 2048,
+            "expected baseline ctx_size >= 2048, got {}",
+            baseline.ctx_size
+        );
+
+        let clamped_1024 = compute_gguf_hardware_fit(&paths, &make_gguf(Some(1024)), 4.0, 0);
+        assert_eq!(clamped_1024.ctx_size, 1024);
+
+        let clamped_512 = compute_gguf_hardware_fit(&paths, &make_gguf(Some(512)), 4.0, 0);
+        assert_eq!(clamped_512.ctx_size, 512);
+
+        let below_min_256 = compute_gguf_hardware_fit(&paths, &make_gguf(Some(256)), 4.0, 0);
+        assert_eq!(below_min_256.ctx_size, baseline.ctx_size);
+
+        let above_rec = compute_gguf_hardware_fit(&paths, &make_gguf(Some(131_072)), 4.0, 0);
+        assert_eq!(above_rec.ctx_size, baseline.ctx_size);
     }
 }

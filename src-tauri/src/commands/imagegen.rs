@@ -10,12 +10,12 @@ use uuid::Uuid;
 use crate::db::{atomic_write_bytes, GeneratedImageRecord};
 use crate::error::AppError;
 use crate::hardware::{
-    invalidate_hardware_cache, probe_hardware, probe_hardware_async, probe_hardware_fresh_async,
+    invalidate_hardware_cache, probe_hardware_async, probe_hardware_fresh_async,
 };
 use crate::imagegen::{
     download_image_model_pack, install_image_engine_pack, recommended_engine_pack,
     remove_image_model_pack, run_sd_cli_generation, runtime_status, GenerateImageRequest,
-    ImageGenProgressEvent, ImageGenRuntimeStatus, ImageModelSpec,
+    ImageGenProgressEvent, ImageGenRuntimeStatus, ImageModelSpec, ImageServerError,
 };
 use crate::models::downloader::{lock_download_slot, DownloadProgressEvent};
 use crate::paths::remove_file_with_retry;
@@ -40,17 +40,20 @@ pub struct EnhancePromptResult {
 }
 
 #[tauri::command]
-pub fn get_image_gen_status(
+pub async fn get_image_gen_status(
     state: State<'_, AppState>,
     binary_override: Option<String>,
-) -> ImageGenRuntimeStatus {
-    let hw = probe_hardware(&state.paths);
+) -> Result<ImageGenRuntimeStatus, AppError> {
+    let hw = probe_hardware_async(&state.paths).await?;
+    let paths = state.paths.clone();
     let override_path = binary_override
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    runtime_status(&state.paths, &hw, override_path.as_deref())
+    tokio::task::spawn_blocking(move || runtime_status(&paths, &hw, override_path.as_deref()))
+        .await
+        .map_err(|e| AppError::Io(format!("Image generation status task failed: {e}")))
 }
 
 #[tauri::command]
@@ -65,6 +68,9 @@ pub async fn install_image_engine(
                 .to_string(),
         )
     })?;
+
+    // Stop any running sd-server so Windows releases executable/DLL handles before extraction
+    let _ = state.image_sidecar.stop().await;
 
     let http = &state.http;
     let paths = &state.paths;
@@ -129,13 +135,14 @@ pub async fn remove_image_model(
         }
     }
 
-    // Cancel any running image generations so Windows releases model handles cleanly
+    // Cancel any running image generations and stop warm sd-server so Windows releases model handles cleanly
     {
         let mut active_imgs = state.active_image_generations.lock().await;
         for (_, tok) in active_imgs.drain() {
             tok.cancel();
         }
     }
+    let _ = state.image_sidecar.stop().await;
 
     let _slot_guard = lock_download_slot(&dl_id).await;
     let hw = probe_hardware_async(&state.paths).await?;
@@ -182,7 +189,8 @@ pub async fn generate_image(
         active.insert(job_id.clone(), cancel.clone());
     }
 
-    // Optional Smart VRAM Handoff: gracefully pause local llama-server if running so GPU doesn't OOM
+    // Optional Smart VRAM Handoff: gracefully pause local llama-server (capturing its launch config
+    // so it can be restored after idle eviction or when chat inference resumes).
     let mut unloaded_llm_for_vram = false;
     if request.auto_unload_llm.unwrap_or(false) {
         let sidecar_status = state.sidecar.status().await;
@@ -198,7 +206,14 @@ pub async fn generate_image(
                 message_en: "Releasing chat LLM VRAM before running image generation…".to_string(),
                 unloaded_llm_for_vram: true,
             });
-            if state.sidecar.stop().await.is_ok() {
+            if state
+                .sidecar
+                .pause_for_vram_handoff()
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+            {
                 unloaded_llm_for_vram = true;
                 if let Ok(fresh_hw) = probe_hardware_fresh_async(&state.paths).await {
                     hw = fresh_hw;
@@ -207,19 +222,77 @@ pub async fn generate_image(
         }
     }
 
-    let exec_res = run_sd_cli_generation(
-        &state.paths,
-        &hw,
-        &job_id,
-        &request,
-        &effective_prompt,
-        unloaded_llm_for_vram,
-        cancel.clone(),
-        |ev| {
-            let _ = on_progress.send(ev);
-        },
-    )
-    .await;
+    let has_binary_override = request
+        .binary_override
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+
+    let exec_res = if !has_binary_override && state.image_sidecar.resolve_server_binary().is_some()
+    {
+        match state
+            .image_sidecar
+            .generate(
+                &hw,
+                &job_id,
+                &request,
+                &effective_prompt,
+                unloaded_llm_for_vram,
+                cancel.clone(),
+                |ev| {
+                    let _ = on_progress.send(ev);
+                },
+            )
+            .await
+        {
+            Ok(out) => Ok(out),
+            Err(ImageServerError::StartupFailed(reason)) => {
+                tracing::warn!(
+                    "sd-server startup failed ({reason}); falling back transparently to sd-cli"
+                );
+                let res = run_sd_cli_generation(
+                    &state.paths,
+                    &hw,
+                    &job_id,
+                    &request,
+                    &effective_prompt,
+                    unloaded_llm_for_vram,
+                    cancel.clone(),
+                    |ev| {
+                        let _ = on_progress.send(ev);
+                    },
+                )
+                .await;
+                if unloaded_llm_for_vram {
+                    state.image_sidecar.schedule_idle_eviction().await;
+                }
+                res
+            }
+            Err(ImageServerError::Fatal(err)) => {
+                if state.image_sidecar.is_running().await || unloaded_llm_for_vram {
+                    state.image_sidecar.schedule_idle_eviction().await;
+                }
+                Err(err)
+            }
+        }
+    } else {
+        let res = run_sd_cli_generation(
+            &state.paths,
+            &hw,
+            &job_id,
+            &request,
+            &effective_prompt,
+            unloaded_llm_for_vram,
+            cancel.clone(),
+            |ev| {
+                let _ = on_progress.send(ev);
+            },
+        )
+        .await;
+        if unloaded_llm_for_vram {
+            state.image_sidecar.schedule_idle_eviction().await;
+        }
+        res
+    };
     invalidate_hardware_cache();
 
     {
@@ -315,11 +388,15 @@ pub async fn cancel_image_generation(
 }
 
 #[tauri::command]
-pub fn list_generated_images(
+pub async fn list_generated_images(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<GeneratedImageRecord>, AppError> {
-    state.db.list_generated_images(limit.unwrap_or(100))
+    let max = limit.unwrap_or(100);
+    state
+        .db
+        .run_blocking(move |db| db.list_generated_images(max))
+        .await
 }
 
 fn read_image_as_data_url(path: &Path, images_dir: &Path) -> Result<String, AppError> {
@@ -459,7 +536,16 @@ Output ONLY the final prompt text.";
                 lbl,
             )
         } else {
-            let sidecar_status = state.sidecar.status().await;
+            let mut sidecar_status = state.sidecar.status().await;
+            if !sidecar_status.running
+                && state
+                    .sidecar
+                    .restore_paused_if_needed()
+                    .await
+                    .unwrap_or(false)
+            {
+                sidecar_status = state.sidecar.status().await;
+            }
             if !sidecar_status.running || !sidecar_status.ready {
                 return Err(AppError::SidecarNotRunning);
             }

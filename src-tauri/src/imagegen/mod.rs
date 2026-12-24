@@ -1,3 +1,6 @@
+pub mod server;
+pub use server::{ImageServerError, ImageServerLaunchConfig, ImageSidecarManager};
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -12,7 +15,9 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{describe_windows_exit_code, AppError};
-use crate::hardware::{GpuVendor, HardwareProfile};
+use crate::hardware::{
+    effective_compute_cores, validated_performance_cores, GpuVendor, HardwareProfile,
+};
 use crate::models::downloader::{
     download_file_resumable_with_options, DownloadOptions, DownloadProgressEvent,
 };
@@ -38,7 +43,7 @@ const SHARED_VAE_BYTES: u64 = 335_304_388;
 pub struct ImageEnginePackSpec {
     pub id: String,
     pub release_tag: String,
-    pub backend: String, // "vulkan" | "metal" | "cpu"
+    pub backend: String, // "cuda" | "vulkan" | "metal" | "cpu"
     pub label_en: String,
     pub label_fa: String,
     pub download_url: String,
@@ -173,14 +178,27 @@ pub fn sd_binary_names() -> &'static [&'static str] {
     }
 }
 
+pub fn sd_server_binary_names() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &["sd-server.exe"]
+    }
+    #[cfg(not(windows))]
+    {
+        &["sd-server"]
+    }
+}
+
 pub fn shared_components_dir(paths: &AppPaths) -> PathBuf {
     paths.image_models_dir().join("shared")
 }
 
 pub fn recommended_engine_pack(hw: &HardwareProfile) -> Option<ImageEnginePackSpec> {
-    // macOS arm64 bundles a static Metal `sd-cli` (minos 13.3) directly inside the DMG, and
-    // upstream stable-diffusion.cpp macOS zips target macOS 26.0 (crashing on macOS 13-15),
+    // macOS arm64 bundles static Metal `sd-cli` + `sd-server` (minos 13.3) directly inside the DMG,
+    // and upstream stable-diffusion.cpp macOS zips target macOS 26.0 (crashing on macOS 13-15),
     // so do not offer an upstream macOS auto-download pack.
+    // On Windows, always recommend the self-contained Vulkan GPU+CPU pack (never the upstream
+    // CUDA 12.8 zip which omits cudart/cublas DLLs and crashes with STATUS_DLL_NOT_FOUND).
     if hw.os == "windows" {
         let has_vulkan_gpu = hw
             .primary_gpu
@@ -218,7 +236,13 @@ pub fn recommended_engine_pack(hw: &HardwareProfile) -> Option<ImageEnginePackSp
 /// Computes cross-platform hardware-optimized `sd-cli` memory and threading defaults
 /// for Z-Image-Turbo across Windows (CUDA/Vulkan/CPU) and macOS (Apple Silicon Metal / Intel CPU).
 pub fn recommend_image_gen_plan(hw: &HardwareProfile) -> ImageGenOptimizationPlan {
-    let threads = hw.cpu_cores_physical.saturating_sub(1).clamp(2, 12) as u32;
+    let compute_cores = effective_compute_cores(hw.cpu_cores_physical, hw.cpu_cores_performance);
+    let threads =
+        if validated_performance_cores(hw.cpu_cores_physical, hw.cpu_cores_performance).is_some() {
+            compute_cores.clamp(1, 12) as u32
+        } else {
+            compute_cores.saturating_sub(1).clamp(2, 12) as u32
+        };
     let is_apple_metal = hw.os == "macos"
         && (hw.recommended_backend == "metal"
             || hw
@@ -282,7 +306,7 @@ pub fn recommend_image_gen_plan(hw: &HardwareProfile) -> ImageGenOptimizationPla
         .unwrap_or(0);
     let backend = if vram_mb >= 2048 {
         if hw.recommended_backend == "cuda" {
-            "vulkan".to_string() // Bundled sd-cli defaults to Vulkan for universal NVIDIA/AMD/Intel support
+            "vulkan".to_string()
         } else {
             hw.recommended_backend.clone()
         }
@@ -499,12 +523,54 @@ pub fn load_installed_sd_manifest(paths: &AppPaths) -> Option<InstalledSdManifes
     serde_json::from_str(&raw).ok()
 }
 
+fn detect_installed_sd_backend(bin_path: Option<&Path>, fallback_backend: &str) -> String {
+    if let Some(bin_dir) = bin_path.and_then(Path::parent) {
+        if let Ok(entries) = std::fs::read_dir(bin_dir) {
+            let mut has_cuda = false;
+            let mut has_vulkan = false;
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    let lower = name.to_ascii_lowercase();
+                    if lower.starts_with("ggml-cuda")
+                        || lower.starts_with("libggml-cuda")
+                        || lower.starts_with("cudart64")
+                    {
+                        has_cuda = true;
+                    } else if lower.starts_with("ggml-vulkan")
+                        || lower.starts_with("libggml-vulkan")
+                    {
+                        has_vulkan = true;
+                    }
+                }
+            }
+            if has_cuda {
+                return "cuda".to_string();
+            }
+            if has_vulkan {
+                return "vulkan".to_string();
+            }
+        }
+    }
+    fallback_backend.to_string()
+}
+
 pub fn runtime_status(
     paths: &AppPaths,
     hw: &HardwareProfile,
     binary_override: Option<&Path>,
 ) -> ImageGenRuntimeStatus {
-    let bin = paths.find_image_binary(sd_binary_names(), binary_override);
+    let cli_bin = paths.find_image_binary(sd_binary_names(), binary_override);
+    let server_bin = if binary_override.is_none() {
+        paths.find_image_binary(sd_server_binary_names(), None)
+    } else {
+        None
+    };
+    let bin = cli_bin.or_else(|| server_bin.clone());
+    let engine_name = if server_bin.is_some() {
+        "stable-diffusion.cpp (sd-server)".to_string()
+    } else {
+        "stable-diffusion.cpp (sd-cli)".to_string()
+    };
     let manifest = load_installed_sd_manifest(paths);
     let optimization = recommend_image_gen_plan(hw);
     let models = curated_image_models(paths, &optimization.recommended_model_id);
@@ -513,12 +579,12 @@ pub fn runtime_status(
     let engine_backend = manifest
         .as_ref()
         .map(|m| m.backend.clone())
-        .unwrap_or_else(|| optimization.backend.clone());
+        .unwrap_or_else(|| detect_installed_sd_backend(bin.as_deref(), &optimization.backend));
 
     ImageGenRuntimeStatus {
         binary_found: bin.is_some(),
         binary_path: bin.map(|p| p.to_string_lossy().to_string()),
-        engine_name: "stable-diffusion.cpp (sd-cli)".to_string(),
+        engine_name,
         engine_release: manifest.map(|m| m.release_tag),
         engine_backend,
         sd_dir: paths.sd_dir().to_string_lossy().to_string(),
@@ -616,8 +682,10 @@ fn extract_sd_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<String, App
         AppError::DownloadFailed(format!("بسته فشرده موتور تصویر نامعتبر است: {e}"))
     })?;
 
-    let expected_bins = sd_binary_names();
-    let mut found_binary: Option<String> = None;
+    let expected_cli_bins = sd_binary_names();
+    let expected_server_bins = sd_server_binary_names();
+    let mut found_cli_binary: Option<String> = None;
+    let mut found_server_binary: Option<String> = None;
 
     for idx in 0..archive.len() {
         let mut entry = archive
@@ -633,7 +701,13 @@ fn extract_sd_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<String, App
             continue;
         };
         let lower = fname.to_ascii_lowercase();
-        let is_binary = expected_bins.iter().any(|b| b.eq_ignore_ascii_case(fname));
+        let is_cli_binary = expected_cli_bins
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(fname));
+        let is_server_binary = expected_server_bins
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(fname));
+        let is_binary = is_cli_binary || is_server_binary;
         let is_runtime_lib = lower.ends_with(".dll")
             || lower.ends_with(".dylib")
             || lower.ends_with(".so")
@@ -655,12 +729,14 @@ fn extract_sd_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<String, App
             let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(0o755));
         }
 
-        if is_binary {
-            found_binary = Some(fname.to_string());
+        if is_cli_binary {
+            found_cli_binary = Some(fname.to_string());
+        } else if is_server_binary {
+            found_server_binary = Some(fname.to_string());
         }
     }
 
-    found_binary.ok_or_else(|| {
+    found_cli_binary.or(found_server_binary).ok_or_else(|| {
         AppError::DownloadFailed("فایل اجرایی sd-cli درون آرشیو دانلودشده یافت نشد.".to_string())
     })
 }
@@ -1240,10 +1316,24 @@ where
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     if let Some(bin_dir) = binary.parent() {
         cmd.current_dir(bin_dir);
+        #[cfg(target_os = "windows")]
+        {
+            let cuda_dir = paths.cuda_dir();
+            if cuda_dir.is_dir() {
+                let mut paths_vec = vec![bin_dir.to_path_buf(), cuda_dir];
+                if let Some(existing_path) = std::env::var_os("PATH") {
+                    paths_vec.extend(std::env::split_paths(&existing_path));
+                }
+                if let Ok(joined) = std::env::join_paths(paths_vec) {
+                    cmd.env("PATH", joined);
+                }
+            }
+        }
         #[cfg(target_os = "macos")]
         {
             let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
@@ -1402,7 +1492,7 @@ where
 
 /// Reads stdout/stderr bytes and splits on both `\n` and `\r` so carriage-return progress bars
 /// from `stable-diffusion.cpp` stream step-by-step in real time.
-async fn stream_pipe_chunks<R: tokio::io::AsyncRead + Unpin>(
+pub(crate) async fn stream_pipe_chunks<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     tx: tokio::sync::mpsc::Sender<String>,
 ) {
@@ -1456,6 +1546,7 @@ mod tests {
             cpu_name: "Test CPU".to_string(),
             cpu_cores_physical: 8,
             cpu_cores_logical: 16,
+            cpu_cores_performance: None,
             ram_total_mb: ram_mb,
             ram_available_mb: ram_mb / 2,
             gpus: gpu.clone().into_iter().collect(),
@@ -1499,6 +1590,7 @@ mod tests {
         );
         let plan_8g = recommend_image_gen_plan(&win_8g);
         assert_eq!(plan_8g.recommended_model_id, "z-image-turbo-q4_0");
+        assert_eq!(plan_8g.threads, 7);
         assert!(plan_8g.diffusion_fa);
         assert!(plan_8g.offload_to_cpu);
         assert!(plan_8g.vae_tiling);
@@ -1527,7 +1619,7 @@ mod tests {
         assert!(!plan_16g.auto_unload_llm);
 
         // 32 GB Apple Silicon -> Metal Q6_K direct
-        let mac_32g = mock_hw(
+        let mut mac_32g = mock_hw(
             "macos",
             "aarch64",
             32768,
@@ -1543,10 +1635,20 @@ mod tests {
                 source: "metal".to_string(),
             }),
         );
+        mac_32g.cpu_cores_physical = 8;
+        mac_32g.cpu_cores_logical = 8;
+        mac_32g.cpu_cores_performance = Some(4);
         let plan_mac = recommend_image_gen_plan(&mac_32g);
         assert_eq!(plan_mac.backend, "metal");
         assert_eq!(plan_mac.recommended_model_id, "z-image-turbo-q6_k");
+        assert_eq!(plan_mac.threads, 4);
         assert!(!plan_mac.offload_to_cpu);
+
+        // Single P-core clamp guard never returns 0 threads
+        let mut mac_1p = mac_32g.clone();
+        mac_1p.cpu_cores_physical = 2;
+        mac_1p.cpu_cores_performance = Some(1);
+        assert_eq!(recommend_image_gen_plan(&mac_1p).threads, 1);
         assert!(
             recommended_engine_pack(&mac_32g).is_none(),
             "macOS arm64 bundles static sd-cli (minos 13.3) and must not point to broken macOS-26 upstream zips"
@@ -1663,5 +1765,120 @@ mod tests {
             paths.find_image_binary(sd_binary_names(), None),
             Some(sd_bin)
         );
+    }
+
+    #[test]
+    fn windows_nvidia_selects_working_vulkan_pack_and_runtime_status_inspects_actual_binary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+
+        // Eligible Windows NVIDIA machine with recommended_backend == "cuda" for LLM:
+        // image engine pack MUST stay on self-contained Vulkan (never DLL-less CUDA 12.8 zip)
+        let mut win_cuda = mock_hw(
+            "windows",
+            "x86_64",
+            32768,
+            Some(GpuAdapterInfo {
+                name: "RTX 4070".to_string(),
+                vendor: GpuVendor::Nvidia,
+                vram_total_mb: 12288,
+                vram_free_mb: Some(11000),
+                driver_version: Some("566.14".to_string()),
+                cuda_capable: true,
+                compute_capability: Some("8.9".to_string()),
+                pci_vendor_id: Some(0x10DE),
+                source: "nvml".to_string(),
+            }),
+        );
+        win_cuda.recommended_backend = "cuda".to_string();
+        win_cuda.nvidia_detected = true;
+        win_cuda.cuda_pack_installed = true;
+
+        let win_pack = recommended_engine_pack(&win_cuda).expect("vulkan pack");
+        assert_eq!(win_pack.id, "sd-cpp-win-vulkan-x64");
+        assert_eq!(win_pack.backend, "vulkan");
+        assert!(win_pack.download_url.contains("win-vulkan-x64.zip"));
+        assert!(!win_pack.download_url.contains("win-cuda12-x64.zip"));
+
+        let win_plan = recommend_image_gen_plan(&win_cuda);
+        assert_eq!(win_plan.backend, "vulkan");
+
+        // Bundled Vulkan binary with no manifest must report "vulkan", NOT falsely "cuda"
+        std::fs::write(paths.sd_dir().join(sd_binary_names()[0]), b"vulkan-sd").unwrap();
+        std::fs::write(paths.sd_dir().join("ggml-vulkan.dll"), b"vk-dll").unwrap();
+        let status = runtime_status(&paths, &win_cuda, None);
+        assert_eq!(status.optimization.backend, "vulkan");
+        assert_eq!(status.engine_backend, "vulkan");
+        assert_eq!(
+            status.engine_pack.as_ref().map(|p| p.backend.as_str()),
+            Some("vulkan")
+        );
+
+        // User-dropped CUDA binary with ggml-cuda.dll IS detected accurately as "cuda"
+        std::fs::write(paths.sd_dir().join("ggml-cuda.dll"), b"cuda-dll").unwrap();
+        let cuda_status = runtime_status(&paths, &win_cuda, None);
+        assert_eq!(cuda_status.engine_backend, "cuda");
+
+        // Windows AMD GPU -> Vulkan
+        let win_amd = mock_hw(
+            "windows",
+            "x86_64",
+            16384,
+            Some(GpuAdapterInfo {
+                name: "AMD Radeon RX 7800 XT".to_string(),
+                vendor: GpuVendor::Amd,
+                vram_total_mb: 16384,
+                vram_free_mb: Some(15000),
+                driver_version: None,
+                cuda_capable: false,
+                compute_capability: None,
+                pci_vendor_id: Some(0x1002),
+                source: "dxgi".to_string(),
+            }),
+        );
+        let amd_pack = recommended_engine_pack(&win_amd).expect("vulkan pack");
+        assert_eq!(amd_pack.id, "sd-cpp-win-vulkan-x64");
+        assert_eq!(amd_pack.backend, "vulkan");
+        assert_eq!(recommend_image_gen_plan(&win_amd).backend, "vulkan");
+    }
+
+    #[test]
+    fn extract_sd_zip_extracts_both_sd_cli_and_sd_server_with_runtime_libs() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let zip_path = tmp.path().join("sd-pack.zip");
+        let dest_dir = tmp.path().join("sd_out");
+        std::fs::create_dir_all(&dest_dir).unwrap();
+
+        let cli_name = sd_binary_names()[0];
+        let server_name = sd_server_binary_names()[0];
+
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+
+            zip.start_file(format!("bin/{cli_name}"), options).unwrap();
+            zip.write_all(b"cli-binary").unwrap();
+
+            zip.start_file(format!("bin/{server_name}"), options)
+                .unwrap();
+            zip.write_all(b"server-binary").unwrap();
+
+            zip.start_file("bin/ggml-cuda.dll", options).unwrap();
+            zip.write_all(b"cuda-dll").unwrap();
+
+            zip.start_file("README.txt", options).unwrap();
+            zip.write_all(b"ignored").unwrap();
+
+            zip.finish().unwrap();
+        }
+
+        let primary = extract_sd_zip_safely(&zip_path, &dest_dir).unwrap();
+        assert_eq!(primary, cli_name);
+        assert!(dest_dir.join(cli_name).is_file());
+        assert!(dest_dir.join(server_name).is_file());
+        assert!(dest_dir.join("ggml-cuda.dll").is_file());
+        assert!(!dest_dir.join("README.txt").exists());
     }
 }

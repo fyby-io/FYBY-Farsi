@@ -26,14 +26,17 @@ pub struct SpeakTextRequest {
 }
 
 #[tauri::command]
-pub fn get_tts_status(
+pub async fn get_tts_status(
     state: State<'_, AppState>,
     binary_override: Option<String>,
-) -> TtsRuntimeStatus {
+) -> Result<TtsRuntimeStatus, AppError> {
+    let tts_worker = Arc::clone(&state.tts_worker);
     let override_path = binary_override
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
-    state.tts_worker.runtime_status(override_path.as_deref())
+    tokio::task::spawn_blocking(move || tts_worker.runtime_status(override_path.as_deref()))
+        .await
+        .map_err(|e| AppError::Io(format!("TTS status task failed: {e}")))
 }
 
 #[tauri::command]
@@ -45,14 +48,18 @@ pub async fn download_tts_voice(
     hf_mirror: Option<String>,
 ) -> Result<TtsVoiceSpec, AppError> {
     let dl_id = format!("tts-{voice_id}");
+    // Evict any warm worker / cached sample_rate for this voice before overwriting files on disk
+    // and again after a successful download so re-downloaded metadata is reloaded cleanly.
+    state.tts_worker.evict_voice(&voice_id).await;
     let http = &state.http;
     let paths = &state.paths;
-    state
+    let voice_id_for_dl = voice_id.clone();
+    let result = state
         .run_managed_download(dl_id, |cancel| async move {
             download_voice_pack_with_options(
                 http,
                 paths,
-                &voice_id,
+                &voice_id_for_dl,
                 hf_token,
                 hf_mirror,
                 cancel,
@@ -62,7 +69,11 @@ pub async fn download_tts_voice(
             )
             .await
         })
-        .await
+        .await;
+    if result.is_ok() {
+        state.tts_worker.evict_voice(&voice_id).await;
+    }
+    result
 }
 
 #[tauri::command]

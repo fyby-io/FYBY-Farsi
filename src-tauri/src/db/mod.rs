@@ -25,6 +25,42 @@ use crate::providers::openai_compat::RemoteApiFormat;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
+const CONVERSATION_SELECT_COLUMNS: &str =
+    "c.id, c.title, c.model_profile_id, c.system_prompt_override, c.active_leaf_id, \
+     c.knowledge_collection_id, c.pinned, c.archived, c.created_at, c.updated_at, \
+     COALESCE(agg.msg_cnt, 0) AS msg_cnt, \
+     COALESCE(agg.star_cnt, 0) AS star_cnt";
+
+const MESSAGE_SELECT_COLUMNS: &str = "id, conversation_id, parent_id, role, content, model_id, \
+     starred, edited, token_count, tokens_per_sec, created_at, updated_at, \
+     citations_json";
+
+const KNOWLEDGE_COLLECTION_SELECT_COLUMNS: &str =
+    "c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at, \
+     COALESCE(agg.doc_cnt, 0) AS doc_cnt, \
+     COALESCE(agg.sec_cnt, 0) AS sec_cnt, \
+     COALESCE(agg.chr_cnt, 0) AS chr_cnt";
+
+const KNOWLEDGE_SEARCH_SELECT_FROM: &str =
+    "SELECT s.id, s.document_id, s.collection_id, d.file_name, d.relative_path,
+            d.file_kind, s.heading, s.content, s.ordinal,
+            bm25(knowledge_sections_fts, 4.0, 2.5, 1.0) AS score
+     FROM knowledge_sections_fts f
+     INNER JOIN knowledge_sections s ON s.rowid = f.rowid
+     INNER JOIN knowledge_documents d ON d.id = s.document_id";
+
+struct RemoteProviderUpsert<'a> {
+    id: &'a str,
+    label: &'a str,
+    preset_id: Option<&'a str>,
+    base_url: &'a str,
+    api_key: Option<&'a str>,
+    default_model: &'a str,
+    format_str: &'a str,
+    created_at: &'a str,
+    updated_at: &'a str,
+}
+
 /// Writes bytes atomically using a sibling temporary file + `sync_all` + rename
 /// (with brief retry for Windows Defender/AV file locks) so exports and backups
 /// never leave truncated destination files.
@@ -205,6 +241,34 @@ pub struct KnowledgeSectionRow {
     pub content: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct KnowledgeGroundingSearchHit {
+    pub section_id: String,
+    pub document_id: String,
+    pub file_name: String,
+    pub relative_path: String,
+    pub heading: String,
+    pub content: String,
+    pub ordinal: usize,
+    pub rank: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct KnowledgeOpeningSectionRow {
+    pub document_id: String,
+    pub file_name: String,
+    pub relative_path: String,
+    pub heading: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AdjacentKnowledgeSection {
+    pub id: String,
+    pub heading: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageAttachment {
@@ -337,6 +401,23 @@ pub struct AssistantPersona {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ExportConversationRow {
+    pub id: String,
+    pub system_prompt_override: Option<String>,
+    pub active_leaf_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ExportMessageRow {
+    pub id: String,
+    pub conversation_id: String,
+    pub parent_id: Option<String>,
+    pub role: String,
+    pub content: String,
+    pub starred: bool,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
     recovered_from_corrupt: Option<String>,
@@ -448,12 +529,40 @@ impl Database {
             .map_err(|_| AppError::Database("Database mutex was poisoned".into()))
     }
 
-    /// Adds normalized text columns to an existing legacy `knowledge_sections` table
-    /// before `SCHEMA_SQL` executes, so `CREATE TRIGGER IF NOT EXISTS` statements
-    /// referencing those columns validate cleanly on pre-migration databases.
+    #[cfg(test)]
+    pub(crate) fn lock_conn_for_test(&self) -> MutexGuard<'_, Connection> {
+        self.conn
+            .lock()
+            .expect("database mutex should not be poisoned")
+    }
+
+    /// Adds normalized text columns to existing legacy tables (`conversations`,
+    /// `knowledge_sections`, `knowledge_collections`) before `SCHEMA_SQL` executes,
+    /// so `CREATE TRIGGER IF NOT EXISTS` statements referencing those columns
+    /// validate cleanly on pre-migration databases.
     fn prepare_legacy_tables_for_schema(conn: &Connection) -> Result<(), AppError> {
+        Self::ensure_conversation_norm_column(conn)?;
         Self::ensure_knowledge_section_norm_columns(conn)?;
         Self::ensure_knowledge_collection_ephemeral_column(conn)
+    }
+
+    fn ensure_conversation_norm_column(conn: &Connection) -> Result<(), AppError> {
+        let conv_cols: HashSet<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(conversations)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut set = HashSet::new();
+            for col in cols {
+                set.insert(col?);
+            }
+            set
+        };
+        if !conv_cols.is_empty() && !conv_cols.contains("normalized_title") {
+            conn.execute(
+                "ALTER TABLE conversations ADD COLUMN normalized_title TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        Ok(())
     }
 
     fn ensure_knowledge_collection_ephemeral_column(conn: &Connection) -> Result<(), AppError> {
@@ -599,8 +708,10 @@ impl Database {
         let messages_fts_is_ext = Self::is_external_content_fts5(conn, "messages_fts", "messages")?;
         let knowledge_fts_is_ext =
             Self::is_external_content_fts5(conn, "knowledge_sections_fts", "knowledge_sections")?;
+        let conversations_fts_is_ext =
+            Self::is_external_content_fts5(conn, "conversations_fts", "conversations")?;
 
-        if !messages_fts_is_ext || !knowledge_fts_is_ext {
+        if !messages_fts_is_ext || !knowledge_fts_is_ext || !conversations_fts_is_ext {
             let tx = conn.unchecked_transaction()?;
 
             if !messages_fts_is_ext {
@@ -714,6 +825,100 @@ impl Database {
                 )?;
             }
 
+            if !conversations_fts_is_ext {
+                tx.execute_batch(
+                    "DROP TRIGGER IF EXISTS conversations_ai;
+                     DROP TRIGGER IF EXISTS conversations_ad;
+                     DROP TRIGGER IF EXISTS conversations_au;
+                     DROP TABLE IF EXISTS conversations_fts;",
+                )?;
+
+                Self::ensure_conversation_norm_column(&tx)?;
+
+                tx.execute_batch(
+                    "CREATE VIRTUAL TABLE conversations_fts USING fts5(
+                         normalized_title,
+                         content='conversations',
+                         content_rowid='rowid',
+                         tokenize = 'unicode61 remove_diacritics 2'
+                     );
+
+                     CREATE TRIGGER conversations_ai AFTER INSERT ON conversations BEGIN
+                         INSERT INTO conversations_fts(rowid, normalized_title)
+                         VALUES (new.rowid, new.normalized_title);
+                     END;
+
+                     CREATE TRIGGER conversations_ad AFTER DELETE ON conversations BEGIN
+                         INSERT INTO conversations_fts(conversations_fts, rowid, normalized_title)
+                         VALUES ('delete', old.rowid, old.normalized_title);
+                     END;
+
+                     CREATE TRIGGER conversations_au AFTER UPDATE OF normalized_title ON conversations BEGIN
+                         INSERT INTO conversations_fts(conversations_fts, rowid, normalized_title)
+                         VALUES ('delete', old.rowid, old.normalized_title);
+                         INSERT INTO conversations_fts(rowid, normalized_title)
+                         VALUES (new.rowid, new.normalized_title);
+                     END;
+
+                     INSERT INTO conversations_fts(conversations_fts) VALUES('rebuild');",
+                )?;
+            }
+
+            tx.commit()?;
+        }
+
+        // Backfill `normalized_title` for legacy conversations and ensure `conversations_fts`
+        // is populated when first created against an existing `conversations` table.
+        let conversations_fts_needs_rebuild: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM conversations)
+                 AND NOT EXISTS(SELECT 1 FROM conversations_fts_docsize)",
+            [],
+            |r| r.get(0),
+        )?;
+
+        let conversation_title_updates: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT rowid, title
+                 FROM conversations
+                 WHERE TRIM(title) != '' AND normalized_title = ''",
+            )?;
+            let mapped =
+                stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = Vec::new();
+            for row in mapped {
+                let (rowid, title) = row?;
+                let norm = normalize_title_for_fts_index(&title);
+                if !norm.is_empty() {
+                    out.push((rowid, norm));
+                }
+            }
+            out
+        };
+
+        if !conversation_title_updates.is_empty() || conversations_fts_needs_rebuild {
+            let tx = conn.unchecked_transaction()?;
+            if conversations_fts_needs_rebuild {
+                tx.execute("DROP TRIGGER IF EXISTS conversations_au", [])?;
+            }
+            if !conversation_title_updates.is_empty() {
+                let mut upd =
+                    tx.prepare("UPDATE conversations SET normalized_title = ?1 WHERE rowid = ?2")?;
+                for (rowid, norm) in conversation_title_updates {
+                    upd.execute(params![norm, rowid])?;
+                }
+            }
+            if conversations_fts_needs_rebuild {
+                tx.execute_batch(
+                    "CREATE TRIGGER conversations_au AFTER UPDATE OF normalized_title ON conversations BEGIN
+                         INSERT INTO conversations_fts(conversations_fts, rowid, normalized_title)
+                         VALUES ('delete', old.rowid, old.normalized_title);
+                         INSERT INTO conversations_fts(rowid, normalized_title)
+                         VALUES (new.rowid, new.normalized_title);
+                     END;
+
+                     INSERT INTO conversations_fts(conversations_fts) VALUES('rebuild');",
+                )?;
+            }
             tx.commit()?;
         }
 
@@ -1008,12 +1213,21 @@ impl Database {
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "گفت‌وگوی جدید".to_string());
+        let normalized_title = normalize_title_for_fts_index(&title);
 
         let conn = self.lock_conn()?;
         conn.execute(
-            "INSERT INTO conversations (id, title, model_profile_id, system_prompt_override, active_leaf_id, pinned, archived, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, NULL, 0, 0, ?5, ?6)",
-            params![id, title, model_profile_id, system_prompt_override, now, now],
+            "INSERT INTO conversations (id, title, normalized_title, model_profile_id, system_prompt_override, active_leaf_id, pinned, archived, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, 0, ?6, ?7)",
+            params![
+                id,
+                title,
+                normalized_title,
+                model_profile_id,
+                system_prompt_override,
+                now,
+                now
+            ],
         )?;
 
         Ok(Conversation {
@@ -1049,43 +1263,36 @@ impl Database {
         })
     }
 
+    fn build_conversation_query(msg_subquery_where: &str, outer_clause: &str) -> String {
+        format!(
+            "SELECT {CONVERSATION_SELECT_COLUMNS}
+             FROM conversations c
+             LEFT JOIN (
+                 SELECT conversation_id,
+                        COUNT(*) AS msg_cnt,
+                        SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) AS star_cnt
+                 FROM messages
+                 {msg_subquery_where}
+                 GROUP BY conversation_id
+             ) agg ON agg.conversation_id = c.id
+             {outer_clause}"
+        )
+    }
+
     pub fn list_conversations(
         &self,
         include_archived: bool,
     ) -> Result<Vec<Conversation>, AppError> {
         let conn = self.lock_conn()?;
-        let sql = if include_archived {
-            "SELECT c.id, c.title, c.model_profile_id, c.system_prompt_override, c.active_leaf_id,
-                    c.knowledge_collection_id, c.pinned, c.archived, c.created_at, c.updated_at,
-                    COALESCE(agg.msg_cnt, 0) AS msg_cnt,
-                    COALESCE(agg.star_cnt, 0) AS star_cnt
-             FROM conversations c
-             LEFT JOIN (
-                 SELECT conversation_id,
-                        COUNT(*) AS msg_cnt,
-                        SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) AS star_cnt
-                 FROM messages
-                 GROUP BY conversation_id
-             ) agg ON agg.conversation_id = c.id
-             ORDER BY c.pinned DESC, c.updated_at DESC"
+        let outer_clause = if include_archived {
+            "ORDER BY c.pinned DESC, c.updated_at DESC"
         } else {
-            "SELECT c.id, c.title, c.model_profile_id, c.system_prompt_override, c.active_leaf_id,
-                    c.knowledge_collection_id, c.pinned, c.archived, c.created_at, c.updated_at,
-                    COALESCE(agg.msg_cnt, 0) AS msg_cnt,
-                    COALESCE(agg.star_cnt, 0) AS star_cnt
-             FROM conversations c
-             LEFT JOIN (
-                 SELECT conversation_id,
-                        COUNT(*) AS msg_cnt,
-                        SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) AS star_cnt
-                 FROM messages
-                 GROUP BY conversation_id
-             ) agg ON agg.conversation_id = c.id
-             WHERE c.archived = 0
+            "WHERE c.archived = 0
              ORDER BY c.pinned DESC, c.updated_at DESC"
         };
+        let sql = Self::build_conversation_query("", outer_clause);
 
-        let mut stmt = conn.prepare(sql)?;
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], Self::row_to_conversation)?;
 
         let mut list = Vec::new();
@@ -1097,26 +1304,10 @@ impl Database {
 
     pub fn get_conversation(&self, id: &str) -> Result<Option<Conversation>, AppError> {
         let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT c.id, c.title, c.model_profile_id, c.system_prompt_override, c.active_leaf_id,
-                    c.knowledge_collection_id, c.pinned, c.archived, c.created_at, c.updated_at,
-                    COALESCE(agg.msg_cnt, 0) AS msg_cnt,
-                    COALESCE(agg.star_cnt, 0) AS star_cnt
-             FROM conversations c
-             LEFT JOIN (
-                 SELECT conversation_id,
-                        COUNT(*) AS msg_cnt,
-                        SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END) AS star_cnt
-                 FROM messages
-                 WHERE conversation_id = ?1
-                 GROUP BY conversation_id
-             ) agg ON agg.conversation_id = c.id
-             WHERE c.id = ?1",
-            params![id],
-            Self::row_to_conversation,
-        )
-        .optional()
-        .map_err(Into::into)
+        let sql = Self::build_conversation_query("WHERE conversation_id = ?1", "WHERE c.id = ?1");
+        conn.query_row(&sql, params![id], Self::row_to_conversation)
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn set_conversation_knowledge_collection(
@@ -1155,10 +1346,12 @@ impl Database {
 
     pub fn rename_conversation(&self, id: &str, title: &str) -> Result<(), AppError> {
         let now = Utc::now().to_rfc3339();
+        let trimmed = title.trim();
+        let normalized_title = normalize_title_for_fts_index(trimmed);
         let conn = self.lock_conn()?;
         conn.execute(
-            "UPDATE conversations SET title = ?1, updated_at = ?2 WHERE id = ?3",
-            params![title.trim(), now, id],
+            "UPDATE conversations SET title = ?1, normalized_title = ?2, updated_at = ?3 WHERE id = ?4",
+            params![trimmed, normalized_title, now, id],
         )?;
         Ok(())
     }
@@ -1214,29 +1407,40 @@ impl Database {
             .ok_or_else(|| AppError::InvalidInput("گفت‌وگو یافت نشد.".into()))
     }
 
-    pub fn delete_conversation(&self, id: &str) -> Result<(), AppError> {
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction()?;
-        // Explicitly delete child rows so `knowledge_sections_ad` and `messages_ad` fire
-        // (SQLite ON DELETE CASCADE skips triggers on external-content FTS5 tables).
+    /// Explicitly deletes ephemeral collection child rows in FTS5-safe order so
+    /// `knowledge_sections_ad` fires (SQLite `ON DELETE CASCADE` skips triggers on
+    /// external-content FTS5 tables).
+    fn delete_ephemeral_collections_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        conversation_id: &str,
+    ) -> rusqlite::Result<()> {
         tx.execute(
             "DELETE FROM knowledge_sections
              WHERE collection_id IN (
                  SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
              )",
-            params![id],
+            params![conversation_id],
         )?;
         tx.execute(
             "DELETE FROM knowledge_documents
              WHERE collection_id IN (
                  SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
              )",
-            params![id],
+            params![conversation_id],
         )?;
         tx.execute(
             "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id = ?1",
-            params![id],
+            params![conversation_id],
         )?;
+        Ok(())
+    }
+
+    pub fn delete_conversation(&self, id: &str) -> Result<(), AppError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        // Explicitly delete child rows so `knowledge_sections_ad` and `messages_ad` fire
+        // (SQLite ON DELETE CASCADE skips triggers on external-content FTS5 tables).
+        Self::delete_ephemeral_collections_in_tx(&tx, id)?;
         tx.execute(
             "DELETE FROM messages WHERE conversation_id = ?1",
             params![id],
@@ -1250,24 +1454,7 @@ impl Database {
         let now = Utc::now().to_rfc3339();
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM knowledge_sections
-             WHERE collection_id IN (
-                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
-             )",
-            params![conversation_id],
-        )?;
-        tx.execute(
-            "DELETE FROM knowledge_documents
-             WHERE collection_id IN (
-                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
-             )",
-            params![conversation_id],
-        )?;
-        tx.execute(
-            "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id = ?1",
-            params![conversation_id],
-        )?;
+        Self::delete_ephemeral_collections_in_tx(&tx, conversation_id)?;
         tx.execute(
             "DELETE FROM messages WHERE conversation_id = ?1",
             params![conversation_id],
@@ -1607,6 +1794,37 @@ impl Database {
         self.get_active_branch_messages(conversation_id)
     }
 
+    fn row_to_message(
+        row: &rusqlite::Row<'_>,
+        sibling_ids: Vec<String>,
+        sibling_index: usize,
+        attachments: Vec<MessageAttachment>,
+    ) -> rusqlite::Result<Message> {
+        let citations_raw: Option<String> = row.get(12)?;
+        let citations: Vec<KnowledgeCitation> = citations_raw
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        Ok(Message {
+            id: row.get(0)?,
+            conversation_id: row.get(1)?,
+            parent_id: row.get(2)?,
+            role: row.get(3)?,
+            content: row.get(4)?,
+            model_id: row.get(5)?,
+            starred: row.get::<_, i64>(6)? != 0,
+            edited: row.get::<_, i64>(7)? != 0,
+            token_count: row.get(8)?,
+            tokens_per_sec: row.get(9)?,
+            created_at: row.get(10)?,
+            updated_at: row.get(11)?,
+            sibling_ids,
+            sibling_index,
+            attachments,
+            citations,
+        })
+    }
+
     /// Returns the ordered active branch from root to `active_leaf_id` with sibling metadata
     /// using a single query for all messages in the conversation (eliminates N+1 query loops).
     pub fn get_active_branch_messages(
@@ -1623,39 +1841,16 @@ impl Database {
             .optional()?
             .flatten();
 
-        let mut stmt = conn.prepare(
-            "SELECT id, conversation_id, parent_id, role, content, model_id,
-                    starred, edited, token_count, tokens_per_sec, created_at, updated_at,
-                    citations_json
+        let sql = format!(
+            "SELECT {MESSAGE_SELECT_COLUMNS}
              FROM messages
              WHERE conversation_id = ?1
-             ORDER BY created_at ASC, rowid ASC",
-        )?;
+             ORDER BY created_at ASC, rowid ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
 
         let rows = stmt.query_map(params![conversation_id], |row| {
-            let citations_raw: Option<String> = row.get(12)?;
-            let citations: Vec<KnowledgeCitation> = citations_raw
-                .as_deref()
-                .and_then(|raw| serde_json::from_str(raw).ok())
-                .unwrap_or_default();
-            Ok(Message {
-                id: row.get(0)?,
-                conversation_id: row.get(1)?,
-                parent_id: row.get(2)?,
-                role: row.get(3)?,
-                content: row.get(4)?,
-                model_id: row.get(5)?,
-                starred: row.get::<_, i64>(6)? != 0,
-                edited: row.get::<_, i64>(7)? != 0,
-                token_count: row.get(8)?,
-                tokens_per_sec: row.get(9)?,
-                created_at: row.get(10)?,
-                updated_at: row.get(11)?,
-                sibling_ids: Vec::new(),
-                sibling_index: 0,
-                attachments: Vec::new(),
-                citations,
-            })
+            Self::row_to_message(row, Vec::new(), 0, Vec::new())
         })?;
 
         let mut by_id: HashMap<String, Message> = HashMap::new();
@@ -1735,6 +1930,163 @@ impl Database {
         Ok(chain)
     }
 
+    /// Bulk-fetches eligible conversations and minimal message rows for JSONL dataset export
+    /// in at most two SQLite queries inside a single deferred read transaction.
+    pub(crate) fn load_export_dataset_rows(
+        &self,
+        starred_only: bool,
+    ) -> Result<(Vec<ExportConversationRow>, Vec<ExportMessageRow>), AppError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
+
+        let conv_sql = if starred_only {
+            "SELECT c.id, c.system_prompt_override, c.active_leaf_id
+             FROM conversations c
+             WHERE EXISTS (
+                 SELECT 1 FROM messages m
+                 WHERE m.conversation_id = c.id AND m.starred = 1
+             )
+             ORDER BY c.pinned DESC, c.updated_at DESC"
+        } else {
+            "SELECT c.id, c.system_prompt_override, c.active_leaf_id
+             FROM conversations c
+             WHERE EXISTS (
+                 SELECT 1 FROM messages m
+                 WHERE m.conversation_id = c.id
+             )
+             ORDER BY c.pinned DESC, c.updated_at DESC"
+        };
+
+        let mut conversations = Vec::new();
+        {
+            let mut stmt = tx.prepare(conv_sql)?;
+            let rows = stmt.query_map([], |row| {
+                Ok(ExportConversationRow {
+                    id: row.get(0)?,
+                    system_prompt_override: row.get(1)?,
+                    active_leaf_id: row.get(2)?,
+                })
+            })?;
+            for row in rows {
+                conversations.push(row?);
+            }
+        }
+
+        if conversations.is_empty() {
+            tx.commit()?;
+            return Ok((conversations, Vec::new()));
+        }
+
+        let msg_sql = if starred_only {
+            "SELECT m.id, m.conversation_id, m.parent_id, m.role, m.content, m.starred
+             FROM messages m
+             WHERE m.conversation_id IN (
+                 SELECT DISTINCT conversation_id FROM messages WHERE starred = 1
+             )
+             ORDER BY m.conversation_id, m.created_at ASC, m.rowid ASC"
+        } else {
+            "SELECT id, conversation_id, parent_id, role, content, starred
+             FROM messages
+             ORDER BY conversation_id, created_at ASC, rowid ASC"
+        };
+
+        let mut messages = Vec::new();
+        {
+            let mut stmt = tx.prepare(msg_sql)?;
+            let rows = stmt.query_map([], |row| {
+                Ok(ExportMessageRow {
+                    id: row.get(0)?,
+                    conversation_id: row.get(1)?,
+                    parent_id: row.get(2)?,
+                    role: row.get(3)?,
+                    content: row.get(4)?,
+                    starred: row.get::<_, i64>(5)? != 0,
+                })
+            })?;
+            for row in rows {
+                messages.push(row?);
+            }
+        }
+
+        tx.commit()?;
+        Ok((conversations, messages))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_select_queries<F, T>(&self, f: F) -> (usize, T)
+    where
+        F: FnOnce(&Database) -> T,
+    {
+        use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        unsafe extern "C" fn trace_cb(
+            mask: c_uint,
+            ctx: *mut c_void,
+            _p: *mut c_void,
+            x: *mut c_void,
+        ) -> c_int {
+            if mask == rusqlite::ffi::SQLITE_TRACE_STMT as c_uint && !ctx.is_null() && !x.is_null()
+            {
+                let sql = CStr::from_ptr(x as *const c_char).to_string_lossy();
+                let trimmed = sql.trim_start();
+                if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("SELECT") {
+                    let counter = &*(ctx as *const AtomicUsize);
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            0
+        }
+
+        struct TraceGuard<'a>(&'a Database);
+        impl Drop for TraceGuard<'_> {
+            fn drop(&mut self) {
+                if let Ok(conn) = self.0.lock_conn() {
+                    unsafe {
+                        rusqlite::ffi::sqlite3_trace_v2(
+                            conn.handle(),
+                            0,
+                            None,
+                            std::ptr::null_mut(),
+                        );
+                    }
+                }
+            }
+        }
+
+        let counter = Box::new(AtomicUsize::new(0));
+        let counter_ptr = (&*counter as *const AtomicUsize) as *mut c_void;
+        {
+            let conn = self.lock_conn().unwrap();
+            unsafe {
+                rusqlite::ffi::sqlite3_trace_v2(
+                    conn.handle(),
+                    rusqlite::ffi::SQLITE_TRACE_STMT as c_uint,
+                    Some(trace_cb),
+                    counter_ptr,
+                );
+            }
+        }
+        let _guard = TraceGuard(self);
+        let result = f(self);
+        drop(_guard);
+        (counter.load(Ordering::SeqCst), result)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn exec_batch_for_test(&self, sql: &str) {
+        let conn = self.lock_conn().unwrap();
+        conn.execute_batch(sql).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn explain_query_plan_for_test(&self, sql: &str) -> Vec<String> {
+        let conn = self.lock_conn().unwrap();
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = stmt.query_map([], |row| row.get::<_, String>(3)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
     fn get_message_locked(
         conn: &Connection,
         message_id: &str,
@@ -1757,38 +2109,10 @@ impl Database {
             attachments.push(ar?);
         }
 
-        conn.query_row(
-            "SELECT id, conversation_id, parent_id, role, content, model_id,
-                    starred, edited, token_count, tokens_per_sec, created_at, updated_at,
-                    citations_json
-             FROM messages WHERE id = ?1",
-            params![message_id],
-            |row| {
-                let citations_raw: Option<String> = row.get(12)?;
-                let citations: Vec<KnowledgeCitation> = citations_raw
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str(raw).ok())
-                    .unwrap_or_default();
-                Ok(Message {
-                    id: row.get(0)?,
-                    conversation_id: row.get(1)?,
-                    parent_id: row.get(2)?,
-                    role: row.get(3)?,
-                    content: row.get(4)?,
-                    model_id: row.get(5)?,
-                    starred: row.get::<_, i64>(6)? != 0,
-                    edited: row.get::<_, i64>(7)? != 0,
-                    token_count: row.get(8)?,
-                    tokens_per_sec: row.get(9)?,
-                    created_at: row.get(10)?,
-                    updated_at: row.get(11)?,
-                    sibling_ids: sibling_ids.clone(),
-                    sibling_index,
-                    attachments: attachments.clone(),
-                    citations,
-                })
-            },
-        )
+        let sql = format!("SELECT {MESSAGE_SELECT_COLUMNS} FROM messages WHERE id = ?1");
+        conn.query_row(&sql, params![message_id], |row| {
+            Self::row_to_message(row, sibling_ids, sibling_index, attachments)
+        })
         .map_err(Into::into)
     }
 
@@ -1840,8 +2164,9 @@ impl Database {
         let conn = self.lock_conn()?;
         let mut hits = Vec::new();
         let mut seen_conv_title_hits = HashSet::new();
+        let fts_query = build_fts5_query(trimmed);
 
-        if let Some(fts_query) = build_fts5_query(trimmed) {
+        if let Some(ref fts_query) = fts_query {
             let mut stmt = conn.prepare(
                 "SELECT m.id, m.conversation_id, c.title, m.role, m.content, m.created_at
                  FROM messages_fts f
@@ -1872,15 +2197,19 @@ impl Database {
             }
         }
 
-        // Also match conversation titles (Persian-normalized, ZWNJ-tolerant) so users
-        // can always find conversations by title even if the title words aren't in messages.
+        // Also match conversation titles via external-content FTS5 (Persian-normalized,
+        // ZWNJ- and space-collapsed-tolerant) with a bounded SQLite LIMIT.
         if hits.len() < limit {
-            let norm_tokens = extract_search_tokens(trimmed);
-            if !norm_tokens.is_empty() {
+            if let Some(ref fts_query) = fts_query {
                 let mut stmt = conn.prepare(
-                    "SELECT id, title, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC",
+                    "SELECT c.id, c.title, c.updated_at
+                     FROM conversations_fts f
+                     JOIN conversations c ON c.rowid = f.rowid
+                     WHERE conversations_fts MATCH ?1
+                     ORDER BY c.pinned DESC, c.updated_at DESC
+                     LIMIT ?2",
                 )?;
-                let rows = stmt.query_map([], |r| {
+                let rows = stmt.query_map(params![fts_query, limit as i64], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -1896,22 +2225,15 @@ impl Database {
                     if seen_conv_title_hits.contains(&conv_id) {
                         continue;
                     }
-                    let title_norm = normalize_search_text(&title);
-                    let title_joined = title_norm.replace(' ', "");
-                    let matched = norm_tokens
-                        .iter()
-                        .all(|tok| title_norm.contains(tok) || title_joined.contains(tok));
-                    if matched {
-                        seen_conv_title_hits.insert(conv_id.clone());
-                        hits.push(SearchHit {
-                            message_id: String::new(),
-                            conversation_id: conv_id,
-                            conversation_title: title.clone(),
-                            role: "title".to_string(),
-                            snippet: title,
-                            created_at: updated_at,
-                        });
-                    }
+                    seen_conv_title_hits.insert(conv_id.clone());
+                    hits.push(SearchHit {
+                        message_id: String::new(),
+                        conversation_id: conv_id,
+                        conversation_title: title.clone(),
+                        role: "title".to_string(),
+                        snippet: title,
+                        created_at: updated_at,
+                    });
                 }
             }
         }
@@ -2242,12 +2564,10 @@ impl Database {
         .map_err(AppError::from)
     }
 
-    pub fn upsert_remote_provider(
-        &self,
-        profile: &RemoteProviderProfile,
-    ) -> Result<RemoteProviderProfile, AppError> {
-        let conn = self.lock_conn()?;
-        let format_str = Self::remote_format_str(&profile.format);
+    fn upsert_remote_provider_conn(
+        conn: &Connection,
+        row: &RemoteProviderUpsert<'_>,
+    ) -> rusqlite::Result<()> {
         conn.execute(
             "INSERT INTO remote_providers
                 (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
@@ -2261,16 +2581,39 @@ impl Database {
                 format = excluded.format,
                 updated_at = excluded.updated_at",
             params![
-                profile.id,
-                profile.label,
-                profile.preset_id,
-                profile.base_url,
-                profile.api_key,
-                profile.default_model,
-                format_str,
-                profile.created_at,
-                profile.updated_at,
+                row.id,
+                row.label,
+                row.preset_id,
+                row.base_url,
+                row.api_key,
+                row.default_model,
+                row.format_str,
+                row.created_at,
+                row.updated_at,
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_remote_provider(
+        &self,
+        profile: &RemoteProviderProfile,
+    ) -> Result<RemoteProviderProfile, AppError> {
+        let conn = self.lock_conn()?;
+        let format_str = Self::remote_format_str(&profile.format);
+        Self::upsert_remote_provider_conn(
+            &conn,
+            &RemoteProviderUpsert {
+                id: &profile.id,
+                label: &profile.label,
+                preset_id: profile.preset_id.as_deref(),
+                base_url: &profile.base_url,
+                api_key: profile.api_key.as_deref(),
+                default_model: &profile.default_model,
+                format_str,
+                created_at: &profile.created_at,
+                updated_at: &profile.updated_at,
+            },
         )?;
         let saved = conn.query_row(
             "SELECT id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at
@@ -2321,6 +2664,7 @@ impl Database {
             let backup_conn = Connection::open(&tmp_path)?;
             if let Err(err) = backup_conn.execute_batch(
                 "INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+                 INSERT INTO conversations_fts(conversations_fts) VALUES('rebuild');
                  INSERT INTO knowledge_sections_fts(knowledge_sections_fts) VALUES('rebuild');",
             ) {
                 drop(backup_conn);
@@ -2505,14 +2849,16 @@ impl Database {
                 .as_ref()
                 .filter(|pid| existing_profiles.contains(*pid))
                 .cloned();
+            let normalized_title = normalize_title_for_fts_index(&conv.title);
             let inserted = tx.execute(
                 "INSERT OR IGNORE INTO conversations
-                    (id, title, model_profile_id, system_prompt_override, active_leaf_id,
+                    (id, title, normalized_title, model_profile_id, system_prompt_override, active_leaf_id,
                      pinned, archived, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     conv.id,
                     conv.title,
+                    normalized_title,
                     safe_profile_id,
                     conv.system_prompt_override,
                     conv.active_leaf_id,
@@ -2651,29 +2997,19 @@ impl Database {
             } else {
                 profile.created_at.as_str()
             };
-            tx.execute(
-                "INSERT INTO remote_providers
-                    (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(id) DO UPDATE SET
-                    label = excluded.label,
-                    preset_id = excluded.preset_id,
-                    base_url = excluded.base_url,
-                    api_key = excluded.api_key,
-                    default_model = excluded.default_model,
-                    format = excluded.format,
-                    updated_at = excluded.updated_at",
-                params![
-                    profile_id,
+            Self::upsert_remote_provider_conn(
+                &tx,
+                &RemoteProviderUpsert {
+                    id: profile_id,
                     label,
-                    preset_id,
+                    preset_id: preset_id.as_deref(),
                     base_url,
-                    resolved_key,
-                    profile.default_model.trim(),
+                    api_key: resolved_key.as_deref(),
+                    default_model: profile.default_model.trim(),
                     format_str,
                     created_at,
-                    now,
-                ],
+                    updated_at: &now,
+                },
             )?;
             if first_imported_profile_id.is_none() {
                 first_imported_profile_id = Some(profile_id.to_string());
@@ -2765,29 +3101,19 @@ impl Database {
                             }
                         };
 
-                        tx.execute(
-                            "INSERT INTO remote_providers
-                                (id, label, preset_id, base_url, api_key, default_model, format, created_at, updated_at)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                             ON CONFLICT(id) DO UPDATE SET
-                                label = excluded.label,
-                                preset_id = excluded.preset_id,
-                                base_url = excluded.base_url,
-                                api_key = excluded.api_key,
-                                default_model = excluded.default_model,
-                                format = excluded.format,
-                                updated_at = excluded.updated_at",
-                            params![
-                                legacy_id,
-                                label,
-                                preset_id,
-                                base_url,
-                                resolved_key,
-                                default_model,
+                        Self::upsert_remote_provider_conn(
+                            &tx,
+                            &RemoteProviderUpsert {
+                                id: &legacy_id,
+                                label: &label,
+                                preset_id: preset_id.as_deref(),
+                                base_url: &base_url,
+                                api_key: resolved_key.as_deref(),
+                                default_model: &default_model,
                                 format_str,
-                                now,
-                                now,
-                            ],
+                                created_at: &now,
+                                updated_at: &now,
+                            },
                         )?;
                         if first_imported_profile_id.is_none() {
                             first_imported_profile_id = Some(legacy_id);
@@ -3183,13 +3509,9 @@ impl Database {
         Ok(())
     }
 
-    pub fn list_knowledge_collections(&self) -> Result<Vec<KnowledgeCollection>, AppError> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at,
-                    COALESCE(agg.doc_cnt, 0) AS doc_cnt,
-                    COALESCE(agg.sec_cnt, 0) AS sec_cnt,
-                    COALESCE(agg.chr_cnt, 0) AS chr_cnt
+    fn build_knowledge_collection_query(doc_subquery_where: &str, outer_clause: &str) -> String {
+        format!(
+            "SELECT {KNOWLEDGE_COLLECTION_SELECT_COLUMNS}
              FROM knowledge_collections c
              LEFT JOIN (
                  SELECT collection_id,
@@ -3197,11 +3519,21 @@ impl Database {
                         COALESCE(SUM(section_count), 0) AS sec_cnt,
                         COALESCE(SUM(char_count), 0) AS chr_cnt
                  FROM knowledge_documents
+                 {doc_subquery_where}
                  GROUP BY collection_id
              ) agg ON agg.collection_id = c.id
-             WHERE c.ephemeral_conversation_id IS NULL
+             {outer_clause}"
+        )
+    }
+
+    pub fn list_knowledge_collections(&self) -> Result<Vec<KnowledgeCollection>, AppError> {
+        let conn = self.lock_conn()?;
+        let sql = Self::build_knowledge_collection_query(
+            "",
+            "WHERE c.ephemeral_conversation_id IS NULL
              ORDER BY c.updated_at DESC",
-        )?;
+        );
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], Self::row_to_knowledge_collection)?;
         let mut out = Vec::new();
         for r in rows {
@@ -3215,27 +3547,11 @@ impl Database {
         id: &str,
     ) -> Result<Option<KnowledgeCollection>, AppError> {
         let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at,
-                    COALESCE(agg.doc_cnt, 0) AS doc_cnt,
-                    COALESCE(agg.sec_cnt, 0) AS sec_cnt,
-                    COALESCE(agg.chr_cnt, 0) AS chr_cnt
-             FROM knowledge_collections c
-             LEFT JOIN (
-                 SELECT collection_id,
-                        COUNT(*) AS doc_cnt,
-                        COALESCE(SUM(section_count), 0) AS sec_cnt,
-                        COALESCE(SUM(char_count), 0) AS chr_cnt
-                 FROM knowledge_documents
-                 WHERE collection_id = ?1
-                 GROUP BY collection_id
-             ) agg ON agg.collection_id = c.id
-             WHERE c.id = ?1",
-            params![id],
-            Self::row_to_knowledge_collection,
-        )
-        .optional()
-        .map_err(Into::into)
+        let sql =
+            Self::build_knowledge_collection_query("WHERE collection_id = ?1", "WHERE c.id = ?1");
+        conn.query_row(&sql, params![id], Self::row_to_knowledge_collection)
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn delete_knowledge_collection(&self, id: &str) -> Result<(), AppError> {
@@ -3276,6 +3592,20 @@ impl Database {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    pub fn update_knowledge_document_modified_ms(
+        &self,
+        document_id: &str,
+        modified_ms: i64,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE knowledge_documents SET modified_ms = ?1, indexed_at = ?2 WHERE id = ?3",
+            params![modified_ms, now, document_id],
+        )?;
+        Ok(())
     }
 
     pub fn upsert_knowledge_document(
@@ -3433,6 +3763,46 @@ impl Database {
         Ok(())
     }
 
+    const SQL_EPHEMERAL_COLLECTION_ID_FOR_CONVERSATION: &'static str = "SELECT id
+         FROM knowledge_collections
+         WHERE ephemeral_conversation_id = ?1
+         ORDER BY updated_at DESC
+         LIMIT 1";
+
+    const SQL_EPHEMERAL_COLLECTION_ROW_FOR_CONVERSATION: &'static str =
+        "SELECT id, name, description, source_folder, created_at, updated_at
+         FROM knowledge_collections
+         WHERE ephemeral_conversation_id = ?1
+         ORDER BY updated_at DESC
+         LIMIT 1";
+
+    const SQL_EPHEMERAL_COLLECTION_ROW_BY_ID: &'static str =
+        "SELECT id, name, description, source_folder, created_at, updated_at, ephemeral_conversation_id
+         FROM knowledge_collections
+         WHERE id = ?1 AND ephemeral_conversation_id IS NOT NULL";
+
+    const SQL_KNOWLEDGE_DOCUMENTS_AGG_FOR_COLLECTION: &'static str = "SELECT COUNT(*) AS doc_cnt,
+                COALESCE(SUM(section_count), 0) AS sec_cnt,
+                COALESCE(SUM(char_count), 0) AS chr_cnt
+         FROM knowledge_documents
+         WHERE collection_id = ?1";
+
+    fn aggregate_knowledge_documents_for_collection(
+        conn: &Connection,
+        collection_id: &str,
+    ) -> Result<(usize, usize, usize), AppError> {
+        let (doc_cnt, sec_cnt, chr_cnt): (i64, i64, i64) = conn.query_row(
+            Self::SQL_KNOWLEDGE_DOCUMENTS_AGG_FOR_COLLECTION,
+            params![collection_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        Ok((
+            doc_cnt.max(0) as usize,
+            sec_cnt.max(0) as usize,
+            chr_cnt.max(0) as usize,
+        ))
+    }
+
     /// Returns an existing ephemeral conversation-scoped collection or creates a new hidden one.
     /// Hidden collections have `ephemeral_conversation_id IS NOT NULL` so they never appear
     /// in the user's permanent Knowledge Base list.
@@ -3453,28 +3823,33 @@ impl Database {
             // Strictly require `ephemeral_conversation_id IS NOT NULL` so permanent
             // Knowledge Base collections can never be reused or mutated as ephemeral indexes.
             let conn = self.lock_conn()?;
-            let existing: Option<(KnowledgeCollection, String)> = conn
+            let existing = conn
                 .query_row(
-                    "SELECT c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at,
-                            COALESCE(agg.doc_cnt, 0) AS doc_cnt,
-                            COALESCE(agg.sec_cnt, 0) AS sec_cnt,
-                            COALESCE(agg.chr_cnt, 0) AS chr_cnt,
-                            c.ephemeral_conversation_id
-                     FROM knowledge_collections c
-                     LEFT JOIN (
-                         SELECT collection_id,
-                                COUNT(*) AS doc_cnt,
-                                COALESCE(SUM(section_count), 0) AS sec_cnt,
-                                COALESCE(SUM(char_count), 0) AS chr_cnt
-                         FROM knowledge_documents
-                         GROUP BY collection_id
-                     ) agg ON agg.collection_id = c.id
-                     WHERE c.id = ?1 AND c.ephemeral_conversation_id IS NOT NULL",
+                    Self::SQL_EPHEMERAL_COLLECTION_ROW_BY_ID,
                     params![col_id],
-                    |row| Ok((Self::row_to_knowledge_collection(row)?, row.get::<_, String>(9)?)),
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, String>(5)?,
+                            row.get::<_, String>(6)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            if let Some((col, existing_eph_key)) = existing {
+            if let Some((
+                id,
+                name,
+                description,
+                source_folder,
+                created_at,
+                updated_at,
+                existing_eph_key,
+            )) = existing
+            {
                 let target_conv = conversation_id.map(str::trim).filter(|s| !s.is_empty());
                 let scope_matches = match target_conv {
                     None => existing_eph_key.starts_with("pending:"),
@@ -3483,7 +3858,19 @@ impl Database {
                     }
                 };
                 if scope_matches {
-                    return Ok(col);
+                    let (document_count, section_count, total_chars) =
+                        Self::aggregate_knowledge_documents_for_collection(&conn, &id)?;
+                    return Ok(KnowledgeCollection {
+                        id,
+                        name,
+                        description,
+                        source_folder,
+                        document_count,
+                        section_count,
+                        total_chars,
+                        created_at,
+                        updated_at,
+                    });
                 }
             }
         }
@@ -3519,33 +3906,57 @@ impl Database {
         })
     }
 
+    pub fn get_ephemeral_collection_id_for_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            Self::SQL_EPHEMERAL_COLLECTION_ID_FOR_CONVERSATION,
+            params![conversation_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
     pub fn get_ephemeral_collection_for_conversation(
         &self,
         conversation_id: &str,
     ) -> Result<Option<KnowledgeCollection>, AppError> {
         let conn = self.lock_conn()?;
-        conn.query_row(
-            "SELECT c.id, c.name, c.description, c.source_folder, c.created_at, c.updated_at,
-                    COALESCE(agg.doc_cnt, 0) AS doc_cnt,
-                    COALESCE(agg.sec_cnt, 0) AS sec_cnt,
-                    COALESCE(agg.chr_cnt, 0) AS chr_cnt
-             FROM knowledge_collections c
-             LEFT JOIN (
-                 SELECT collection_id,
-                        COUNT(*) AS doc_cnt,
-                        COALESCE(SUM(section_count), 0) AS sec_cnt,
-                        COALESCE(SUM(char_count), 0) AS chr_cnt
-                 FROM knowledge_documents
-                 GROUP BY collection_id
-             ) agg ON agg.collection_id = c.id
-             WHERE c.ephemeral_conversation_id = ?1
-             ORDER BY c.updated_at DESC
-             LIMIT 1",
-            params![conversation_id],
-            Self::row_to_knowledge_collection,
-        )
-        .optional()
-        .map_err(Into::into)
+        let base = conn
+            .query_row(
+                Self::SQL_EPHEMERAL_COLLECTION_ROW_FOR_CONVERSATION,
+                params![conversation_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, name, description, source_folder, created_at, updated_at)) = base else {
+            return Ok(None);
+        };
+        let (document_count, section_count, total_chars) =
+            Self::aggregate_knowledge_documents_for_collection(&conn, &id)?;
+        Ok(Some(KnowledgeCollection {
+            id,
+            name,
+            description,
+            source_folder,
+            document_count,
+            section_count,
+            total_chars,
+            created_at,
+            updated_at,
+        }))
     }
 
     pub fn bind_ephemeral_collection_to_conversation(
@@ -3570,25 +3981,7 @@ impl Database {
     ) -> Result<(), AppError> {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
-        // Delete child rows first so external-content FTS5 triggers maintain `knowledge_sections_fts`.
-        tx.execute(
-            "DELETE FROM knowledge_sections
-             WHERE collection_id IN (
-                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
-             )",
-            params![conversation_id],
-        )?;
-        tx.execute(
-            "DELETE FROM knowledge_documents
-             WHERE collection_id IN (
-                 SELECT id FROM knowledge_collections WHERE ephemeral_conversation_id = ?1
-             )",
-            params![conversation_id],
-        )?;
-        tx.execute(
-            "DELETE FROM knowledge_collections WHERE ephemeral_conversation_id = ?1",
-            params![conversation_id],
-        )?;
+        Self::delete_ephemeral_collections_in_tx(&tx, conversation_id)?;
         tx.commit()?;
         Ok(())
     }
@@ -3662,6 +4055,10 @@ impl Database {
             [],
         )?;
         conn.execute(
+            "INSERT INTO conversations_fts(conversations_fts) VALUES('integrity-check')",
+            [],
+        )?;
+        conn.execute(
             "INSERT INTO knowledge_sections_fts(knowledge_sections_fts) VALUES('integrity-check')",
             [],
         )?;
@@ -3672,10 +4069,11 @@ impl Database {
         &self,
         conversation_id: &str,
     ) -> Result<Vec<KnowledgeDocument>, AppError> {
-        let Some(col) = self.get_ephemeral_collection_for_conversation(conversation_id)? else {
+        let Some(col_id) = self.get_ephemeral_collection_id_for_conversation(conversation_id)?
+        else {
             return Ok(Vec::new());
         };
-        self.list_knowledge_documents(&col.id)
+        self.list_knowledge_documents(&col_id)
     }
 
     pub fn list_all_sections_for_collection(
@@ -3704,6 +4102,140 @@ impl Database {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    pub fn list_opening_sections_for_collection(
+        &self,
+        collection_id: &str,
+    ) -> Result<Vec<KnowledgeOpeningSectionRow>, AppError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT d.id, d.file_name, d.relative_path, s.heading, s.content
+             FROM knowledge_documents d
+             INNER JOIN knowledge_sections s
+                 ON s.document_id = d.id AND s.ordinal = 0
+             WHERE d.collection_id = ?1
+             ORDER BY d.relative_path ASC",
+        )?;
+        let rows = stmt.query_map(params![collection_id], |r| {
+            Ok(KnowledgeOpeningSectionRow {
+                document_id: r.get(0)?,
+                file_name: r.get(1)?,
+                relative_path: r.get(2)?,
+                heading: r.get(3)?,
+                content: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_adjacent_knowledge_sections_batch(
+        &self,
+        keys: &[(&str, usize)],
+    ) -> Result<HashMap<(String, usize), AdjacentKnowledgeSection>, AppError> {
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut unique_keys: Vec<(&str, usize)> = Vec::with_capacity(keys.len());
+        let mut seen: HashSet<(&str, usize)> = HashSet::with_capacity(keys.len());
+        for &(doc_id, ordinal) in keys {
+            if seen.insert((doc_id, ordinal)) {
+                unique_keys.push((doc_id, ordinal));
+            }
+        }
+
+        let conn = self.lock_conn()?;
+        let mut out: HashMap<(String, usize), AdjacentKnowledgeSection> =
+            HashMap::with_capacity(unique_keys.len());
+
+        // Chunk at 400 pairs (800 bind parameters) to stay well within SQLite parameter limits;
+        // Mode B passes at most 12 pairs (24 bind parameters), executing in a single query.
+        for chunk in unique_keys.chunks(400) {
+            let mut sql = String::from(
+                "SELECT document_id, ordinal, id, heading, content
+                 FROM knowledge_sections
+                 WHERE ",
+            );
+            let mut bind_values: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() * 2);
+            for (idx, &(doc_id, ordinal)) in chunk.iter().enumerate() {
+                if idx > 0 {
+                    sql.push_str(" OR ");
+                }
+                let p1 = idx * 2 + 1;
+                let p2 = idx * 2 + 2;
+                sql.push_str(&format!("(document_id = ?{p1} AND ordinal = ?{p2})"));
+                bind_values.push(rusqlite::types::Value::Text(doc_id.to_string()));
+                bind_values.push(rusqlite::types::Value::Integer(ordinal as i64));
+            }
+
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(bind_values.iter()), |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?.max(0) as usize,
+                    AdjacentKnowledgeSection {
+                        id: r.get(2)?,
+                        heading: r.get(3)?,
+                        content: r.get(4)?,
+                    },
+                ))
+            })?;
+            for r in rows {
+                let (doc_id, ordinal, section) = r?;
+                out.insert((doc_id, ordinal), section);
+            }
+        }
+
+        Ok(out)
+    }
+
+    /// Internal collection-scoped FTS5 BM25 search for prompt grounding that retains full
+    /// `s.content` to avoid per-hit follow-up queries without altering IPC `KnowledgeSearchHit`.
+    pub fn search_knowledge_sections_for_grounding(
+        &self,
+        collection_id: &str,
+        raw_query: &str,
+        limit: usize,
+    ) -> Result<Vec<KnowledgeGroundingSearchHit>, AppError> {
+        let Some(fts_query) = build_knowledge_bm25_query(raw_query) else {
+            return Ok(Vec::new());
+        };
+        let conn = self.lock_conn()?;
+        let cap = limit.clamp(1, 50) as i64;
+
+        let mut stmt = conn.prepare(
+            "SELECT s.id, s.document_id, d.file_name, d.relative_path,
+                    s.heading, s.content, s.ordinal,
+                    bm25(knowledge_sections_fts, 4.0, 2.5, 1.0) AS score
+             FROM knowledge_sections_fts f
+             INNER JOIN knowledge_sections s ON s.rowid = f.rowid
+             INNER JOIN knowledge_documents d ON d.id = s.document_id
+             WHERE s.collection_id = ?1 AND knowledge_sections_fts MATCH ?2
+             ORDER BY score ASC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![collection_id, fts_query, cap], |row| {
+            Ok(KnowledgeGroundingSearchHit {
+                section_id: row.get(0)?,
+                document_id: row.get(1)?,
+                file_name: row.get(2)?,
+                relative_path: row.get(3)?,
+                heading: row.get(4)?,
+                content: row.get(5)?,
+                ordinal: row.get::<_, i64>(6)?.max(0) as usize,
+                rank: row.get(7)?,
+            })
+        })?;
+        let mut hits = Vec::new();
+        for r in rows {
+            hits.push(r?);
+        }
+        Ok(hits)
     }
 
     pub fn get_knowledge_section_content(
@@ -3737,6 +4269,25 @@ impl Database {
         .map_err(Into::into)
     }
 
+    fn row_to_knowledge_search_hit(
+        row: &rusqlite::Row<'_>,
+        raw_query: &str,
+    ) -> rusqlite::Result<KnowledgeSearchHit> {
+        let content: String = row.get(7)?;
+        Ok(KnowledgeSearchHit {
+            section_id: row.get(0)?,
+            document_id: row.get(1)?,
+            collection_id: row.get(2)?,
+            file_name: row.get(3)?,
+            relative_path: row.get(4)?,
+            file_kind: row.get(5)?,
+            heading: row.get(6)?,
+            excerpt: extract_match_centered_snippet(&content, raw_query, 200),
+            ordinal: row.get::<_, i64>(8)?.max(0) as usize,
+            rank: row.get(9)?,
+        })
+    }
+
     /// Zero-embedding Persian + English FTS5 BM25 section search with column weighting
     /// (4.0x filename/path, 2.5x section heading, 1.0x body content).
     pub fn search_knowledge_sections(
@@ -3753,62 +4304,30 @@ impl Database {
 
         let mut hits = Vec::new();
         if let Some(cid) = collection_id {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.document_id, s.collection_id, d.file_name, d.relative_path,
-                        d.file_kind, s.heading, s.content, s.ordinal,
-                        bm25(knowledge_sections_fts, 4.0, 2.5, 1.0) AS score
-                 FROM knowledge_sections_fts f
-                 INNER JOIN knowledge_sections s ON s.rowid = f.rowid
-                 INNER JOIN knowledge_documents d ON d.id = s.document_id
+            let sql = format!(
+                "{KNOWLEDGE_SEARCH_SELECT_FROM}
                  WHERE s.collection_id = ?1 AND knowledge_sections_fts MATCH ?2
                  ORDER BY score ASC
-                 LIMIT ?3",
-            )?;
+                 LIMIT ?3"
+            );
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params![cid, fts_query, cap], |row| {
-                let content: String = row.get(7)?;
-                Ok(KnowledgeSearchHit {
-                    section_id: row.get(0)?,
-                    document_id: row.get(1)?,
-                    collection_id: row.get(2)?,
-                    file_name: row.get(3)?,
-                    relative_path: row.get(4)?,
-                    file_kind: row.get(5)?,
-                    heading: row.get(6)?,
-                    excerpt: extract_match_centered_snippet(&content, raw_query, 200),
-                    ordinal: row.get::<_, i64>(8)?.max(0) as usize,
-                    rank: row.get(9)?,
-                })
+                Self::row_to_knowledge_search_hit(row, raw_query)
             })?;
             for r in rows {
                 hits.push(r?);
             }
         } else {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.document_id, s.collection_id, d.file_name, d.relative_path,
-                        d.file_kind, s.heading, s.content, s.ordinal,
-                        bm25(knowledge_sections_fts, 4.0, 2.5, 1.0) AS score
-                 FROM knowledge_sections_fts f
-                 INNER JOIN knowledge_sections s ON s.rowid = f.rowid
-                 INNER JOIN knowledge_documents d ON d.id = s.document_id
+            let sql = format!(
+                "{KNOWLEDGE_SEARCH_SELECT_FROM}
                  INNER JOIN knowledge_collections c ON c.id = d.collection_id
                  WHERE c.ephemeral_conversation_id IS NULL AND knowledge_sections_fts MATCH ?1
                  ORDER BY score ASC
-                 LIMIT ?2",
-            )?;
+                 LIMIT ?2"
+            );
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params![fts_query, cap], |row| {
-                let content: String = row.get(7)?;
-                Ok(KnowledgeSearchHit {
-                    section_id: row.get(0)?,
-                    document_id: row.get(1)?,
-                    collection_id: row.get(2)?,
-                    file_name: row.get(3)?,
-                    relative_path: row.get(4)?,
-                    file_kind: row.get(5)?,
-                    heading: row.get(6)?,
-                    excerpt: extract_match_centered_snippet(&content, raw_query, 200),
-                    ordinal: row.get::<_, i64>(8)?.max(0) as usize,
-                    rank: row.get(9)?,
-                })
+                Self::row_to_knowledge_search_hit(row, raw_query)
             })?;
             for r in rows {
                 hits.push(r?);
@@ -4126,6 +4645,46 @@ impl Database {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM assistants WHERE id = ?1", params![id])?;
         Ok(())
+    }
+}
+
+/// Normalizes a conversation title for `conversations_fts` indexing by combining
+/// `normalize_for_fts_index` with adjacent normalized word bigrams (`words[i] + words[i+1]`)
+/// and a full space-collapsed normalized form so space-collapsed Persian queries (e.g.
+/// `"کتابهای"` / `"میخواهم"`) match at any offset in a multi-word title (e.g.
+/// `"راهنمای کتاب های فارسی"`).
+fn normalize_title_for_fts_index(title: &str) -> String {
+    let base = normalize_for_fts_index(title);
+    if base.trim().is_empty() {
+        return String::new();
+    }
+
+    let plain = normalize_for_fts_index(&title.replace(ZWNJ, " "));
+    let words: Vec<&str> = plain
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+
+    let mut seen: std::collections::HashSet<String> =
+        base.split_whitespace().map(String::from).collect();
+    let mut extras = Vec::new();
+
+    for pair in words.windows(2) {
+        let bigram = format!("{}{}", pair[0], pair[1]);
+        if !bigram.is_empty() && seen.insert(bigram.clone()) {
+            extras.push(bigram);
+        }
+    }
+
+    let collapsed: String = words.concat();
+    if !collapsed.is_empty() && collapsed != base && seen.insert(collapsed.clone()) {
+        extras.push(collapsed);
+    }
+
+    if extras.is_empty() {
+        base
+    } else {
+        format!("{base} {}", extras.join(" "))
     }
 }
 
@@ -4982,6 +5541,11 @@ mod tests {
             [],
         )
         .expect("knowledge_sections_fts integrity-check failed");
+        conn.execute(
+            "INSERT INTO conversations_fts(conversations_fts) VALUES('integrity-check')",
+            [],
+        )
+        .expect("conversations_fts integrity-check failed");
     }
 
     #[test]
@@ -6076,6 +6640,1316 @@ mod tests {
         assert_eq!(
             Database::infer_remote_preset_id("custom-6", "https://api.openai.com/v1"),
             Some("openai".to_string())
+        );
+    }
+
+    #[test]
+    fn ephemeral_lookup_query_plans_avoid_full_document_scans_and_materialization() {
+        let db = Database::open_in_memory().unwrap();
+        let conn = db.lock_conn().unwrap();
+
+        let explain = |sql: &str, param: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map(params![param], |row| row.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+
+        let id_only_plan = explain(
+            Database::SQL_EPHEMERAL_COLLECTION_ID_FOR_CONVERSATION,
+            "conv-1",
+        );
+        let id_only_joined = id_only_plan.join(" | ");
+        assert!(
+            id_only_joined
+                .contains("SEARCH knowledge_collections USING INDEX idx_knowledge_collections_ephemeral"),
+            "lean ID-only lookup must use idx_knowledge_collections_ephemeral, got: {id_only_joined}"
+        );
+        assert!(
+            !id_only_joined.contains("knowledge_documents"),
+            "lean ID-only lookup must not touch knowledge_documents, got: {id_only_joined}"
+        );
+        assert!(
+            !id_only_joined.contains("MATERIALIZE"),
+            "lean ID-only lookup must not materialize subqueries, got: {id_only_joined}"
+        );
+
+        let conv_meta_plan = explain(
+            Database::SQL_EPHEMERAL_COLLECTION_ROW_FOR_CONVERSATION,
+            "conv-1",
+        );
+        let conv_meta_joined = conv_meta_plan.join(" | ");
+        assert!(
+            conv_meta_joined
+                .contains("SEARCH knowledge_collections USING INDEX idx_knowledge_collections_ephemeral"),
+            "conversation metadata lookup must use idx_knowledge_collections_ephemeral, got: {conv_meta_joined}"
+        );
+        assert!(
+            !conv_meta_joined.contains("SCAN knowledge_documents")
+                && !conv_meta_joined.contains("MATERIALIZE"),
+            "conversation metadata lookup must not scan knowledge_documents or materialize, got: {conv_meta_joined}"
+        );
+
+        let reuse_meta_plan = explain(Database::SQL_EPHEMERAL_COLLECTION_ROW_BY_ID, "col-1");
+        let reuse_meta_joined = reuse_meta_plan.join(" | ");
+        assert!(
+            reuse_meta_joined.contains("SEARCH knowledge_collections"),
+            "existing_collection_id lookup must search knowledge_collections by PK, got: {reuse_meta_joined}"
+        );
+        assert!(
+            !reuse_meta_joined.contains("SCAN knowledge_documents")
+                && !reuse_meta_joined.contains("MATERIALIZE"),
+            "existing_collection_id lookup must not scan knowledge_documents or materialize, got: {reuse_meta_joined}"
+        );
+
+        let agg_plan = explain(
+            Database::SQL_KNOWLEDGE_DOCUMENTS_AGG_FOR_COLLECTION,
+            "col-1",
+        );
+        let agg_joined = agg_plan.join(" | ");
+        assert!(
+            agg_joined
+                .contains("SEARCH knowledge_documents USING INDEX idx_knowledge_docs_collection"),
+            "scoped document aggregation must use idx_knowledge_docs_collection, got: {agg_joined}"
+        );
+        assert!(
+            !agg_joined.contains("SCAN knowledge_documents") && !agg_joined.contains("MATERIALIZE"),
+            "scoped document aggregation must not full-scan or materialize, got: {agg_joined}"
+        );
+    }
+
+    #[test]
+    fn ephemeral_collection_lookups_return_exact_scoped_counts_and_ordering() {
+        let db = Database::open_in_memory().unwrap();
+        let conv_a = db
+            .create_conversation(Some("Conv A".into()), None, None)
+            .unwrap();
+        let conv_b = db
+            .create_conversation(Some("Conv B".into()), None, None)
+            .unwrap();
+
+        // 0 ephemeral collections -> None / empty
+        assert_eq!(
+            db.get_ephemeral_collection_id_for_conversation(&conv_a.id)
+                .unwrap(),
+            None
+        );
+        assert!(db
+            .get_ephemeral_collection_for_conversation(&conv_a.id)
+            .unwrap()
+            .is_none());
+        assert!(db
+            .list_ephemeral_documents_for_conversation(&conv_a.id)
+            .unwrap()
+            .is_empty());
+
+        let insert_doc = |collection_id: &str,
+                          doc_id: &str,
+                          file_name: &str,
+                          section_count: i64,
+                          char_count: i64| {
+            let conn = db.lock_conn().unwrap();
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO knowledge_documents
+                    (id, collection_id, file_name, relative_path, source_path, file_kind,
+                     size_bytes, char_count, section_count, content_hash, modified_ms, indexed_at)
+                 VALUES (?1, ?2, ?3, ?3, ?3, 'text', ?4, ?4, ?5, 'hash', 0, ?6)",
+                params![
+                    doc_id,
+                    collection_id,
+                    file_name,
+                    char_count,
+                    section_count,
+                    now
+                ],
+            )
+            .unwrap();
+        };
+
+        // Permanent collection with unrelated documents
+        let perm_col = db
+            .create_knowledge_collection("Permanent KB", None, None)
+            .unwrap();
+        insert_doc(&perm_col.id, "perm-doc-1", "kb1.txt", 10, 5000);
+        insert_doc(&perm_col.id, "perm-doc-2", "kb2.txt", 20, 8000);
+
+        // Ephemeral collection for conv_a
+        let eph_a = db
+            .get_or_create_ephemeral_collection(Some(&conv_a.id), None)
+            .unwrap();
+        insert_doc(&eph_a.id, "a-doc-1", "a1.txt", 3, 1200);
+        insert_doc(&eph_a.id, "a-doc-2", "a2.txt", 5, 2300);
+
+        // Ephemeral collection for conv_b
+        let eph_b = db
+            .get_or_create_ephemeral_collection(Some(&conv_b.id), None)
+            .unwrap();
+        insert_doc(&eph_b.id, "b-doc-1", "b1.txt", 7, 4100);
+
+        // Pending ephemeral collection
+        let pending_col = db.get_or_create_ephemeral_collection(None, None).unwrap();
+        insert_doc(&pending_col.id, "p-doc-1", "p1.txt", 4, 900);
+
+        // Verify lean ID-only lookup and scoped metadata lookup for conv_a
+        assert_eq!(
+            db.get_ephemeral_collection_id_for_conversation(&conv_a.id)
+                .unwrap()
+                .as_deref(),
+            Some(eph_a.id.as_str())
+        );
+        let fetched_a = db
+            .get_ephemeral_collection_for_conversation(&conv_a.id)
+            .unwrap()
+            .expect("conv_a ephemeral collection");
+        assert_eq!(fetched_a.id, eph_a.id);
+        assert_eq!(fetched_a.document_count, 2);
+        assert_eq!(fetched_a.section_count, 8);
+        assert_eq!(fetched_a.total_chars, 3500);
+
+        // Verify get_or_create_ephemeral_collection reuses pending collection with exact counts
+        let reused_pending = db
+            .get_or_create_ephemeral_collection(None, Some(&pending_col.id))
+            .unwrap();
+        assert_eq!(reused_pending.id, pending_col.id);
+        assert_eq!(reused_pending.document_count, 1);
+        assert_eq!(reused_pending.section_count, 4);
+        assert_eq!(reused_pending.total_chars, 900);
+
+        // Verify get_or_create_ephemeral_collection never reuses a permanent collection
+        // or another conversation's bound ephemeral collection when scope mismatches
+        let fresh_not_perm = db
+            .get_or_create_ephemeral_collection(None, Some(&perm_col.id))
+            .unwrap();
+        assert_ne!(fresh_not_perm.id, perm_col.id);
+        let fresh_not_conv_b = db
+            .get_or_create_ephemeral_collection(None, Some(&eph_b.id))
+            .unwrap();
+        assert_ne!(fresh_not_conv_b.id, eph_b.id);
+
+        // Multiple ephemeral collections for conv_a: ORDER BY updated_at DESC LIMIT 1 must win
+        let newer_id = "eph-a-newer";
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO knowledge_collections
+                    (id, name, description, source_folder, ephemeral_conversation_id, created_at, updated_at)
+                 VALUES (?1, 'Chat Attachment', 'Newer', NULL, ?2, '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z')",
+                params![newer_id, conv_a.id],
+            )
+            .unwrap();
+        }
+        insert_doc(newer_id, "a-newer-doc-1", "newer.txt", 2, 750);
+
+        assert_eq!(
+            db.get_ephemeral_collection_id_for_conversation(&conv_a.id)
+                .unwrap()
+                .as_deref(),
+            Some(newer_id)
+        );
+        let newest_a = db
+            .get_ephemeral_collection_for_conversation(&conv_a.id)
+            .unwrap()
+            .expect("newest conv_a ephemeral collection");
+        assert_eq!(newest_a.id, newer_id);
+        assert_eq!(newest_a.document_count, 1);
+        assert_eq!(newest_a.section_count, 2);
+        assert_eq!(newest_a.total_chars, 750);
+
+        let docs_a = db
+            .list_ephemeral_documents_for_conversation(&conv_a.id)
+            .unwrap();
+        assert_eq!(docs_a.len(), 1);
+        assert_eq!(docs_a[0].file_name, "newer.txt");
+    }
+
+    #[test]
+    fn conversation_title_fts5_migrates_legacy_db_idempotently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("legacy_conv_titles.db");
+
+        // Build a pre-upgrade DB whose `conversations` table has no `normalized_title`
+        // column and no `conversations_fts` virtual table, including both a Persian title
+        // and an empty title row.
+        {
+            let raw = Connection::open(&db_path).unwrap();
+            raw.execute_batch(
+                "CREATE TABLE conversations (
+                     id TEXT PRIMARY KEY,
+                     title TEXT NOT NULL,
+                     model_profile_id TEXT,
+                     system_prompt_override TEXT,
+                     active_leaf_id TEXT,
+                     knowledge_collection_id TEXT,
+                     pinned INTEGER NOT NULL DEFAULT 0,
+                     archived INTEGER NOT NULL DEFAULT 0,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL
+                 );
+                 INSERT INTO conversations (id, title, created_at, updated_at)
+                 VALUES
+                     ('legacy-1', 'می خواهم کتاب‌های کوانتومی بخوانم', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'),
+                     ('legacy-empty', '', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+
+        // First open adds `normalized_title`, creates `conversations_fts`, and backfills existing rows.
+        let db = Database::open(&db_path).unwrap();
+        assert_db_and_fts_integrity(&db);
+
+        let rootpage_1: i64 = {
+            let conn = db.lock_conn().unwrap();
+            assert!(Database::is_external_content_fts5(
+                &conn,
+                "conversations_fts",
+                "conversations"
+            )
+            .unwrap());
+            conn.query_row(
+                "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'conversations_fts_data'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+
+        let hits = db.search_messages("میخواهم كوانتومي", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].conversation_id, "legacy-1");
+        assert_eq!(hits[0].role, "title");
+        assert!(hits[0].message_id.is_empty());
+
+        // Re-opening must be strictly idempotent and keep `conversations_fts` intact.
+        drop(db);
+        let db2 = Database::open(&db_path).unwrap();
+        assert_db_and_fts_integrity(&db2);
+        let rootpage_2: i64 = {
+            let conn = db2.lock_conn().unwrap();
+            conn.query_row(
+                "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'conversations_fts_data'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(rootpage_1, rootpage_2);
+        assert_eq!(db2.search_messages("کتابها", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn conversation_title_fts5_explain_query_plan_uses_rowid_lookup() {
+        let db = Database::open_in_memory().unwrap();
+        let conn = db.lock_conn().unwrap();
+        let explain = |sql: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+
+        let title_search_plan = explain(
+            "SELECT c.id, c.title, c.updated_at
+             FROM conversations_fts f
+             JOIN conversations c ON c.rowid = f.rowid
+             WHERE conversations_fts MATCH '\"test\"*'
+             ORDER BY c.pinned DESC, c.updated_at DESC
+             LIMIT 30",
+        );
+        assert!(
+            title_search_plan
+                .iter()
+                .any(|p| p.contains("USING INTEGER PRIMARY KEY (rowid=?)")),
+            "expected rowid PK join in conversation title search, got: {title_search_plan:?}"
+        );
+        assert!(
+            title_search_plan
+                .iter()
+                .all(|p| !p.contains("SCAN conversations")),
+            "unexpected full scan of conversations table: {title_search_plan:?}"
+        );
+
+        let conv_rowid_plan = explain("SELECT rowid FROM conversations_fts WHERE rowid = 1");
+        assert!(
+            conv_rowid_plan
+                .iter()
+                .any(|p| p.contains("VIRTUAL TABLE INDEX 0:=")),
+            "expected rowid lookup on conversations_fts, got: {conv_rowid_plan:?}"
+        );
+    }
+
+    #[test]
+    fn conversation_title_fts5_persian_normalization_space_collapsed_and_sync() {
+        let db = Database::open_in_memory().unwrap();
+        let c1 = db
+            .create_conversation(Some("می خواهم".into()), None, None)
+            .unwrap();
+        let c2 = db
+            .create_conversation(Some("كتاب‌هاي كِوانتومي".into()), None, None)
+            .unwrap();
+        assert_db_and_fts_integrity(&db);
+
+        // Space-collapsed query matches spaced multi-word title
+        let hits_collapsed = db.search_messages("میخواهم", 10).unwrap();
+        assert_eq!(hits_collapsed.len(), 1);
+        assert_eq!(hits_collapsed[0].conversation_id, c1.id);
+        assert_eq!(hits_collapsed[0].role, "title");
+
+        // ZWNJ and Arabic Yeh variants also match
+        let hits_zwnj = db.search_messages("مي‌خواهم", 10).unwrap();
+        assert_eq!(hits_zwnj.len(), 1);
+        assert_eq!(hits_zwnj[0].conversation_id, c1.id);
+
+        // Arabic Kaf/Yeh + diacritics + ZWNJ normalization on Persian title
+        let hits_persian = db.search_messages("کتاب های کوانتومی", 10).unwrap();
+        assert_eq!(hits_persian.len(), 1);
+        assert_eq!(hits_persian[0].conversation_id, c2.id);
+
+        // Rename removes old title from FTS5 and indexes the new title
+        db.rename_conversation(&c1.id, "معماری نرم‌افزار").unwrap();
+        assert_db_and_fts_integrity(&db);
+        assert!(db.search_messages("میخواهم", 10).unwrap().is_empty());
+        let renamed_hits = db.search_messages("نرمافزار", 10).unwrap();
+        assert_eq!(renamed_hits.len(), 1);
+        assert_eq!(renamed_hits[0].conversation_id, c1.id);
+
+        // Delete removes conversation title from FTS5 cleanly
+        db.delete_conversation(&c1.id).unwrap();
+        assert_db_and_fts_integrity(&db);
+        assert!(db.search_messages("نرمافزار", 10).unwrap().is_empty());
+
+        // Backup export + import into a fresh DB keeps titles searchable via FTS5
+        let tmp = tempfile::tempdir().unwrap();
+        let backup_path = tmp.path().join("titles_backup.json");
+        db.export_full_backup_json(&backup_path).unwrap();
+        let restored = Database::open_in_memory().unwrap();
+        restored.import_full_backup_json(&backup_path).unwrap();
+        assert_db_and_fts_integrity(&restored);
+        let restored_hits = restored.search_messages("کتابهای کوانتومی", 10).unwrap();
+        assert_eq!(restored_hits.len(), 1);
+        assert_eq!(restored_hits[0].conversation_id, c2.id);
+    }
+
+    #[test]
+    fn conversation_title_fts5_respects_limit_deduplication_and_pinned_ordering() {
+        let db = Database::open_in_memory().unwrap();
+
+        let c_msg = db
+            .create_conversation(Some("پروژه ستاره یک".into()), None, None)
+            .unwrap();
+        let c_old_pinned = db
+            .create_conversation(Some("پروژه ستاره دو".into()), None, None)
+            .unwrap();
+        let c_mid = db
+            .create_conversation(Some("پروژه ستاره سه".into()), None, None)
+            .unwrap();
+        let c_newest = db
+            .create_conversation(Some("پروژه ستاره چهار".into()), None, None)
+            .unwrap();
+
+        // Set deterministic timestamps and pin the oldest title-only conversation
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "UPDATE conversations SET updated_at = '2025-01-01T00:00:01Z' WHERE id = ?1",
+                params![c_old_pinned.id],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE conversations SET updated_at = '2025-01-01T00:00:02Z' WHERE id = ?1",
+                params![c_mid.id],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE conversations SET updated_at = '2025-01-01T00:00:03Z' WHERE id = ?1",
+                params![c_newest.id],
+            )
+            .unwrap();
+        }
+        db.set_conversation_pinned(&c_old_pinned.id, true).unwrap();
+
+        // Add a matching message to `c_msg` so it appears in message hits and must be
+        // deduplicated from title hits while still filling up to `limit = 3`.
+        let msg = db
+            .insert_message(&c_msg.id, None, "user", "گزارش پروژه ستاره", None, 4, 0.0)
+            .unwrap();
+        assert_db_and_fts_integrity(&db);
+
+        let hits = db.search_messages("ستاره", 3).unwrap();
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].message_id, msg.id);
+        assert_eq!(hits[0].conversation_id, c_msg.id);
+
+        // Remaining 2 slots are filled by title hits ordered by `pinned DESC, updated_at DESC`
+        assert_eq!(hits[1].conversation_id, c_old_pinned.id);
+        assert_eq!(hits[1].role, "title");
+        assert!(hits[1].message_id.is_empty());
+
+        assert_eq!(hits[2].conversation_id, c_newest.id);
+        assert_eq!(hits[2].role, "title");
+        assert!(hits[2].message_id.is_empty());
+    }
+
+    #[test]
+    fn conversation_title_fts5_matches_non_initial_space_collapsed_bigrams_and_backup() {
+        let db = Database::open_in_memory().unwrap();
+        let c1 = db
+            .create_conversation(Some("راهنمای کتاب های فارسی".into()), None, None)
+            .unwrap();
+        let c2 = db
+            .create_conversation(Some("یادداشت می خواهم بنویسم".into()), None, None)
+            .unwrap();
+        let _c_ws = db
+            .create_conversation(Some("   ".into()), None, None)
+            .unwrap();
+        let _c_diacritic = db
+            .create_conversation(Some("\u{064E}".into()), None, None)
+            .unwrap();
+        db.verify_fts5_integrity().unwrap();
+
+        // Non-initial offset space-collapsed Persian queries must match via word bigrams
+        let hits_books = db.search_messages("کتابهای", 10).unwrap();
+        assert_eq!(hits_books.len(), 1);
+        assert_eq!(hits_books[0].conversation_id, c1.id);
+        assert_eq!(hits_books[0].role, "title");
+
+        let hits_want = db.search_messages("میخواهم", 10).unwrap();
+        assert_eq!(hits_want.len(), 1);
+        assert_eq!(hits_want[0].conversation_id, c2.id);
+        assert_eq!(hits_want[0].role, "title");
+
+        // SQLite hot backup (`VACUUM INTO`) must rebuild `conversations_fts` cleanly
+        let tmp = tempfile::tempdir().unwrap();
+        let backup_file = tmp.path().join("conv_fts_backup.db");
+        db.backup_to_file(&backup_file).unwrap();
+        let reopened = Database::open(&backup_file).unwrap();
+        reopened.verify_fts5_integrity().unwrap();
+        let backup_hits = reopened.search_messages("کتابهای", 10).unwrap();
+        assert_eq!(backup_hits.len(), 1);
+        assert_eq!(backup_hits[0].conversation_id, c1.id);
+        drop(reopened);
+
+        // Re-opening a DB containing whitespace-only / diacritic-only titles must not commit
+        // any write transaction (`PRAGMA data_version` on a sibling observer stays unchanged).
+        let observer = Connection::open(&backup_file).unwrap();
+        let dv_before: i64 = observer
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap();
+        let reopened2 = Database::open(&backup_file).unwrap();
+        reopened2.verify_fts5_integrity().unwrap();
+        let dv_after: i64 = observer
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            dv_before, dv_after,
+            "re-opening with whitespace/diacritic-only titles must not trigger a write transaction"
+        );
+    }
+
+    struct SqlTraceGuard<'a> {
+        db: &'a Database,
+        log_ptr: *mut Mutex<Vec<String>>,
+    }
+
+    impl<'a> SqlTraceGuard<'a> {
+        fn start(db: &'a Database) -> Self {
+            unsafe extern "C" fn trace_cb(
+                mask: std::ffi::c_uint,
+                ctx: *mut std::ffi::c_void,
+                _p: *mut std::ffi::c_void,
+                x: *mut std::ffi::c_void,
+            ) -> std::ffi::c_int {
+                if mask == rusqlite::ffi::SQLITE_TRACE_STMT as std::ffi::c_uint
+                    && !ctx.is_null()
+                    && !x.is_null()
+                {
+                    let log = &*(ctx as *const Mutex<Vec<String>>);
+                    if let Ok(sql) = std::ffi::CStr::from_ptr(x as *const std::ffi::c_char).to_str()
+                    {
+                        // SQLite prefixes internal virtual-table/trigger sub-statements with "--".
+                        if !sql.starts_with("--") {
+                            if let Ok(mut guard) = log.lock() {
+                                guard.push(sql.to_string());
+                            }
+                        }
+                    }
+                }
+                0
+            }
+
+            let log_ptr = Box::into_raw(Box::new(Mutex::new(Vec::<String>::new())));
+            {
+                let conn = db.lock_conn().unwrap();
+                unsafe {
+                    rusqlite::ffi::sqlite3_trace_v2(
+                        conn.handle(),
+                        rusqlite::ffi::SQLITE_TRACE_STMT as std::ffi::c_uint,
+                        Some(trace_cb),
+                        log_ptr as *mut std::ffi::c_void,
+                    );
+                }
+            }
+            Self { db, log_ptr }
+        }
+
+        fn finish(self) -> Vec<String> {
+            {
+                let conn = self.db.lock_conn().unwrap();
+                unsafe {
+                    rusqlite::ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut());
+                }
+            }
+            let boxed = unsafe { Box::from_raw(self.log_ptr) };
+            std::mem::forget(self);
+            boxed.into_inner().unwrap()
+        }
+    }
+
+    impl Drop for SqlTraceGuard<'_> {
+        fn drop(&mut self) {
+            if let Ok(conn) = self.db.lock_conn() {
+                unsafe {
+                    rusqlite::ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut());
+                }
+            }
+            unsafe {
+                let _ = Box::from_raw(self.log_ptr);
+            }
+        }
+    }
+
+    /// Reference implementation of the pre-optimization N+1 Mode B/C grounding logic
+    /// used strictly in tests to verify byte-identical prompt output and citations.
+    fn reference_baseline_grounding_with_budget(
+        db: &Database,
+        collection_id: &str,
+        user_query: &str,
+        recent_user_hint: Option<&str>,
+        token_budget: usize,
+    ) -> Result<Option<crate::knowledge::KnowledgeGroundingContext>, AppError> {
+        let Some(collection) = db.get_knowledge_collection(collection_id)? else {
+            return Ok(None);
+        };
+        let docs = db.list_knowledge_documents(collection_id)?;
+        if docs.is_empty() {
+            return Ok(None);
+        }
+
+        let token_budget = token_budget.max(256);
+        let est_full_tokens: usize = docs.iter().map(|d| (d.char_count / 2).max(16) + 24).sum();
+        assert!(
+            est_full_tokens > token_budget,
+            "reference helper is for Mode B/C verification"
+        );
+
+        let mut prompt_block = String::new();
+        prompt_block.push_str("\n\n<local_knowledge collection=\"");
+        prompt_block.push_str(&collection.name);
+        prompt_block.push_str("\">\n");
+        prompt_block.push_str(
+            "The user attached local offline documents to this conversation. Prioritize verified facts from these excerpts when answering, and cite sources naturally inline as `[filename · section]`. If the attached documents do not contain the requested fact, say so clearly instead of guessing.\n\n",
+        );
+        prompt_block.push_str("Attached files:\n");
+        for doc in docs.iter().take(40) {
+            prompt_block.push_str(&format!(
+                "- {} ({}, {} sections)\n",
+                doc.relative_path, doc.file_kind, doc.section_count
+            ));
+        }
+        if docs.len() > 40 {
+            prompt_block.push_str(&format!("- ...and {} more files\n", docs.len() - 40));
+        }
+        prompt_block.push('\n');
+
+        let mut used_tokens = crate::commands::chat::estimate_persian_tokens(&prompt_block);
+        let mut citations: Vec<KnowledgeCitation> = Vec::new();
+
+        let combined_query = if user_query.chars().count() < 24 {
+            match recent_user_hint {
+                Some(prev) if !prev.trim().is_empty() => format!("{user_query} {prev}"),
+                _ => user_query.to_string(),
+            }
+        } else {
+            user_query.to_string()
+        };
+
+        let hits = db.search_knowledge_sections(Some(collection_id), &combined_query, 12)?;
+        if !hits.is_empty() {
+            let mut included_section_ids: HashSet<String> = HashSet::new();
+            let mut seen_citation_keys: HashSet<String> = HashSet::new();
+
+            for hit in &hits {
+                if !included_section_ids.insert(hit.section_id.clone()) {
+                    continue;
+                }
+                let Some(sec_content) = db.get_knowledge_section_content(&hit.section_id)? else {
+                    continue;
+                };
+                let entry = format!(
+                    "### [{} · {}]\n{}\n\n",
+                    hit.relative_path, hit.heading, sec_content
+                );
+                let entry_tokens = crate::commands::chat::estimate_persian_tokens(&entry);
+                if used_tokens + entry_tokens > token_budget && !citations.is_empty() {
+                    break;
+                }
+                prompt_block.push_str(&entry);
+                used_tokens += entry_tokens;
+
+                let cite_key = format!("{}::{}", hit.document_id, hit.heading);
+                if seen_citation_keys.insert(cite_key) {
+                    citations.push(KnowledgeCitation {
+                        document_id: hit.document_id.clone(),
+                        file_name: hit.file_name.clone(),
+                        relative_path: hit.relative_path.clone(),
+                        heading: hit.heading.clone(),
+                        excerpt: crate::knowledge::truncate_excerpt(&sec_content, 160),
+                        mode: "bm25".to_string(),
+                    });
+                }
+
+                if citations.len() <= 3 && used_tokens + 450 < token_budget {
+                    if let Some((next_id, next_heading, next_content)) =
+                        db.get_adjacent_knowledge_section(&hit.document_id, hit.ordinal + 1)?
+                    {
+                        if included_section_ids.insert(next_id) {
+                            let neighbor_entry = format!(
+                                "### [{} · {} (continued)]\n{}\n\n",
+                                hit.relative_path, next_heading, next_content
+                            );
+                            let n_tok =
+                                crate::commands::chat::estimate_persian_tokens(&neighbor_entry);
+                            if used_tokens + n_tok <= token_budget {
+                                prompt_block.push_str(&neighbor_entry);
+                                used_tokens += n_tok;
+                            }
+                        }
+                    }
+                }
+            }
+
+            prompt_block.push_str("</local_knowledge>");
+            return Ok(Some(crate::knowledge::KnowledgeGroundingContext {
+                prompt_block,
+                citations,
+                mode: "bm25".to_string(),
+            }));
+        }
+
+        for doc in &docs {
+            let Some((_, heading, content)) = db.get_adjacent_knowledge_section(&doc.id, 0)? else {
+                continue;
+            };
+            let entry = format!("### [{} · {}]\n{}\n\n", doc.relative_path, heading, content);
+            let entry_tokens = crate::commands::chat::estimate_persian_tokens(&entry);
+            if used_tokens + entry_tokens > token_budget && !citations.is_empty() {
+                break;
+            }
+            prompt_block.push_str(&entry);
+            used_tokens += entry_tokens;
+            citations.push(KnowledgeCitation {
+                document_id: doc.id.clone(),
+                file_name: doc.file_name.clone(),
+                relative_path: doc.relative_path.clone(),
+                heading,
+                excerpt: crate::knowledge::truncate_excerpt(&content, 160),
+                mode: "outline".to_string(),
+            });
+        }
+
+        prompt_block.push_str("</local_knowledge>");
+        Ok(Some(crate::knowledge::KnowledgeGroundingContext {
+            prompt_block,
+            citations,
+            mode: "outline".to_string(),
+        }))
+    }
+
+    fn seed_synthetic_collection(
+        db: &Database,
+        col_id: &str,
+        doc_count: usize,
+        sections_per_doc: usize,
+    ) {
+        let now = Utc::now().to_rfc3339();
+        let conn = db.lock_conn().unwrap();
+        for d in 0..doc_count {
+            let doc_id = format!("{col_id}-doc-{d:03}");
+            let file_name = format!("doc_{d:03}.md");
+            let rel_path = format!("folder_{:02}/{file_name}", d % 10);
+            let mut total_chars = 0usize;
+            conn.execute(
+                "INSERT INTO knowledge_documents
+                 (id, collection_id, file_name, relative_path, source_path, file_kind,
+                  size_bytes, char_count, section_count, content_hash, modified_ms, indexed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'markdown', 2048, 4000, ?6, ?7, 0, ?8)",
+                params![
+                    doc_id,
+                    col_id,
+                    file_name,
+                    rel_path,
+                    rel_path,
+                    sections_per_doc as i64,
+                    format!("hash-{d}"),
+                    now
+                ],
+            )
+            .unwrap();
+
+            for s in 0..sections_per_doc {
+                let sec_id = format!("{doc_id}-sec-{s:02}");
+                // Give first two sections of doc 0 the same heading to exercise duplicate-heading
+                // citation deduplication; put the BM25 keyword in select sections.
+                let heading = if d == 0 && s < 2 {
+                    "Shared Architecture Heading".to_string()
+                } else {
+                    format!("Section {s} of doc {d:03}")
+                };
+                let keyword = if (d < 15 && s == 1) || (d == 0 && (s == 0 || s == 2)) {
+                    "quantum_lattice_benchmark_token"
+                } else {
+                    "general_background_narrative"
+                };
+                let content = format!(
+                    "Document {d:03} section {s} discusses {keyword} with offline SQLite storage and Persian متن نمونه برای آزمون سرعت بازیابی."
+                );
+                total_chars += content.chars().count();
+                let fn_norm = normalize_for_fts_index(&file_name);
+                let hd_norm = normalize_for_fts_index(&heading);
+                let ct_norm = normalize_for_fts_index(&content);
+                conn.execute(
+                    "INSERT INTO knowledge_sections
+                     (id, document_id, collection_id, ordinal, heading, content, char_count,
+                      file_name_norm, heading_norm, content_norm)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        sec_id,
+                        doc_id,
+                        col_id,
+                        s as i64,
+                        heading,
+                        content,
+                        content.chars().count() as i64,
+                        fn_norm,
+                        hd_norm,
+                        ct_norm
+                    ],
+                )
+                .unwrap();
+            }
+
+            conn.execute(
+                "UPDATE knowledge_documents SET char_count = ?1 WHERE id = ?2",
+                params![total_chars as i64, doc_id],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn grounding_query_plans_use_knowledge_indexes() {
+        let db = Database::open_in_memory().unwrap();
+        let col = db
+            .create_knowledge_collection("Plan Test", None, None)
+            .unwrap();
+        seed_synthetic_collection(&db, &col.id, 10, 4);
+
+        let conn = db.lock_conn().unwrap();
+        let explain = |sql: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+
+        let opening_plan = explain(
+            "SELECT d.id, d.file_name, d.relative_path, s.heading, s.content
+             FROM knowledge_documents d
+             INNER JOIN knowledge_sections s
+                 ON s.document_id = d.id AND s.ordinal = 0
+             WHERE d.collection_id = 'c1'
+             ORDER BY d.relative_path ASC",
+        );
+        assert!(
+            opening_plan
+                .iter()
+                .any(|p| p.contains("idx_knowledge_docs_collection")),
+            "expected idx_knowledge_docs_collection in list_opening_sections_for_collection plan, got: {opening_plan:?}"
+        );
+        assert!(
+            opening_plan
+                .iter()
+                .any(|p| p.contains("idx_knowledge_sections_doc")),
+            "expected idx_knowledge_sections_doc in list_opening_sections_for_collection plan, got: {opening_plan:?}"
+        );
+
+        let single_batch_plan = explain(
+            "SELECT document_id, ordinal, id, heading, content
+             FROM knowledge_sections
+             WHERE (document_id = 'd1' AND ordinal = 1)",
+        );
+        assert!(
+            single_batch_plan
+                .iter()
+                .any(|p| p.contains("idx_knowledge_sections_doc")),
+            "expected idx_knowledge_sections_doc in single-pair batch plan, got: {single_batch_plan:?}"
+        );
+
+        let multi_batch_plan = explain(
+            "SELECT document_id, ordinal, id, heading, content
+             FROM knowledge_sections
+             WHERE (document_id = 'd1' AND ordinal = 1)
+                OR (document_id = 'd2' AND ordinal = 2)
+                OR (document_id = 'd3' AND ordinal = 3)",
+        );
+        assert!(
+            multi_batch_plan
+                .iter()
+                .any(|p| p.contains("idx_knowledge_sections_doc")),
+            "expected idx_knowledge_sections_doc in multi-pair batch plan, got: {multi_batch_plan:?}"
+        );
+        assert!(
+            multi_batch_plan
+                .iter()
+                .all(|p| !p.contains("SCAN knowledge_sections")),
+            "unexpected full table scan in multi-pair batch plan: {multi_batch_plan:?}"
+        );
+    }
+
+    #[test]
+    fn grounding_modes_b_and_c_respect_query_count_bounds() {
+        let db = Database::open_in_memory().unwrap();
+        let col = db
+            .create_knowledge_collection("Query Count Collection", None, None)
+            .unwrap();
+        seed_synthetic_collection(&db, &col.id, 60, 4);
+
+        // Mode B with generous budget: 1 FTS5 query + 1 batched neighbor query = 2 section queries
+        let trace = SqlTraceGuard::start(&db);
+        let bm25_res = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db,
+            &col.id,
+            "quantum_lattice_benchmark_token",
+            None,
+            4096,
+        )
+        .unwrap()
+        .expect("bm25 grounding expected");
+        let bm25_sqls = trace.finish();
+        assert_eq!(bm25_res.mode, "bm25");
+        let bm25_section_queries = bm25_sqls
+            .iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+        assert_eq!(
+            bm25_section_queries, 2,
+            "Mode B with neighbor expansion must run exactly 2 section queries, got {bm25_section_queries}: {bm25_sqls:?}"
+        );
+
+        // Mode B with tight token budget where used_tokens + first_entry + 450 >= token_budget:
+        // skips batched neighbor query completely -> 1 section query
+        let trace_tight = SqlTraceGuard::start(&db);
+        let bm25_tight = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db,
+            &col.id,
+            "quantum_lattice_benchmark_token",
+            None,
+            512,
+        )
+        .unwrap()
+        .expect("tight bm25 grounding expected");
+        let tight_sqls = trace_tight.finish();
+        assert_eq!(bm25_tight.mode, "bm25");
+        let tight_section_queries = tight_sqls
+            .iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+        assert_eq!(
+            tight_section_queries, 1,
+            "Mode B with tight budget must skip neighbor query (1 section query), got {tight_section_queries}: {tight_sqls:?}"
+        );
+
+        // Mode C with punctuation-only query (no FTS5 terms): 1 opening-section query for 60 docs
+        let trace_outline_empty = SqlTraceGuard::start(&db);
+        let outline_empty = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db, &col.id, "???", None, 4096,
+        )
+        .unwrap()
+        .expect("outline grounding expected");
+        let outline_empty_sqls = trace_outline_empty.finish();
+        assert_eq!(outline_empty.mode, "outline");
+        let outline_empty_section_queries = outline_empty_sqls
+            .iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+        assert_eq!(
+            outline_empty_section_queries, 1,
+            "Mode C must execute 1 section query regardless of document count, got {outline_empty_section_queries}: {outline_empty_sqls:?}"
+        );
+
+        // Mode C after a 0-hit FTS5 search: 1 FTS5 query + 1 opening-section query (still O(1))
+        let trace_outline_miss = SqlTraceGuard::start(&db);
+        let outline_miss = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db,
+            &col.id,
+            "xyzzy_nonexistent_token_999",
+            None,
+            4096,
+        )
+        .unwrap()
+        .expect("outline fallback expected");
+        let outline_miss_sqls = trace_outline_miss.finish();
+        assert_eq!(outline_miss.mode, "outline");
+        let opening_queries = outline_miss_sqls
+            .iter()
+            .filter(|s| s.contains("s.ordinal = 0"))
+            .count();
+        assert_eq!(
+            opening_queries, 1,
+            "Mode C opening-section fetch must execute exactly 1 query for 60 documents"
+        );
+    }
+
+    #[test]
+    fn grounding_batched_matches_baseline_byte_for_byte() {
+        let db = Database::open_in_memory().unwrap();
+        let col = db
+            .create_knowledge_collection("Equivalence Collection", None, None)
+            .unwrap();
+        seed_synthetic_collection(&db, &col.id, 25, 3);
+
+        // Delete ordinal 0 from one doc and ordinal 2 (a neighbor) from another to test missing rows
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "DELETE FROM knowledge_sections WHERE document_id = ?1 AND ordinal = 0",
+                params![format!("{}-doc-003", col.id)],
+            )
+            .unwrap();
+            conn.execute(
+                "DELETE FROM knowledge_sections WHERE document_id = ?1 AND ordinal = 2",
+                params![format!("{}-doc-001", col.id)],
+            )
+            .unwrap();
+        }
+
+        // Also seed a distinct ephemeral collection to cover dual-source chat turns
+        let conv = db
+            .create_conversation(Some("Dual source".into()), None, None)
+            .unwrap();
+        let eph = db
+            .get_or_create_ephemeral_collection(Some(&conv.id), None)
+            .unwrap();
+        seed_synthetic_collection(&db, &eph.id, 15, 3);
+
+        let assert_equivalent = |cid: &str, query: &str, hint: Option<&str>, budget: usize| {
+            let expected = reference_baseline_grounding_with_budget(&db, cid, query, hint, budget)
+                .unwrap()
+                .expect("baseline expected");
+            let actual = crate::knowledge::build_knowledge_grounding_with_budget(
+                &db, cid, query, hint, budget,
+            )
+            .unwrap()
+            .expect("actual expected");
+
+            assert_eq!(actual.mode, expected.mode, "mode mismatch for {query}");
+            assert_eq!(
+                actual.prompt_block, expected.prompt_block,
+                "prompt_block mismatch for {query} (budget={budget})"
+            );
+            assert_eq!(
+                serde_json::to_value(&actual.citations).unwrap(),
+                serde_json::to_value(&expected.citations).unwrap(),
+                "citations mismatch for {query} (budget={budget})"
+            );
+        };
+
+        // Mode B: duplicate headings + neighbor-is-next-hit + missing neighbor
+        assert_equivalent(&col.id, "quantum_lattice_benchmark_token", None, 4096);
+        // Mode B: tight token budget
+        assert_equivalent(&col.id, "quantum_lattice_benchmark_token", None, 512);
+        assert_equivalent(&col.id, "quantum_lattice_benchmark_token", None, 900);
+        // Mode C: outline fallback with a document missing ordinal 0
+        assert_equivalent(&col.id, "xyzzy_nonexistent_token_999", None, 4096);
+        assert_equivalent(&col.id, "xyzzy_nonexistent_token_999", None, 600);
+        // Dual-source ephemeral collection with split budget
+        assert_equivalent(&eph.id, "quantum_lattice_benchmark_token", None, 2048);
+        assert_equivalent(&eph.id, "xyzzy_nonexistent_token_999", None, 2048);
+    }
+
+    #[test]
+    #[ignore = "reproducible 200-doc / 2,000-section latency benchmark; run with --release -- --ignored --nocapture"]
+    fn grounding_benchmark_200_docs_2000_sections() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("bench.db")).unwrap();
+        let col = db
+            .create_knowledge_collection("Benchmark 200x10", None, None)
+            .unwrap();
+
+        // Seed 200 documents x 10 sections = 2,000 sections (~350 chars/section -> est_full_tokens > 300k)
+        {
+            let now = Utc::now().to_rfc3339();
+            let mut conn = db.lock_conn().unwrap();
+            let tx = conn.transaction().unwrap();
+            for d in 0..200usize {
+                let doc_id = format!("bench-doc-{d:03}");
+                let file_name = format!("doc_{d:03}.md");
+                let rel_path = format!("dir_{:02}/{file_name}", d % 10);
+                let mut total_chars = 0usize;
+                tx.execute(
+                    "INSERT INTO knowledge_documents
+                     (id, collection_id, file_name, relative_path, source_path, file_kind,
+                      size_bytes, char_count, section_count, content_hash, modified_ms, indexed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'markdown', 4096, 4000, 10, ?6, 0, ?7)",
+                    params![
+                        doc_id,
+                        col.id,
+                        file_name,
+                        rel_path,
+                        rel_path,
+                        format!("h-{d}"),
+                        now
+                    ],
+                )
+                .unwrap();
+                for s in 0..10usize {
+                    let sec_id = format!("{doc_id}-sec-{s:02}");
+                    let heading = format!("Section {s} of doc {d:03}");
+                    let keyword = if d < 20 && s == 2 {
+                        "quantum_lattice_benchmark_token"
+                    } else {
+                        "standard_offline_document_body"
+                    };
+                    let content = format!(
+                        "Doc {d:03} section {s} covers {keyword}. {}",
+                        "این متن نمونه برای اندازه‌گیری عملکرد جستجوی محلی بدون امبدینگ در پایگاه داده است. "
+                            .repeat(4)
+                    );
+                    total_chars += content.chars().count();
+                    let fn_norm = normalize_for_fts_index(&file_name);
+                    let hd_norm = normalize_for_fts_index(&heading);
+                    let ct_norm = normalize_for_fts_index(&content);
+                    tx.execute(
+                        "INSERT INTO knowledge_sections
+                         (id, document_id, collection_id, ordinal, heading, content, char_count,
+                          file_name_norm, heading_norm, content_norm)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        params![
+                            sec_id,
+                            doc_id,
+                            col.id,
+                            s as i64,
+                            heading,
+                            content,
+                            content.chars().count() as i64,
+                            fn_norm,
+                            hd_norm,
+                            ct_norm
+                        ],
+                    )
+                    .unwrap();
+                }
+                tx.execute(
+                    "UPDATE knowledge_documents SET char_count = ?1 WHERE id = ?2",
+                    params![total_chars as i64, doc_id],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        // Verify query counts first
+        let trace_b_base = SqlTraceGuard::start(&db);
+        let b_base = reference_baseline_grounding_with_budget(
+            &db,
+            &col.id,
+            "quantum_lattice_benchmark_token",
+            None,
+            8192,
+        )
+        .unwrap()
+        .unwrap();
+        let b_base_queries = trace_b_base
+            .finish()
+            .into_iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+
+        let trace_b_opt = SqlTraceGuard::start(&db);
+        let b_opt = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db,
+            &col.id,
+            "quantum_lattice_benchmark_token",
+            None,
+            8192,
+        )
+        .unwrap()
+        .unwrap();
+        let b_opt_queries = trace_b_opt
+            .finish()
+            .into_iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+        assert_eq!(b_base.prompt_block, b_opt.prompt_block);
+        assert_eq!(b_base_queries, 16);
+        assert_eq!(b_opt_queries, 2);
+
+        let trace_c_base = SqlTraceGuard::start(&db);
+        let c_base = reference_baseline_grounding_with_budget(&db, &col.id, "???", None, 100_000)
+            .unwrap()
+            .unwrap();
+        let c_base_queries = trace_c_base
+            .finish()
+            .into_iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+
+        let trace_c_opt = SqlTraceGuard::start(&db);
+        let c_opt = crate::knowledge::build_knowledge_grounding_with_budget(
+            &db, &col.id, "???", None, 100_000,
+        )
+        .unwrap()
+        .unwrap();
+        let c_opt_queries = trace_c_opt
+            .finish()
+            .into_iter()
+            .filter(|s| s.contains("knowledge_sections"))
+            .count();
+        assert_eq!(c_base.prompt_block, c_opt.prompt_block);
+        assert_eq!(c_base_queries, 200);
+        assert_eq!(c_opt_queries, 1);
+
+        // Warmup + timed iterations
+        const ITERS: u32 = 100;
+        for _ in 0..10 {
+            let _ = reference_baseline_grounding_with_budget(
+                &db,
+                &col.id,
+                "quantum_lattice_benchmark_token",
+                None,
+                8192,
+            )
+            .unwrap();
+            let _ = crate::knowledge::build_knowledge_grounding_with_budget(
+                &db,
+                &col.id,
+                "quantum_lattice_benchmark_token",
+                None,
+                8192,
+            )
+            .unwrap();
+        }
+
+        let t0 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let _ = reference_baseline_grounding_with_budget(
+                &db,
+                &col.id,
+                "quantum_lattice_benchmark_token",
+                None,
+                8192,
+            )
+            .unwrap();
+        }
+        let b_base_ms = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let t1 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let _ = crate::knowledge::build_knowledge_grounding_with_budget(
+                &db,
+                &col.id,
+                "quantum_lattice_benchmark_token",
+                None,
+                8192,
+            )
+            .unwrap();
+        }
+        let b_opt_ms = t1.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let t2 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let _ = reference_baseline_grounding_with_budget(&db, &col.id, "???", None, 100_000)
+                .unwrap();
+        }
+        let c_base_ms = t2.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let t3 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let _ = crate::knowledge::build_knowledge_grounding_with_budget(
+                &db, &col.id, "???", None, 100_000,
+            )
+            .unwrap();
+        }
+        let c_opt_ms = t3.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let b_speedup = b_base_ms / b_opt_ms;
+        let c_speedup = c_base_ms / c_opt_ms;
+
+        // Also time the SQLite section-retrieval layer directly (excluding doc-list & Rust prompt formatting)
+        let docs = db.list_knowledge_documents(&col.id).unwrap();
+        let t_db_b0 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let hits = db
+                .search_knowledge_sections(Some(&col.id), "quantum_lattice_benchmark_token", 12)
+                .unwrap();
+            for (i, h) in hits.iter().enumerate() {
+                let _ = db.get_knowledge_section_content(&h.section_id).unwrap();
+                if i < 3 {
+                    let _ = db
+                        .get_adjacent_knowledge_section(&h.document_id, h.ordinal + 1)
+                        .unwrap();
+                }
+            }
+        }
+        let db_b_base_ms = t_db_b0.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let t_db_b1 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let hits = db
+                .search_knowledge_sections_for_grounding(
+                    &col.id,
+                    "quantum_lattice_benchmark_token",
+                    12,
+                )
+                .unwrap();
+            let keys: Vec<(&str, usize)> = hits
+                .iter()
+                .map(|h| (h.document_id.as_str(), h.ordinal + 1))
+                .collect();
+            let _ = db.get_adjacent_knowledge_sections_batch(&keys).unwrap();
+        }
+        let db_b_opt_ms = t_db_b1.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let t_db_c0 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            for doc in &docs {
+                let _ = db.get_adjacent_knowledge_section(&doc.id, 0).unwrap();
+            }
+        }
+        let db_c_base_ms = t_db_c0.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        let t_db_c1 = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let _ = db.list_opening_sections_for_collection(&col.id).unwrap();
+        }
+        let db_c_opt_ms = t_db_c1.elapsed().as_secs_f64() * 1000.0 / f64::from(ITERS);
+
+        println!(
+            "Mode B end-to-end (200 docs, 2000 sections): {b_base_queries} -> {b_opt_queries} queries | {b_base_ms:.3}ms -> {b_opt_ms:.3}ms ({b_speedup:.2}x speedup)"
+        );
+        println!(
+            "Mode B SQLite fetch (200 docs, 2000 sections): {b_base_queries} -> {b_opt_queries} queries | {db_b_base_ms:.3}ms -> {db_b_opt_ms:.3}ms ({:.2}x speedup)",
+            db_b_base_ms / db_b_opt_ms
+        );
+        println!(
+            "Mode C end-to-end (200 docs, 2000 sections): {c_base_queries} -> {c_opt_queries} queries | {c_base_ms:.3}ms -> {c_opt_ms:.3}ms ({c_speedup:.2}x speedup)"
+        );
+        println!(
+            "Mode C SQLite fetch (200 docs, 2000 sections): {c_base_queries} -> {c_opt_queries} queries | {db_c_base_ms:.3}ms -> {db_c_opt_ms:.3}ms ({:.2}x speedup)",
+            db_c_base_ms / db_c_opt_ms
         );
     }
 }

@@ -664,7 +664,7 @@ fi
 
 chmod +x "${DEST_DIR}/llama-server" "${DEST_DIR}/piper"
 
-if [[ "${SKIP_WHISPER_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
+if [[ "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
   if [[ "${WHISPER_OVERRIDDEN}" == "true" ]]; then
     WHISPER_URL="https://github.com/ggml-org/whisper.cpp/archive/refs/tags/${WHISPER_RELEASE}.tar.gz"
     WHISPER_EXPECTED_SHA="${WHISPER_SHA256}"
@@ -676,9 +676,20 @@ if [[ "${SKIP_WHISPER_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
     WHISPER_UNVERIFIED="false"
   fi
 
-  echo "==> Building standalone macOS arm64 whisper-cli from ggml-org/whisper.cpp (${WHISPER_RELEASE})..."
+  WHISPER_CMAKE_ARCH="arm64"
+  WHISPER_METAL_FLAGS=(
+    -DGGML_METAL=ON
+    -DGGML_METAL_EMBED_LIBRARY=ON
+    -DGGML_METAL_MACOSX_VERSION_MIN=13.3
+  )
+  if [[ "${ARCH}" == "x64" ]]; then
+    WHISPER_CMAKE_ARCH="x86_64"
+    WHISPER_METAL_FLAGS=(-DGGML_METAL=OFF)
+  fi
+
+  echo "==> Building standalone macOS ${ARCH} whisper-server & whisper-cli from ggml-org/whisper.cpp (${WHISPER_RELEASE})..."
   if ! command -v cmake >/dev/null 2>&1; then
-    echo "Error: cmake is required to build native macOS arm64 whisper-cli. Install with 'brew install cmake'." >&2
+    echo "Error: cmake is required to build native macOS ${ARCH} whisper binaries. Install with 'brew install cmake'." >&2
     exit 1
   fi
 
@@ -706,13 +717,13 @@ if [[ "${SKIP_WHISPER_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
   cmake -S "${WHISPER_SRC_DIR}" -B "${WHISPER_BUILD}" \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_ARCHITECTURES="${WHISPER_CMAKE_ARCH}" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
     -DBUILD_SHARED_LIBS=OFF \
     -DWHISPER_BUILD_IS_DEV=OFF \
     -DWHISPER_BUILD_EXAMPLES=ON \
     -DWHISPER_BUILD_TESTS=OFF \
-    -DWHISPER_BUILD_SERVER=OFF \
+    -DWHISPER_BUILD_SERVER=ON \
     -DWHISPER_SDL2=OFF \
     -DWHISPER_CURL=OFF \
     -DWHISPER_USE_SYSTEM_GGML=OFF \
@@ -720,10 +731,8 @@ if [[ "${SKIP_WHISPER_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
     -DGGML_NATIVE=OFF \
     -DGGML_OPENMP=OFF \
     -DGGML_CCACHE=OFF \
-    -DGGML_METAL=ON \
-    -DGGML_METAL_EMBED_LIBRARY=ON \
-    -DGGML_METAL_MACOSX_VERSION_MIN=13.3
-  cmake --build "${WHISPER_BUILD}" --config Release --target whisper-cli --parallel "${NCPU}"
+    "${WHISPER_METAL_FLAGS[@]}"
+  cmake --build "${WHISPER_BUILD}" --config Release --target whisper-cli whisper-server --parallel "${NCPU}"
 
   WHISPER_BIN_SRC="${WHISPER_BUILD}/bin/whisper-cli"
   if [[ ! -f "${WHISPER_BIN_SRC}" ]]; then
@@ -734,11 +743,21 @@ if [[ "${SKIP_WHISPER_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
     exit 1
   fi
 
+  WHISPER_SERVER_SRC="${WHISPER_BUILD}/bin/whisper-server"
+  if [[ ! -f "${WHISPER_SERVER_SRC}" ]]; then
+    WHISPER_SERVER_SRC="$(find "${WHISPER_BUILD}" -type f -name 'whisper-server' | head -n 1 || true)"
+  fi
+  if [[ -z "${WHISPER_SERVER_SRC}" || ! -f "${WHISPER_SERVER_SRC}" ]]; then
+    echo "Error: built whisper-server binary not found in ${WHISPER_BUILD}" >&2
+    exit 1
+  fi
+
   WHISPER_DEST_DIR="${DEST_DIR}/whisper"
   mkdir -p "${WHISPER_DEST_DIR}"
-  echo "==> Installing standalone whisper-cli (arm64) into isolated bin/whisper/..."
+  echo "==> Installing standalone whisper-server & whisper-cli (${ARCH}) into isolated bin/whisper/..."
   cp -f "${WHISPER_BIN_SRC}" "${WHISPER_DEST_DIR}/whisper-cli"
-  chmod +x "${WHISPER_DEST_DIR}/whisper-cli"
+  cp -f "${WHISPER_SERVER_SRC}" "${WHISPER_DEST_DIR}/whisper-server"
+  chmod +x "${WHISPER_DEST_DIR}/whisper-cli" "${WHISPER_DEST_DIR}/whisper-server"
   rm -rf "${WHISPER_BUILD}" "${WHISPER_EXTRACT}" "${WHISPER_TAR}"
 fi
 
@@ -832,7 +851,7 @@ if [[ "${SKIP_IMAGE_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
     -DSD_WEBP=OFF \
     -DSD_WEBM=OFF \
     -DSD_SERVER_BUILD_FRONTEND=OFF
-  cmake --build "${SD_BUILD}" --config Release --target sd-cli --parallel "${NCPU}"
+  cmake --build "${SD_BUILD}" --config Release --target sd-cli sd-server --parallel "${NCPU}"
 
   SD_BIN_SRC="${SD_BUILD}/bin/sd-cli"
   if [[ ! -f "${SD_BIN_SRC}" ]]; then
@@ -843,11 +862,21 @@ if [[ "${SKIP_IMAGE_ENGINE}" != "true" && "${ARCH}" == "arm64" ]]; then
     exit 1
   fi
 
+  SD_SERVER_SRC="${SD_BUILD}/bin/sd-server"
+  if [[ ! -f "${SD_SERVER_SRC}" ]]; then
+    SD_SERVER_SRC="$(find "${SD_BUILD}" -type f -name 'sd-server' | head -n 1 || true)"
+  fi
+  if [[ -z "${SD_SERVER_SRC}" || ! -f "${SD_SERVER_SRC}" ]]; then
+    echo "Error: built sd-server binary not found in ${SD_BUILD}" >&2
+    exit 1
+  fi
+
   SD_DEST_DIR="${DEST_DIR}/sd"
   mkdir -p "${SD_DEST_DIR}"
-  echo "==> Installing standalone static sd-cli (arm64 Metal) into isolated bin/sd/..."
+  echo "==> Installing standalone static sd-server & sd-cli (arm64 Metal) into isolated bin/sd/..."
   cp -f "${SD_BIN_SRC}" "${SD_DEST_DIR}/sd-cli"
-  chmod +x "${SD_DEST_DIR}/sd-cli"
+  cp -f "${SD_SERVER_SRC}" "${SD_DEST_DIR}/sd-server"
+  chmod +x "${SD_DEST_DIR}/sd-cli" "${SD_DEST_DIR}/sd-server"
   rm -rf "${SD_BUILD}" "${SD_EXTRACT}" "${SD_GGML_EXTRACT}" "${SD_TAR}" "${SD_GGML_TAR}"
 fi
 
@@ -864,11 +893,13 @@ if [[ ! -d "${DEST_DIR}/espeak-ng-data" ]] || [[ -z "$(ls -A "${DEST_DIR}/espeak
 fi
 compgen -G "${DEST_DIR}/libllama*.dylib" >/dev/null || MISSING+=("libllama*.dylib")
 compgen -G "${DEST_DIR}/libonnxruntime*.dylib" >/dev/null || MISSING+=("libonnxruntime*.dylib")
-if [[ "${ARCH}" == "arm64" && "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
+if [[ "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
   [[ -x "${DEST_DIR}/whisper/whisper-cli" ]] || MISSING+=("whisper/whisper-cli")
+  [[ -x "${DEST_DIR}/whisper/whisper-server" ]] || MISSING+=("whisper/whisper-server")
 fi
 if [[ "${ARCH}" == "arm64" && "${SKIP_IMAGE_ENGINE}" != "true" ]]; then
   [[ -x "${DEST_DIR}/sd/sd-cli" ]] || MISSING+=("sd/sd-cli")
+  [[ -x "${DEST_DIR}/sd/sd-server" ]] || MISSING+=("sd/sd-server")
 fi
 
 if [[ ${#MISSING[@]} -gt 0 ]]; then
@@ -887,11 +918,11 @@ EXPECTED_MACHO="arm64"
 [[ "${ARCH}" == "x64" ]] && EXPECTED_MACHO="x86_64"
 if command -v lipo >/dev/null 2>&1; then
   VERIFY_BINS=("${DEST_DIR}/llama-server" "${DEST_DIR}/piper")
-  if [[ "${ARCH}" == "arm64" && "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
-    VERIFY_BINS+=("${DEST_DIR}/whisper/whisper-cli")
+  if [[ "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
+    VERIFY_BINS+=("${DEST_DIR}/whisper/whisper-cli" "${DEST_DIR}/whisper/whisper-server")
   fi
   if [[ "${ARCH}" == "arm64" && "${SKIP_IMAGE_ENGINE}" != "true" ]]; then
-    VERIFY_BINS+=("${DEST_DIR}/sd/sd-cli")
+    VERIFY_BINS+=("${DEST_DIR}/sd/sd-cli" "${DEST_DIR}/sd/sd-server")
   fi
   for bin_tool in "${VERIFY_BINS[@]}"; do
     if is_macho_file "${bin_tool}"; then
@@ -915,13 +946,17 @@ if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "${EXPECTED_MACHO}" ]]; then
     verify_macho_deps_allowlist "${dylib_file}" "true"
   done < <(find "${DEST_DIR}" -type f -name '*.dylib' -print0)
 
-  if [[ "${ARCH}" == "arm64" && "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
+  if [[ "${SKIP_WHISPER_ENGINE}" != "true" ]]; then
     env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "${DEST_DIR}/whisper/whisper-cli" --help >/dev/null 2>&1
     verify_macho_deps_allowlist "${DEST_DIR}/whisper/whisper-cli" "false"
+    env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "${DEST_DIR}/whisper/whisper-server" --help >/dev/null 2>&1
+    verify_macho_deps_allowlist "${DEST_DIR}/whisper/whisper-server" "false"
   fi
   if [[ "${ARCH}" == "arm64" && "${SKIP_IMAGE_ENGINE}" != "true" ]]; then
     env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "${DEST_DIR}/sd/sd-cli" --help >/dev/null 2>&1
     verify_macho_deps_allowlist "${DEST_DIR}/sd/sd-cli" "false"
+    env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "${DEST_DIR}/sd/sd-server" --help >/dev/null 2>&1
+    verify_macho_deps_allowlist "${DEST_DIR}/sd/sd-server" "false"
   fi
 fi
 

@@ -1,4 +1,10 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tauri-apps/api/core')>();
+  return { ...actual, isTauri: vi.fn(() => false) };
+});
 
 import { SentenceAudioQueue } from '@/lib/audioQueue';
 import * as tauriMod from '@/lib/tauri';
@@ -353,10 +359,9 @@ describe('Upgraded chatStore productivity & hardening features', () => {
 
   afterEach(() => {
     flushDraftPersistence();
-    const win = window as unknown as Record<string, unknown>;
-    delete win.__TAURI_INTERNALS__;
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.mocked(isTauri).mockReturnValue(false);
   });
 
   it('debounces draft persistence by 300ms and flushes cleanly to localStorage', () => {
@@ -578,8 +583,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
   });
 
   it('preserves partial text on stream error, populates errorByConv, handles contextTrimmed, and cleans empty failed shells', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const conv = makeConv({ id: 'c-err' });
     const userMsg = makeMsg({ id: 'u-1', conversationId: 'c-err', role: 'user', content: 'سوال' });
@@ -689,8 +693,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
   });
 
   it('unlocks stale streams when cancelGeneration returns false and guards fetchSeq + inactive-branch search hits', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const conv = makeConv({ id: 'c-race' });
     const msgActive = makeMsg({ id: 'm-active', conversationId: 'c-race', content: 'شاخه فعال' });
@@ -762,8 +765,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
   });
 
   it('caps messagesByConv with LRU eviction while preserving active and streaming conversations', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     vi.spyOn(tauriMod.api, 'getConversationMessages').mockImplementation(async (cid) => [
       makeMsg({ id: `m-${cid}`, conversationId: cid }),
@@ -787,8 +789,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
 
   it('ignores out-of-order slow Tauri FTS5 search responses via sequence counter', async () => {
     vi.useFakeTimers();
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     let resolveSlow!: (hits: SearchHit[]) => void;
     let resolveFast!: (hits: SearchHit[]) => void;
@@ -845,8 +846,7 @@ describe('Upgraded chatStore productivity & hardening features', () => {
   });
 
   it('forwards identical shared stream options across sendMessage, regenerateReply, and editAndResendUserMessage', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const prevSettings = useSettingsStore.getState();
     const prevModel = useModelStore.getState();
@@ -1071,8 +1071,6 @@ describe('Upgraded chatStore productivity & hardening features', () => {
 
 describe('Upgraded modelStore & ttsStore hardening', () => {
   afterEach(() => {
-    const win = window as unknown as Record<string, unknown>;
-    delete win.__TAURI_INTERNALS__;
     useModelStore.setState({
       profiles: [],
       sidecar: null,
@@ -1081,12 +1079,14 @@ describe('Upgraded modelStore & ttsStore hardening', () => {
       partialDownloads: [],
       oomAlert: null,
     });
+    const win = window as unknown as Record<string, unknown>;
+    delete win.__TAURI_INTERNALS__;
     vi.restoreAllMocks();
+    vi.mocked(isTauri).mockReturnValue(false);
   });
 
   it('auto-loads saved model with noMmap/gpuDeviceIndex, steps down OOM without hardcoded 16/4096, and refreshes sidecar on loaded-profile delete', async () => {
-    const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const profile = makeProfile();
     const readySidecar = makeSidecar();
@@ -1132,6 +1132,8 @@ describe('Upgraded modelStore & ttsStore hardening', () => {
       null,
       'cuda',
       'C:\\custom\\llama-server.exe',
+      false,
+      null,
     );
 
     // Deleting the currently loaded profile refreshes sidecar status
@@ -1144,12 +1146,63 @@ describe('Upgraded modelStore & ttsStore hardening', () => {
     expect(useModelStore.getState().sidecar?.running).toBe(false);
   });
 
-  it('cancels active TTS voice download via cancelDownload(tts-<voiceId>)', async () => {
+  it('forwards preferredGpuIndex and noMmap from recoverFromOom through api.recoverFromVramOom to recover_from_vram_oom', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    const profile = makeProfile();
+    const readySidecar = makeSidecar({ backend: 'vulkan' });
+    const invokeSpy = vi.fn().mockImplementation(async (cmd: string) => {
+      if (cmd === 'recover_from_vram_oom') return readySidecar;
+      if (cmd === 'list_model_profiles') return [profile];
+      return undefined;
+    });
     const win = window as unknown as Record<string, unknown>;
-    win.__TAURI_INTERNALS__ = {};
+    win.__TAURI_INTERNALS__ = { invoke: invokeSpy };
+
+    useSettingsStore.setState({
+      backendPreference: 'vulkan',
+      llamaBinaryOverride: '/opt/llama-server',
+      noMmap: true,
+      preferredGpuIndex: 1,
+    });
+    useModelStore.setState({ profiles: [profile], sidecar: null });
+    useModelStore.getState().reportOomError('prof-qwen', {
+      code: 'VRAM_OOM',
+      message: 'oom',
+      messageFa: 'کمبود VRAM',
+      recoverable: true,
+    });
+
+    await useModelStore.getState().recoverFromOom();
+    expect(invokeSpy).toHaveBeenCalledWith(
+      'recover_from_vram_oom',
+      {
+        profileId: 'prof-qwen',
+        overrideNgl: null,
+        overrideCtx: null,
+        backendOverride: 'vulkan',
+        binaryOverride: '/opt/llama-server',
+        noMmap: true,
+        gpuDeviceIndex: 1,
+      },
+      undefined,
+    );
+  });
+
+  it('cancels active TTS voice download via cancelDownload(tts-<voiceId>)', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const cancelSpy = vi.spyOn(tauriMod.api, 'cancelDownload').mockResolvedValue(true);
     await useTtsStore.getState().cancelVoiceDownload('fa_IR-mana-medium');
     expect(cancelSpy).toHaveBeenCalledWith('tts-fa_IR-mana-medium');
+  });
+
+  it('delegates isTauriRuntime() directly to @tauri-apps/api/core isTauri()', () => {
+    vi.mocked(isTauri).mockClear();
+    vi.mocked(isTauri).mockReturnValue(false);
+    expect(tauriMod.isTauriRuntime()).toBe(false);
+
+    vi.mocked(isTauri).mockReturnValue(true);
+    expect(tauriMod.isTauriRuntime()).toBe(true);
+    expect(isTauri).toHaveBeenCalledTimes(2);
   });
 });

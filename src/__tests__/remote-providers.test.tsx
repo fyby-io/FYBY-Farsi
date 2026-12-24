@@ -1,6 +1,12 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tauri-apps/api/core')>();
+  return { ...actual, isTauri: vi.fn(() => false) };
+});
 
 import { SettingsModal } from '@/components/settings/SettingsModal';
 import { api } from '@/lib/tauri';
@@ -62,8 +68,9 @@ describe('Named multi-provider profile registry', () => {
       root.unmount();
     });
     host.remove();
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.mocked(isTauri).mockReturnValue(false);
     localStorage.clear();
   });
 
@@ -251,7 +258,7 @@ describe('Named multi-provider profile registry', () => {
   });
 
   it('hydrates saved profiles and activeRemoteProviderId from SQLite in Tauri runtime and renders Persian labels', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     const dbProfiles: RemoteProviderProfile[] = [
       {
         id: 'remote-openai',
@@ -507,7 +514,7 @@ describe('Named multi-provider profile registry', () => {
       defaultModel: req.defaultModel ?? '',
       format: req.format,
     }));
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const validImport = useSettingsStore.getState().importSettingsJson(
       JSON.stringify({
@@ -567,7 +574,7 @@ describe('Named multi-provider profile registry', () => {
   });
 
   it('preserves cached remoteProviders and localStorage on transient api.listRemoteProviders() hydration failure', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     const cachedProfile: RemoteProviderProfile = {
       id: 'remote-openai',
       presetId: 'openai',
@@ -628,5 +635,457 @@ describe('Named multi-provider profile registry', () => {
     expect(useSettingsStore.getState().remoteProviders[0].id).toBe('remote-openai');
     expect(useSettingsStore.getState().activeRemoteProviderId).toBe('remote-openai');
     expect(JSON.parse(localStorage.getItem('fyby:remoteProviders') ?? '[]')).toHaveLength(1);
+  });
+
+  function typeIntoInput(input: HTMLInputElement, fullText: string) {
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    expect(valueSetter).toBeDefined();
+    input.focus();
+    for (let i = 1; i <= fullText.length; i += 1) {
+      const next = fullText.slice(0, i);
+      act(() => {
+        valueSetter?.call(input, next);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+  }
+
+  function blurInput(input: HTMLInputElement) {
+    act(() => {
+      input.blur();
+    });
+  }
+
+  it('debounces 135-character profile typing across 4 fields to 4 SQLite writes, 0 redundant activeRemoteProviderId writes, and 8 localStorage writes', async () => {
+    vi.useFakeTimers();
+    vi.mocked(isTauri).mockReturnValue(true);
+
+    const saveRemoteSpy = vi.spyOn(api, 'saveRemoteProvider').mockImplementation(async (req) => ({
+      id: req.id ?? 'remote-openai',
+      label: req.label,
+      presetId: req.presetId ?? null,
+      baseUrl: req.baseUrl,
+      apiKey: req.apiKey ?? null,
+      defaultModel: req.defaultModel ?? '',
+      format: req.format,
+    }));
+    const setSettingSpy = vi.spyOn(api, 'setSetting').mockResolvedValue(undefined);
+
+    await useSettingsStore.getState().saveRemoteProviderProfile({
+      id: 'remote-openai',
+      presetId: 'openai',
+      label: '',
+      baseUrl: '',
+      apiKey: null,
+      defaultModel: '',
+      format: 'open_ai_compatible',
+    });
+
+    act(() => {
+      root.render(createElement(SettingsModal));
+    });
+
+    // Reset spies after initial profile setup so we measure only the 135-character typing flow
+    saveRemoteSpy.mockClear();
+    setSettingSpy.mockClear();
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    const labelInput = host.querySelector('#fyby-remote-label-input') as HTMLInputElement;
+    const modelInput = host.querySelector('#fyby-remote-model-input') as HTMLInputElement;
+    const baseUrlInput = host.querySelector('#fyby-remote-baseurl-input') as HTMLInputElement;
+    const apiKeyInput = host.querySelector('#fyby-remote-apikey-input') as HTMLInputElement;
+    expect(labelInput).not.toBeNull();
+    expect(modelInput).not.toBeNull();
+    expect(baseUrlInput).not.toBeNull();
+    expect(apiKeyInput).not.toBeNull();
+
+    const labelValue = 'Production OpenAI GW'; // 20 chars
+    const modelValue = 'gpt-4o-mini-2026-07-18-v1'; // 25 chars
+    const baseUrlValue = 'https://gateway.internal.example.com/v1/'; // 40 chars
+    const apiKeyValue = 'sk-proj-1234567890abcdefghijklmnopqrstuvwxyz123456'; // 50 chars
+    expect(labelValue.length).toBe(20);
+    expect(modelValue.length).toBe(25);
+    expect(baseUrlValue.length).toBe(40);
+    expect(apiKeyValue.length).toBe(50);
+
+    // Type each field (135 chars total) and blur between fields
+    typeIntoInput(labelInput, labelValue);
+    expect(useSettingsStore.getState().remoteProvider.label).toBe(labelValue);
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+    expect(setItemSpy).toHaveBeenCalledTimes(0);
+    blurInput(labelInput);
+    await Promise.resolve();
+
+    typeIntoInput(modelInput, modelValue);
+    expect(useSettingsStore.getState().remoteProvider.defaultModel).toBe(modelValue);
+    blurInput(modelInput);
+    await Promise.resolve();
+
+    typeIntoInput(baseUrlInput, baseUrlValue);
+    expect(useSettingsStore.getState().remoteProvider.baseUrl).toBe(baseUrlValue);
+    blurInput(baseUrlInput);
+    await Promise.resolve();
+
+    typeIntoInput(apiKeyInput, apiKeyValue);
+    expect(useSettingsStore.getState().remoteProvider.apiKey).toBe(apiKeyValue);
+    blurInput(apiKeyInput);
+    await useSettingsStore.getState().flushRemoteProviderSave();
+
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(4);
+    expect(setSettingSpy).toHaveBeenCalledTimes(0);
+    expect(setItemSpy).toHaveBeenCalledTimes(8);
+
+    // Final SQLite write has all 4 fields; localStorage never contains the secret API key
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith({
+      id: 'remote-openai',
+      label: labelValue,
+      presetId: 'openai',
+      baseUrl: baseUrlValue,
+      apiKey: apiKeyValue,
+      defaultModel: modelValue,
+      format: 'open_ai_compatible',
+    });
+    expect(JSON.stringify(localStorage)).not.toContain(apiKeyValue);
+  });
+
+  it('flushes debounced edits on debounce timer expiry, profile switch, modal close, and test connection', async () => {
+    vi.useFakeTimers();
+    vi.mocked(isTauri).mockReturnValue(true);
+
+    const saveOrder: string[] = [];
+    const saveRemoteSpy = vi.spyOn(api, 'saveRemoteProvider').mockImplementation(async (req) => {
+      saveOrder.push(`save:${req.id}:${req.label}`);
+      return {
+        id: req.id ?? 'remote-a',
+        label: req.label,
+        presetId: req.presetId ?? null,
+        baseUrl: req.baseUrl,
+        apiKey: req.apiKey ?? null,
+        defaultModel: req.defaultModel ?? '',
+        format: req.format,
+      };
+    });
+    const setSettingSpy = vi.spyOn(api, 'setSetting').mockResolvedValue(undefined);
+    const testRemoteSpy = vi.spyOn(api, 'testRemoteProvider').mockImplementation(async (cfg) => {
+      saveOrder.push(`test:${cfg.id}:${cfg.label}`);
+      return [{ ok: true, providerId: cfg.id, detail: 'ok' }, [{ id: 'gpt-4o' }]];
+    });
+
+    await useSettingsStore.getState().saveRemoteProviderProfile({
+      id: 'remote-a',
+      presetId: 'openai',
+      label: 'Profile A',
+      baseUrl: 'https://api.openai.com',
+      apiKey: 'sk-a',
+      defaultModel: 'gpt-4o',
+      format: 'open_ai_compatible',
+    });
+    await useSettingsStore.getState().saveRemoteProviderProfile(
+      {
+        id: 'remote-b',
+        presetId: 'anthropic',
+        label: 'Profile B',
+        baseUrl: 'https://api.anthropic.com',
+        apiKey: 'sk-b',
+        defaultModel: 'claude-sonnet-4-5',
+        format: 'anthropic_messages',
+      },
+      { activate: false },
+    );
+
+    act(() => {
+      root.render(createElement(SettingsModal));
+    });
+
+    saveRemoteSpy.mockClear();
+    setSettingSpy.mockClear();
+    saveOrder.length = 0;
+
+    // 1. Timer expiry without blur persists once after 300ms
+    const labelInput = host.querySelector('#fyby-remote-label-input') as HTMLInputElement;
+    typeIntoInput(labelInput, 'Profile A Timed');
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+    await act(async () => {
+      vi.advanceTimersByTime(299);
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'remote-a', label: 'Profile A Timed' }),
+    );
+    expect(setSettingSpy).toHaveBeenCalledTimes(0);
+
+    // 2. Profile switch flushes dirty draft before switching active profile
+    saveRemoteSpy.mockClear();
+    setSettingSpy.mockClear();
+    typeIntoInput(labelInput, 'Profile A Switched');
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+    await act(async () => {
+      useSettingsStore.getState().selectRemoteProviderProfile('remote-b');
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'remote-a', label: 'Profile A Switched' }),
+    );
+    expect(setSettingSpy).toHaveBeenCalledTimes(1);
+    expect(setSettingSpy).toHaveBeenCalledWith('activeRemoteProviderId', 'remote-b');
+
+    // Selecting the already-active profile skips redundant activeRemoteProviderId write
+    setSettingSpy.mockClear();
+    await act(async () => {
+      useSettingsStore.getState().selectRemoteProviderProfile('remote-b');
+    });
+    expect(setSettingSpy).toHaveBeenCalledTimes(0);
+
+    // 3. Test Connection awaits flush before invoking api.testRemoteProvider
+    saveRemoteSpy.mockClear();
+    saveOrder.length = 0;
+    const labelInputB = host.querySelector('#fyby-remote-label-input') as HTMLInputElement;
+    typeIntoInput(labelInputB, 'Profile B Tested');
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+    const testBtn = host.querySelector('#fyby-test-remote-btn') as HTMLButtonElement;
+    expect(testBtn).not.toBeNull();
+    await act(async () => {
+      testBtn.click();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(testRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveOrder).toEqual(['save:remote-b:Profile B Tested', 'test:remote-b:Profile B Tested']);
+
+    // 4. Closing modal flushes dirty draft before debounce expires
+    saveRemoteSpy.mockClear();
+    typeIntoInput(labelInputB, 'Profile B Closed');
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+    const closeBtn = host.querySelector('button[aria-label="Close settings"]') as HTMLButtonElement;
+    expect(closeBtn).not.toBeNull();
+    await act(async () => {
+      closeBtn.click();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'remote-b', label: 'Profile B Closed' }),
+    );
+  });
+
+  it('cancels pending debounced save when deleting a dirty profile, hydrating, or resetting settings', async () => {
+    vi.useFakeTimers();
+    vi.mocked(isTauri).mockReturnValue(true);
+
+    const saveRemoteSpy = vi.spyOn(api, 'saveRemoteProvider').mockImplementation(async (req) => ({
+      id: req.id ?? 'remote-dirty',
+      label: req.label,
+      presetId: req.presetId ?? null,
+      baseUrl: req.baseUrl,
+      apiKey: req.apiKey ?? null,
+      defaultModel: req.defaultModel ?? '',
+      format: req.format,
+    }));
+    const deleteRemoteSpy = vi.spyOn(api, 'deleteRemoteProvider').mockResolvedValue(undefined);
+    vi.spyOn(api, 'resetAllSettings').mockResolvedValue(undefined);
+    vi.spyOn(api, 'getStorageStats').mockResolvedValue(null as never);
+    vi.spyOn(api, 'getAllSettings').mockResolvedValue({
+      locale: 'en',
+      useRemoteProvider: false,
+      activeRemoteProviderId: null,
+    });
+    vi.spyOn(api, 'listRemoteProviders').mockResolvedValue([]);
+    vi.spyOn(api, 'getAppDataDir').mockResolvedValue('/tmp/fyby');
+
+    await useSettingsStore.getState().saveRemoteProviderProfile({
+      id: 'remote-dirty',
+      presetId: null,
+      label: 'Dirty Profile',
+      baseUrl: 'https://dirty.example.com',
+      apiKey: 'sk-dirty',
+      defaultModel: 'gpt-4o',
+      format: 'open_ai_compatible',
+    });
+
+    // 1. Delete cancels pending debounced save for deleted profile
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      label: 'Dirty Profile Unsaved Edit',
+    });
+    await useSettingsStore.getState().deleteRemoteProviderProfile('remote-dirty');
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(deleteRemoteSpy).toHaveBeenCalledWith('remote-dirty');
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+
+    // 2. hydrate cancels pending debounced save
+    await useSettingsStore.getState().saveRemoteProviderProfile({
+      id: 'remote-hydrate',
+      presetId: null,
+      label: 'Before Hydrate',
+      baseUrl: 'https://hydrate.example.com',
+      apiKey: null,
+      defaultModel: 'gpt-4o',
+      format: 'open_ai_compatible',
+    });
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      label: 'Stale Draft Before Hydrate',
+    });
+    await useSettingsStore.getState().hydrate();
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+
+    // 3. resetAllSettings cancels pending debounced save
+    await useSettingsStore.getState().saveRemoteProviderProfile({
+      id: 'remote-reset',
+      presetId: null,
+      label: 'Before Reset',
+      baseUrl: 'https://reset.example.com',
+      apiKey: null,
+      defaultModel: 'gpt-4o',
+      format: 'open_ai_compatible',
+    });
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      label: 'Stale Draft Before Reset',
+    });
+    await useSettingsStore.getState().resetAllSettings();
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('flushes pending debounced remote provider edits on pagehide/beforeunload and clears timer on importSettingsJson', async () => {
+    vi.useFakeTimers();
+    vi.mocked(isTauri).mockReturnValue(true);
+
+    const saveRemoteSpy = vi.spyOn(api, 'saveRemoteProvider').mockImplementation(async (req) => ({
+      id: req.id ?? 'remote-unload',
+      label: req.label,
+      presetId: req.presetId ?? null,
+      baseUrl: req.baseUrl,
+      apiKey: req.apiKey ?? null,
+      defaultModel: req.defaultModel ?? '',
+      format: req.format,
+    }));
+    vi.spyOn(api, 'setSetting').mockResolvedValue(undefined);
+
+    await useSettingsStore.getState().saveRemoteProviderProfile({
+      id: 'remote-unload',
+      presetId: null,
+      label: 'Unload Test',
+      baseUrl: 'https://initial.example.com',
+      apiKey: 'sk-old',
+      defaultModel: 'gpt-4o',
+      format: 'open_ai_compatible',
+    });
+
+    // 1. pagehide immediately flushes dirty API key edit before 300ms debounce expires
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      apiKey: 'sk-pagehide-secret',
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'remote-unload', apiKey: 'sk-pagehide-secret' }),
+    );
+
+    // 2. beforeunload immediately flushes dirty Base URL edit before 300ms debounce expires
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      baseUrl: 'https://beforeunload.example.com',
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      window.dispatchEvent(new Event('beforeunload'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 'remote-unload',
+        baseUrl: 'https://beforeunload.example.com',
+      }),
+    );
+
+    // 3. importSettingsJson overwriting dirty profile cancels pending timer (only 1 write with imported data)
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      baseUrl: 'https://stale-pending.example.com',
+    });
+    const importOverwrite = useSettingsStore.getState().importSettingsJson(
+      JSON.stringify({
+        settings: {
+          remoteProviders: [
+            {
+              id: 'remote-unload',
+              label: 'Imported Overwrite',
+              baseUrl: 'https://imported.example.com',
+              defaultModel: 'gpt-4.1',
+              format: 'open_ai_compatible',
+            },
+          ],
+        },
+      }),
+    );
+    expect(importOverwrite.ok).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 'remote-unload',
+        label: 'Imported Overwrite',
+        baseUrl: 'https://imported.example.com',
+      }),
+    );
+
+    // 4. importSettingsJson touching unrelated settings flushes pending dirty profile and leaves no trailing timer
+    saveRemoteSpy.mockClear();
+    useSettingsStore.getState().setRemoteProvider({
+      ...useSettingsStore.getState().remoteProvider,
+      baseUrl: 'https://edited-before-theme-import.example.com',
+    });
+    const importTheme = useSettingsStore
+      .getState()
+      .importSettingsJson(JSON.stringify({ settings: { theme: 'light' } }));
+    expect(importTheme.ok).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
+    expect(saveRemoteSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 'remote-unload',
+        baseUrl: 'https://edited-before-theme-import.example.com',
+      }),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(saveRemoteSpy).toHaveBeenCalledTimes(1);
   });
 });

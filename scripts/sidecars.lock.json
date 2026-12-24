@@ -22,7 +22,7 @@
         "commit": "0915ceba368f3413fd964639d7a23843795b59a9",
         "url": "https://github.com/leejet/stable-diffusion.cpp/archive/0915ceba368f3413fd964639d7a23843795b59a9.tar.gz",
         "sha256": "0118c074a76f14ea9b6c4d7f96d41f7244f3be07300f53f7e29509ae7c574733",
-        "notes": "Source tarball built into a static single-arch arm64 Metal sd-cli binary with MACOSX_DEPLOYMENT_TARGET=13.3 (replaces upstream fat macOS-26.7.2 zip with minos=26.0)."
+        "notes": "Source tarball built into static single-arch arm64 Metal sd-cli and sd-server binaries with MACOSX_DEPLOYMENT_TARGET=13.3 (replaces upstream fat macOS-26.7.2 zip with minos=26.0)."
       },
       "sd-ggml": {
         "commit": "e9e6fe2c4c460eb7e6293c512acd6df777b4a7ac",
@@ -46,6 +46,11 @@
         "release": "2023.11.14-4",
         "url": "https://github.com/rhasspy/piper-phonemize/releases/download/2023.11.14-4/piper-phonemize_macos_x64.tar.gz",
         "sha256": "9ec6e300c0d012a663758bc45a097b47ee759761a3b91c7742de042af789d84b"
+      },
+      "whisper": {
+        "release": "v1.9.6",
+        "url": "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz",
+        "sha256": "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445"
       }
     },
     "windows-x64": {

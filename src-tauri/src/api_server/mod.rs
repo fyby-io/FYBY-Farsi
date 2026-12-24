@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
@@ -34,40 +34,6 @@ struct RunningApiState {
     cancel: CancellationToken,
 }
 
-struct SlotGate {
-    capacity: usize,
-    semaphore: Arc<Semaphore>,
-}
-
-struct SlotLimiter {
-    gate: std::sync::Mutex<SlotGate>,
-    queue_timeout: Duration,
-}
-
-impl SlotLimiter {
-    fn new(queue_timeout: Duration) -> Self {
-        Self {
-            gate: std::sync::Mutex::new(SlotGate {
-                capacity: 1,
-                semaphore: Arc::new(Semaphore::new(1)),
-            }),
-            queue_timeout,
-        }
-    }
-
-    /// Returns a semaphore sized to match the active sidecar's clamped `effective_parallel_slots()`,
-    /// rebuilding it only when the effective slot count changes.
-    fn semaphore_for_slots(&self, slots: usize) -> Arc<Semaphore> {
-        let target = slots.max(1);
-        let mut guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.capacity != target {
-            guard.capacity = target;
-            guard.semaphore = Arc::new(Semaphore::new(target));
-        }
-        Arc::clone(&guard.semaphore)
-    }
-}
-
 /// Opt-in loopback-only (`127.0.0.1`) OpenAI-compatible HTTP proxy exposing FYBY's
 /// already-loaded local `llama-server` to external tools (VS Code, Cursor, Python scripts)
 /// with bearer API key authentication, slot-bounded concurrency backpressure, and zero
@@ -75,7 +41,7 @@ impl SlotLimiter {
 pub struct LocalApiServer {
     sidecar: Arc<SidecarManager>,
     local_http: Client,
-    slot_limiter: Arc<SlotLimiter>,
+    queue_timeout: Duration,
     inner: Mutex<Option<RunningApiState>>,
 }
 
@@ -92,9 +58,14 @@ impl LocalApiServer {
         Self {
             sidecar,
             local_http,
-            slot_limiter: Arc::new(SlotLimiter::new(queue_timeout)),
+            queue_timeout,
             inner: Mutex::new(None),
         }
+    }
+
+    /// Returns true when the opt-in Local API Server is currently listening.
+    pub async fn is_running(&self) -> bool {
+        self.inner.lock().await.is_some()
     }
 
     pub async fn status(&self) -> LocalApiServerStatus {
@@ -150,7 +121,7 @@ impl LocalApiServer {
         let cancel_loop = cancel.clone();
         let sidecar = Arc::clone(&self.sidecar);
         let local_http = self.local_http.clone();
-        let slot_limiter = Arc::clone(&self.slot_limiter);
+        let queue_timeout = self.queue_timeout;
         let key_clone = key.clone();
 
         tokio::spawn(async move {
@@ -163,10 +134,9 @@ impl LocalApiServer {
                         };
                         let sc = Arc::clone(&sidecar);
                         let http = local_http.clone();
-                        let limiter = Arc::clone(&slot_limiter);
                         let expected_key = key_clone.clone();
                         tokio::spawn(async move {
-                            let _ = handle_connection(stream, sc, http, limiter, expected_key).await;
+                            let _ = handle_connection(stream, sc, http, queue_timeout, expected_key).await;
                         });
                     }
                 }
@@ -197,7 +167,7 @@ async fn handle_connection(
     mut stream: TcpStream,
     sidecar: Arc<SidecarManager>,
     local_http: Client,
-    slot_limiter: Arc<SlotLimiter>,
+    queue_timeout: Duration,
     expected_key: String,
 ) -> Result<(), AppError> {
     let mut buf = Vec::with_capacity(4096);
@@ -281,7 +251,7 @@ async fn handle_connection(
     }
 
     let endpoint = sidecar.active_endpoint().await;
-    let Ok((base_url, internal_key, active_cfg)) = endpoint else {
+    let Ok((_, _, active_cfg)) = endpoint else {
         write_json_response(
             &mut stream,
             503,
@@ -298,7 +268,7 @@ async fn handle_connection(
                 "id": active_cfg.model_name,
                 "object": "model",
                 "owned_by": "fyby-local",
-                "context_length": active_cfg.ctx_size
+                "context_length": active_cfg.effective_per_slot_ctx_size()
             }]
         });
         write_json_response(&mut stream, 200, &payload).await?;
@@ -306,32 +276,34 @@ async fn handle_connection(
     }
 
     if method == "POST" && (path == "/v1/chat/completions" || path == "/chat/completions") {
-        let target_slots = active_cfg.effective_parallel_slots() as usize;
-        let semaphore = slot_limiter.semaphore_for_slots(target_slots);
-        let _slot_permit = match tokio::time::timeout(
-            slot_limiter.queue_timeout,
-            semaphore.acquire_owned(),
-        )
-        .await
-        {
-            Ok(Ok(permit)) => permit,
-            _ => {
-                let retry_after = BUSY_RETRY_AFTER_SECS.to_string();
-                write_json_response_with_headers(
-                    &mut stream,
-                    429,
-                    &[("Retry-After", retry_after.as_str())],
-                    &json!({
-                        "error": {
-                            "message": "Local model slots are currently busy. Please retry shortly.",
-                            "type": "rate_limit_error",
-                            "code": "rate_limit_exceeded"
-                        }
-                    }),
-                )
-                .await?;
-                return Ok(());
-            }
+        let Some(_slot_permit) = sidecar.slot_limiter().acquire_timeout(queue_timeout).await else {
+            let retry_after = BUSY_RETRY_AFTER_SECS.to_string();
+            write_json_response_with_headers(
+                &mut stream,
+                429,
+                &[("Retry-After", retry_after.as_str())],
+                &json!({
+                    "error": {
+                        "message": "Local model slots are currently busy. Please retry shortly.",
+                        "type": "rate_limit_error",
+                        "code": "rate_limit_exceeded"
+                    }
+                }),
+            )
+            .await?;
+            return Ok(());
+        };
+
+        // Re-read the active endpoint after acquiring the permit so a model reload
+        // while queued forwards to the live sidecar (and drops `_slot_permit` if stopped).
+        let Ok((base_url, internal_key, _)) = sidecar.active_endpoint().await else {
+            write_json_response(
+                &mut stream,
+                503,
+                &json!({ "error": { "message": "No local model is currently loaded in FYBY.", "type": "service_unavailable" } }),
+            )
+            .await?;
+            return Ok(());
         };
 
         let upstream_url = format!("{base_url}/v1/chat/completions");
@@ -564,6 +536,8 @@ mod tests {
             binary_override: None,
             no_mmap: false,
             gpu_device_index: None,
+            resolved_device_id: None,
+            backend_device_index: None,
             cache_ram_mb: Some(1024),
             auto_fit: false,
             fit_target_mb: None,
@@ -925,5 +899,179 @@ mod tests {
 
         server.stop().await;
         upstream_cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn llama_cpp_provider_and_local_api_server_share_same_slot_pool() {
+        use crate::providers::llama_cpp::LlamaCppProvider;
+        use crate::providers::{ChatCompletionRequest, ChatMessagePayload, InferenceProvider};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let local_http = Client::builder().no_proxy().build().unwrap();
+        let sidecar = Arc::new(SidecarManager::new(paths, local_http.clone()));
+
+        let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let max_observed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (upstream_port, upstream_cancel) = spawn_mock_upstream(
+            Duration::from_millis(260),
+            true,
+            Arc::clone(&in_flight),
+            Arc::clone(&max_observed),
+        )
+        .await;
+
+        // 2 parallel slots shared between in-app LlamaCppProvider and external LocalApiServer
+        sidecar
+            .set_test_endpoint(Some((
+                format!("http://127.0.0.1:{upstream_port}"),
+                "internal-secret".into(),
+                mock_sidecar_config(2),
+            )))
+            .await;
+
+        let server = LocalApiServer::new_with_queue_timeout(
+            Arc::clone(&sidecar),
+            local_http.clone(),
+            Duration::from_millis(80),
+        );
+        let probe = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        server
+            .start(port, Some("fyby-shared-key".into()))
+            .await
+            .expect("start api server");
+
+        let provider = Arc::new(LlamaCppProvider::new(Arc::clone(&sidecar), local_http));
+        let provider_req = ChatCompletionRequest {
+            model: "Qwen2.5-7B".into(),
+            messages: vec![ChatMessagePayload {
+                role: "user".into(),
+                content: "hello from app".into(),
+                images: Vec::new(),
+            }],
+            temperature: 0.7,
+            top_p: 0.9,
+            repeat_penalty: 1.1,
+            max_tokens: Some(64),
+        };
+
+        let body = r#"{"model":"Qwen2.5-7B","stream":true,"messages":[{"role":"user","content":"hello from api"}]}"#;
+        let api_req = format!(
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer fyby-shared-key\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+
+        // Start 1 in-app chat first so it reliably occupies slot #1, then fire 2 concurrent API requests:
+        // slot #2 should serve one API request (200 OK) and the 3rd total concurrent request must get 429.
+        let p_clone = Arc::clone(&provider);
+        let app_handle = tokio::spawn(async move {
+            p_clone
+                .stream_chat(provider_req, CancellationToken::new(), Box::new(|_| {}))
+                .await
+        });
+
+        // Wait until the in-app stream holds its slot
+        for _ in 0..50 {
+            if sidecar.slot_limiter().in_flight() >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(sidecar.slot_limiter().in_flight(), 1);
+
+        let (api_r1, api_r2) =
+            tokio::join!(send_raw_http(port, &api_req), send_raw_http(port, &api_req),);
+        let app_stats = app_handle
+            .await
+            .unwrap()
+            .expect("in-app stream should succeed");
+        assert!(!app_stats.cancelled);
+
+        let api_responses = [api_r1, api_r2];
+        let ok_count = api_responses
+            .iter()
+            .filter(|r| r.starts_with("HTTP/1.1 200 OK"))
+            .count();
+        let busy_count = api_responses
+            .iter()
+            .filter(|r| r.starts_with("HTTP/1.1 429 Too Many Requests"))
+            .count();
+
+        assert_eq!(
+            ok_count, 1,
+            "exactly 1 API request should share the remaining slot: {api_responses:?}"
+        );
+        assert_eq!(
+            busy_count, 1,
+            "excess concurrent API request must receive 429 when shared pool is saturated: {api_responses:?}"
+        );
+        assert!(
+            max_observed.load(std::sync::atomic::Ordering::SeqCst) <= 2,
+            "combined in-app + Local API concurrency must never exceed effective_parallel_slots (2)"
+        );
+        assert_eq!(sidecar.slot_limiter().in_flight(), 0);
+
+        server.stop().await;
+        upstream_cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn models_endpoint_reports_per_slot_context_length_when_parallel_slots_gt_1() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let local_http = Client::builder().no_proxy().build().unwrap();
+        let sidecar = Arc::new(SidecarManager::new(paths, local_http.clone()));
+
+        let server = LocalApiServer::new(Arc::clone(&sidecar), local_http);
+        let probe = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        server
+            .start(port, Some("fyby-models-key".into()))
+            .await
+            .expect("start api server");
+
+        let models_req =
+            "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer fyby-models-key\r\n\r\n";
+
+        // 1. Multi-slot GPU (ctx_size = 8192, parallel_slots = 2) -> context_length = 4096
+        let mut dual_cfg = mock_sidecar_config(2);
+        dual_cfg.ctx_size = 8192;
+        sidecar
+            .set_test_endpoint(Some((
+                "http://127.0.0.1:1".into(),
+                "internal-secret".into(),
+                dual_cfg,
+            )))
+            .await;
+
+        let dual_resp = send_raw_http(port, models_req).await;
+        assert!(dual_resp.starts_with("HTTP/1.1 200 OK"), "{dual_resp}");
+        let dual_body = dual_resp.split_once("\r\n\r\n").unwrap().1;
+        let dual_json: serde_json::Value = serde_json::from_str(dual_body).unwrap();
+        assert_eq!(dual_json["data"][0]["context_length"], json!(4096));
+
+        // 2. Single-slot GPU (ctx_size = 8192, parallel_slots = 1) -> full context_length = 8192
+        let mut single_cfg = mock_sidecar_config(1);
+        single_cfg.ctx_size = 8192;
+        sidecar
+            .set_test_endpoint(Some((
+                "http://127.0.0.1:1".into(),
+                "internal-secret".into(),
+                single_cfg,
+            )))
+            .await;
+
+        let single_resp = send_raw_http(port, models_req).await;
+        assert!(single_resp.starts_with("HTTP/1.1 200 OK"), "{single_resp}");
+        let single_body = single_resp.split_once("\r\n\r\n").unwrap().1;
+        let single_json: serde_json::Value = serde_json::from_str(single_body).unwrap();
+        assert_eq!(single_json["data"][0]["context_length"], json!(8192));
+
+        server.stop().await;
     }
 }

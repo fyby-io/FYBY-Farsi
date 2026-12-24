@@ -1,8 +1,13 @@
 pub mod job_object;
+pub mod slot_limiter;
+
+pub use slot_limiter::{SlotLimiter, SlotPermit};
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,8 +23,10 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{describe_windows_exit_code, AppError};
-use crate::hardware::compute_smart_oom_fallback;
 use crate::hardware::cuda_pack::inspect_cuda_pack;
+use crate::hardware::{
+    compute_smart_oom_fallback, probe_hardware_async, GpuAdapterInfo, GpuVendor,
+};
 use crate::paths::{to_short_path_if_non_ascii, AppPaths};
 
 use self::job_object::{configure_hidden_command, JobGuard};
@@ -30,6 +37,23 @@ const MAX_STARTUP_LOADING_SECS: u64 = 300;
 const LOG_DRAIN_TIMEOUT_MS: u64 = 500;
 const MAX_PORT_BIND_RETRIES: usize = 2;
 const MAX_AUTO_OOM_RETRIES: u8 = 3;
+const CAPABILITY_PROBE_TIMEOUT_SECS: u64 = 10;
+const CAPABILITY_PROBE_MAX_ATTEMPTS: usize = 2;
+const READINESS_METADATA_TIMEOUT_SECS: u64 = 2;
+const DEVICE_PROBE_TIMEOUT_SECS: u64 = 5;
+/// Minimum safe per-slot context budget in tokens when dividing a unified KV buffer
+/// across multiple concurrent `llama-server` slots (`-np > 1 --kv-unified`).
+pub const MIN_PER_SLOT_CTX_TOKENS: u32 = 1024;
+
+const LEGACY_FALLBACK_CAPABILITIES: BinaryCapabilities = BinaryCapabilities {
+    flash_attn_style: FlashAttnStyle::BareFlag,
+    supports_cache_ram: false,
+    supports_fit: false,
+    supports_cache_reuse: false,
+    supports_kv_unified: false,
+    supports_list_devices: false,
+    supports_device: false,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlashAttnStyle {
@@ -46,6 +70,25 @@ pub struct BinaryCapabilities {
     pub supports_fit: bool,
     pub supports_cache_reuse: bool,
     pub supports_kv_unified: bool,
+    pub supports_list_devices: bool,
+    pub supports_device: bool,
+}
+
+/// A compute device reported by `llama-server --list-devices`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedLlamaDevice {
+    /// Backend-native device identifier passed to `--device` (e.g. `"Vulkan1"`, `"CUDA0"`).
+    pub id: String,
+    /// Normalized lowercase backend name (`"vulkan"`, `"cuda"`, `"metal"`, etc.).
+    pub backend: String,
+    /// Zero-based device ordinal parsed from the identifier suffix (0 when omitted, e.g. `Metal`).
+    pub ordinal: usize,
+    /// Human-readable adapter name reported by `llama-server`.
+    pub name: String,
+    /// Total VRAM in MiB when reported by `llama-server`.
+    pub vram_total_mb: Option<u64>,
+    /// Free VRAM in MiB when reported by `llama-server`.
+    pub vram_free_mb: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +113,14 @@ pub struct SidecarLaunchConfig {
     pub no_mmap: bool,
     #[serde(default)]
     pub gpu_device_index: Option<usize>,
+    /// Backend-native device identifier resolved from `llama-server --list-devices`
+    /// (e.g. `"Vulkan1"`, `"CUDA0"`), passed via `--device <id>` when supported.
+    #[serde(default)]
+    pub resolved_device_id: Option<String>,
+    /// Backend-filtered GPU ordinal used as fallback for `CUDA_VISIBLE_DEVICES` /
+    /// `GGML_VK_VISIBLE_DEVICES` when `--list-devices` / `--device` is unavailable or unmatched.
+    #[serde(default)]
+    pub backend_device_index: Option<usize>,
     #[serde(default)]
     pub cache_ram_mb: Option<u32>,
     /// When true and supported by `llama-server`, omits `-ngl` and passes `--fit on`
@@ -129,6 +180,39 @@ impl SidecarLaunchConfig {
             base
         }
     }
+
+    /// Returns the safe per-slot context budget in tokens when multi-slot concurrency
+    /// is active.
+    ///
+    /// When `effective_parallel_slots() == 1`, returns 100% of `ctx_size` so single-slot
+    /// GPU and CPU configurations keep their full prompt budget. When multiple slots share
+    /// a single `--kv-unified` KV buffer (`effective_parallel_slots() > 1`), divides
+    /// `ctx_size` by the slot count with a `MIN_PER_SLOT_CTX_TOKENS` floor (capped at
+    /// `ctx_size` so small contexts never inflate).
+    pub fn effective_per_slot_ctx_size(&self) -> u32 {
+        let slots = self.effective_parallel_slots();
+        if slots <= 1 {
+            return self.ctx_size;
+        }
+        (self.ctx_size / slots)
+            .max(MIN_PER_SLOT_CTX_TOKENS)
+            .min(self.ctx_size)
+    }
+
+    /// Returns the safe context budget for an inference request based on whether
+    /// multi-slot concurrency is enabled or currently active (e.g., Local API Server
+    /// running or another inference request already in flight).
+    ///
+    /// With `--kv-unified`, `llama-server` dynamically lets a single active slot use
+    /// 100% of the unified KV pool. Solo desktop chat therefore keeps the full
+    /// `ctx_size`, while concurrent multi-client / API+chat requests get the safe
+    /// per-slot split from `effective_per_slot_ctx_size()`.
+    pub fn effective_ctx_size_for_request(&self, concurrent_active: bool) -> u32 {
+        if !concurrent_active {
+            return self.ctx_size;
+        }
+        self.effective_per_slot_ctx_size()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,10 +266,64 @@ struct LogState {
     auto_adjusted_note_en: Option<String>,
 }
 
+#[derive(Debug)]
 enum StartAttemptError {
     AddressInUse(String),
     VramOom(String),
     Fatal(AppError),
+}
+
+/// Computes the `--fit-target` headroom in MiB for OOM recovery step 1,
+/// never shrinking an already-elevated headroom (e.g. from `mmproj` VRAM reservation).
+fn next_oom_step1_fit_target_mb(current: Option<u32>) -> u32 {
+    current.unwrap_or(1024).max(1536)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoAdjustmentKind {
+    AutoFit,
+    HybridOffload { n_gpu_layers: u32 },
+    CpuSwitch,
+    CpuSafeFallback,
+}
+
+impl AutoAdjustmentKind {
+    fn format_note(self, effective_ctx: u32) -> (String, String) {
+        match self {
+            Self::AutoFit => (
+                format!(
+                    "برای جلوگیری از سرریز VRAM، مدل به صورت خودکار با تنظیم هوشمند حافظه گرافیکی (Auto-Fit، حافظه KV فشرده q8_0 و زمینه {effective_ctx}) بارگذاری شد."
+                ),
+                format!(
+                    "VRAM was tight, so FYBY automatically re-fitted GPU layers (Auto-Fit, q8_0 KV cache, {effective_ctx} ctx) to load the model safely."
+                ),
+            ),
+            Self::HybridOffload { n_gpu_layers } => (
+                format!(
+                    "برای جلوگیری از سرریز VRAM، مدل به صورت خودکار با بارگذاری ترکیبی ({n_gpu_layers} لایه روی GPU، حافظه KV فشرده q8_0 و زمینه {effective_ctx}) اجرا شد."
+                ),
+                format!(
+                    "VRAM was tight, so FYBY automatically fell back to hybrid offload ({n_gpu_layers} GPU layers, q8_0 KV cache, {effective_ctx} ctx)."
+                ),
+            ),
+            Self::CpuSwitch => (
+                format!(
+                    "به دلیل محدودیت VRAM کارت گرافیک، مدل به صورت خودکار روی پردازنده (CPU، زمینه {effective_ctx}) بارگذاری شد."
+                ),
+                format!(
+                    "GPU VRAM was insufficient for this model, so FYBY automatically switched to CPU mode ({effective_ctx} ctx)."
+                ),
+            ),
+            Self::CpuSafeFallback => (
+                format!(
+                    "به دلیل ناکافی بودن VRAM، مدل به صورت خودکار در حالت ایمن پردازنده (CPU، زمینه {effective_ctx}) بارگذاری شد."
+                ),
+                format!(
+                    "GPU VRAM could not fit this model, so FYBY automatically loaded it in safe CPU mode ({effective_ctx} ctx)."
+                ),
+            ),
+        }
+    }
 }
 
 struct InFlightStartGuard<'a> {
@@ -204,6 +342,10 @@ impl Drop for InFlightStartGuard<'_> {
     }
 }
 
+/// Async hook invoked by `SidecarManager::start` before launching `llama-server`
+/// (e.g., to evict a warm `sd-server` daemon and reclaim GPU VRAM).
+pub type BeforeStartHook = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 /// Manages the lifecycle of `llama-server.exe` strictly as an isolated loopback
 /// child process (`127.0.0.1`, OS-assigned ephemeral port, per-launch random
 /// bearer `--api-key`, Windows Job Object kill-on-close, dedicated `no_proxy` HTTP client,
@@ -212,10 +354,15 @@ pub struct SidecarManager {
     paths: AppPaths,
     local_http: Client,
     lifecycle_lock: Mutex<()>,
+    restore_lock: Mutex<()>,
     in_flight_start: std::sync::Mutex<Option<Arc<CancellationToken>>>,
+    before_start_hook: std::sync::Mutex<Option<BeforeStartHook>>,
+    paused_for_vram: Mutex<Option<SidecarLaunchConfig>>,
     running: Mutex<Option<RunningSidecar>>,
     logs: Arc<Mutex<LogState>>,
     capabilities_cache: Mutex<HashMap<PathBuf, BinaryCapabilities>>,
+    slot_limiter: Arc<SlotLimiter>,
+    devices_cache: Mutex<HashMap<(PathBuf, String), Vec<ProbedLlamaDevice>>>,
     #[cfg(test)]
     test_endpoint_override: Mutex<Option<(String, String, SidecarLaunchConfig)>>,
 }
@@ -226,17 +373,104 @@ impl SidecarManager {
             paths,
             local_http,
             lifecycle_lock: Mutex::new(()),
+            restore_lock: Mutex::new(()),
             in_flight_start: std::sync::Mutex::new(None),
+            before_start_hook: std::sync::Mutex::new(None),
+            paused_for_vram: Mutex::new(None),
             running: Mutex::new(None),
             logs: Arc::new(Mutex::new(LogState::default())),
             capabilities_cache: Mutex::new(HashMap::new()),
+            slot_limiter: Arc::new(SlotLimiter::new(1)),
+            devices_cache: Mutex::new(HashMap::new()),
             #[cfg(test)]
             test_endpoint_override: Mutex::new(None),
         }
     }
 
+    /// Returns the shared slot concurrency limiter used by both `LlamaCppProvider`
+    /// and `LocalApiServer` so total concurrent inference requests never exceed
+    /// `effective_parallel_slots()`.
+    pub fn slot_limiter(&self) -> &Arc<SlotLimiter> {
+        &self.slot_limiter
+    }
+
+    /// Registers an async callback executed before `SidecarManager::start` spawns `llama-server`,
+    /// allowing `ImageSidecarManager` to stop any warm `sd-server` and release GPU VRAM first.
+    pub fn set_before_start_hook(&self, hook: BeforeStartHook) {
+        let mut slot = self
+            .before_start_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *slot = Some(hook);
+    }
+
+    /// Returns the saved `SidecarLaunchConfig` if `llama-server` is currently paused for
+    /// image-generation VRAM handoff.
+    pub async fn paused_launch_config(&self) -> Option<SidecarLaunchConfig> {
+        self.paused_for_vram.lock().await.clone()
+    }
+
+    /// Captures the active `SidecarLaunchConfig` (if `llama-server` is running), stops
+    /// `llama-server` to free GPU VRAM for image generation, and remembers the config
+    /// so it can be restored after `sd-server` idle eviction or when chat inference resumes.
+    pub async fn pause_for_vram_handoff(&self) -> Result<Option<SidecarLaunchConfig>, AppError> {
+        if let Some(prev) = self
+            .in_flight_start
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            prev.cancel();
+        }
+        let _lifecycle = self.lifecycle_lock.lock().await;
+        let captured = {
+            let mut guard = self.running.lock().await;
+            if let Some(ref mut proc_state) = *guard {
+                if proc_state.child.try_wait().ok().flatten().is_none() {
+                    Some(proc_state.config.clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(cfg) = captured {
+            self.stop_locked().await?;
+            *self.paused_for_vram.lock().await = Some(cfg.clone());
+            crate::hardware::invalidate_hardware_cache();
+            return Ok(Some(cfg));
+        }
+        Ok(None)
+    }
+
+    /// Restores a previously paused `llama-server` instance (from `pause_for_vram_handoff`)
+    /// if `llama-server` is not currently running. Returns `Ok(true)` if restored.
+    pub async fn restore_paused_if_needed(&self) -> Result<bool, AppError> {
+        let _restore_guard = self.restore_lock.lock().await;
+        {
+            let mut guard = self.running.lock().await;
+            if let Some(ref mut proc_state) = *guard {
+                if proc_state.child.try_wait().ok().flatten().is_none() {
+                    *self.paused_for_vram.lock().await = None;
+                    return Ok(false);
+                }
+            }
+        }
+        let saved = self.paused_for_vram.lock().await.take();
+        if let Some(cfg) = saved {
+            self.start(cfg).await?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     #[cfg(test)]
     pub async fn set_test_endpoint(&self, endpoint: Option<(String, String, SidecarLaunchConfig)>) {
+        if let Some((_, _, ref cfg)) = endpoint {
+            self.slot_limiter
+                .set_capacity(cfg.effective_parallel_slots() as usize);
+        }
         let mut guard = self.test_endpoint_override.lock().await;
         *guard = endpoint;
     }
@@ -300,6 +534,18 @@ impl SidecarManager {
     }
 
     async fn probe_binary_capabilities(&self, bin_path: &Path) -> BinaryCapabilities {
+        self.probe_binary_capabilities_with_timeout(
+            bin_path,
+            Duration::from_secs(CAPABILITY_PROBE_TIMEOUT_SECS),
+        )
+        .await
+    }
+
+    async fn probe_binary_capabilities_with_timeout(
+        &self,
+        bin_path: &Path,
+        timeout: Duration,
+    ) -> BinaryCapabilities {
         {
             let cache = self.capabilities_cache.lock().await;
             if let Some(&caps) = cache.get(bin_path) {
@@ -307,37 +553,153 @@ impl SidecarManager {
             }
         }
 
+        for attempt in 1..=CAPABILITY_PROBE_MAX_ATTEMPTS {
+            let mut cmd = Command::new(bin_path);
+            configure_hidden_command(&mut cmd);
+            cmd.kill_on_drop(true);
+            #[cfg(target_os = "macos")]
+            if let Some(parent) = bin_path.parent() {
+                prepend_macos_dyld_library_path(&mut cmd, parent);
+            }
+            cmd.arg("--help")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+
+            match tokio::time::timeout(timeout, cmd.output()).await {
+                Ok(Ok(output)) => {
+                    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+                    if !output.stderr.is_empty() {
+                        text.push('\n');
+                        text.push_str(&String::from_utf8_lossy(&output.stderr));
+                    }
+                    if output.status.success() && !text.trim().is_empty() {
+                        let caps = parse_binary_capabilities_from_help(&text);
+                        let mut cache = self.capabilities_cache.lock().await;
+                        cache.insert(bin_path.to_path_buf(), caps);
+                        return caps;
+                    }
+                    tracing::warn!(
+                        "Capability probe for {} exited cleanly={} with empty={} output; using uncached legacy fallback",
+                        bin_path.display(),
+                        output.status.success(),
+                        text.trim().is_empty()
+                    );
+                    return LEGACY_FALLBACK_CAPABILITIES;
+                }
+                Ok(Err(err)) => {
+                    tracing::warn!(
+                        "Capability probe spawn failed for {} (attempt {attempt}/{CAPABILITY_PROBE_MAX_ATTEMPTS}): {err}",
+                        bin_path.display()
+                    );
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        "Capability probe timed out after {}ms for {} (attempt {attempt}/{CAPABILITY_PROBE_MAX_ATTEMPTS})",
+                        timeout.as_millis(),
+                        bin_path.display()
+                    );
+                }
+            }
+        }
+
+        LEGACY_FALLBACK_CAPABILITIES
+    }
+
+    async fn probe_llama_devices(
+        &self,
+        bin_path: &Path,
+        backend: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ProbedLlamaDevice>, AppError> {
+        self.probe_llama_devices_with_timeout(
+            bin_path,
+            backend,
+            Duration::from_secs(DEVICE_PROBE_TIMEOUT_SECS),
+            cancel,
+        )
+        .await
+    }
+
+    async fn probe_llama_devices_with_timeout(
+        &self,
+        bin_path: &Path,
+        backend: &str,
+        timeout: Duration,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ProbedLlamaDevice>, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+
+        let backend_key = backend.trim().to_ascii_lowercase();
+        let cache_key = (bin_path.to_path_buf(), backend_key.clone());
+        {
+            let cache = self.devices_cache.lock().await;
+            if let Some(devices) = cache.get(&cache_key) {
+                return Ok(devices.clone());
+            }
+        }
+
         let mut cmd = Command::new(bin_path);
         configure_hidden_command(&mut cmd);
+        cmd.kill_on_drop(true);
         #[cfg(target_os = "macos")]
         if let Some(parent) = bin_path.parent() {
             prepend_macos_dyld_library_path(&mut cmd, parent);
         }
-        cmd.arg("--help")
+        if backend_key == "cuda" {
+            apply_cuda_runtime_env(&mut cmd, &self.paths, bin_path);
+        }
+        cmd.arg("--list-devices")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        let caps = match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+        let probe_res = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(AppError::Cancelled),
+            res = tokio::time::timeout(timeout, cmd.output()) => res,
+        };
+
+        match probe_res {
             Ok(Ok(output)) => {
                 let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
                 if !output.stderr.is_empty() {
                     text.push('\n');
                     text.push_str(&String::from_utf8_lossy(&output.stderr));
                 }
-                parse_binary_capabilities_from_help(&text)
+                let devices = parse_list_devices_output(&text);
+                if output.status.success() && !devices.is_empty() {
+                    let mut cache = self.devices_cache.lock().await;
+                    cache.insert(cache_key, devices.clone());
+                    return Ok(devices);
+                }
+                tracing::warn!(
+                    "Device probe for {} (backend={}) exited cleanly={} with {} devices; skipping cache",
+                    bin_path.display(),
+                    backend_key,
+                    output.status.success(),
+                    devices.len()
+                );
+                Ok(Vec::new())
             }
-            _ => BinaryCapabilities {
-                flash_attn_style: FlashAttnStyle::BareFlag,
-                supports_cache_ram: false,
-                supports_fit: false,
-                supports_cache_reuse: false,
-                supports_kv_unified: false,
-            },
-        };
-
-        let mut cache = self.capabilities_cache.lock().await;
-        cache.insert(bin_path.to_path_buf(), caps);
-        caps
+            Ok(Err(err)) => {
+                tracing::warn!(
+                    "Device probe spawn failed for {} (backend={}): {err}; skipping cache",
+                    bin_path.display(),
+                    backend_key
+                );
+                Ok(Vec::new())
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "Device probe timed out after {}ms for {} (backend={}); skipping cache",
+                    timeout.as_millis(),
+                    bin_path.display(),
+                    backend_key
+                );
+                Ok(Vec::new())
+            }
+        }
     }
 
     /// Starts `llama-server.exe` with the requested model & LoRA/mmproj profile.
@@ -346,6 +708,17 @@ impl SidecarManager {
     /// kill a healthy newer instance. Automatically recovers from startup VRAM OOM via a
     /// progressive ladder (tight `--fit on` → layer-aware partial offload → safe CPU fallback).
     pub async fn start(&self, config: SidecarLaunchConfig) -> Result<SidecarStatus, AppError> {
+        self.start_with_adjustment_note(config, None).await
+    }
+
+    /// Starts `llama-server` like [`Self::start`], preserving an optional pre-launch
+    /// bilingual adjustment notice (e.g. `mmproj` partial-offload VRAM clamp) in
+    /// `SidecarStatus` unless superseded by an automatic startup OOM recovery notice.
+    pub async fn start_with_adjustment_note(
+        &self,
+        config: SidecarLaunchConfig,
+        initial_note: Option<(String, String)>,
+    ) -> Result<SidecarStatus, AppError> {
         // Preempt any earlier in-flight start immediately so it exits wait_until_ready() and yields lifecycle_lock
         let my_cancel = Arc::new(CancellationToken::new());
         {
@@ -368,7 +741,25 @@ impl SidecarManager {
             return Err(AppError::Cancelled);
         }
 
+        // Clear any pending VRAM-handoff auto-restore since we are explicitly starting a model.
+        *self.paused_for_vram.lock().await = None;
+
         self.stop_locked().await?;
+
+        // Evict any warm image-generation daemon (sd-server) before allocating VRAM for llama-server.
+        let pre_start_hook = {
+            self.before_start_hook
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        };
+        if let Some(hook) = pre_start_hook {
+            hook().await;
+        }
+
+        if my_cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
 
         let model_path = PathBuf::from(&config.model_path);
         if !model_path.is_file() {
@@ -399,7 +790,7 @@ impl SidecarManager {
         let mut active_cfg = config;
         let mut port_retries: usize = 0;
         let mut oom_recoveries: u8 = 0;
-        let mut adjustment_note: Option<(String, String)> = None;
+        let mut adjustment_kind: Option<AutoAdjustmentKind> = None;
 
         loop {
             if my_cancel.is_cancelled() {
@@ -415,6 +806,37 @@ impl SidecarManager {
             // (consumed by `LocalApiServer`'s `SlotLimiter`) matches the exact `-np` passed below.
             active_cfg.parallel_slots =
                 Some(active_cfg.effective_parallel_slots_for_capabilities(capabilities));
+
+            if active_cfg.backend == "cpu" {
+                active_cfg.resolved_device_id = None;
+                active_cfg.backend_device_index = None;
+            } else if let Some(gpu_idx) = active_cfg.gpu_device_index {
+                let hw = probe_hardware_async(&self.paths).await?;
+                let filtered_idx =
+                    compute_backend_filtered_device_index(&hw.gpus, gpu_idx, &active_cfg.backend);
+                active_cfg.backend_device_index = filtered_idx;
+                if capabilities.supports_list_devices
+                    && capabilities.supports_device
+                    && active_cfg.resolved_device_id.is_none()
+                {
+                    let probed = self
+                        .probe_llama_devices(&bin_path, &active_cfg.backend, &my_cancel)
+                        .await?;
+                    active_cfg.resolved_device_id =
+                        resolve_llama_device_id(&hw.gpus, gpu_idx, &active_cfg.backend, &probed);
+                }
+                if active_cfg.resolved_device_id.is_none()
+                    && filtered_idx.is_none()
+                    && !hw.gpus.is_empty()
+                {
+                    tracing::warn!(
+                        "Selected GPU index {} is incompatible with backend '{}'; skipping env GPU pinning",
+                        gpu_idx,
+                        active_cfg.backend
+                    );
+                    active_cfg.gpu_device_index = None;
+                }
+            }
 
             let port = Self::allocate_ephemeral_port()?;
             let api_key = Self::generate_session_api_key();
@@ -473,14 +895,45 @@ impl SidecarManager {
                 .wait_until_ready_locked(port, &api_key, &my_cancel)
                 .await
             {
-                Ok(()) => {
-                    if let Some((ref fa, ref en)) = adjustment_note {
-                        let mut logs = self.logs.lock().await;
-                        logs.auto_adjusted_note_fa = Some(fa.clone());
-                        logs.auto_adjusted_note_en = Some(en.clone());
+                Ok(reported_ctx) => {
+                    let prev_ctx = active_cfg.ctx_size;
+                    if let Some(fitted_ctx) = reported_ctx {
+                        active_cfg.ctx_size = fitted_ctx;
+                        if fitted_ctx != prev_ctx {
+                            tracing::info!(
+                                "Synced effective llama-server context length: configured={prev_ctx}, active={fitted_ctx}"
+                            );
+                        }
                     }
+
+                    {
+                        let mut logs = self.logs.lock().await;
+                        if let Some(fitted_ctx) = reported_ctx {
+                            if fitted_ctx != prev_ctx {
+                                if logs.lines.len() >= MAX_LOG_LINES {
+                                    logs.lines.pop_front();
+                                }
+                                logs.lines.push_back(format!(
+                                    "[fyby] synced fitted context length: n_ctx={fitted_ctx} (configured={prev_ctx})"
+                                ));
+                            }
+                        }
+                        logs.last_config = Some(active_cfg.clone());
+                        if let Some(kind) = adjustment_kind {
+                            let (fa, en) = kind.format_note(active_cfg.ctx_size);
+                            logs.auto_adjusted_note_fa = Some(fa);
+                            logs.auto_adjusted_note_en = Some(en);
+                        } else if let Some((fa, en)) = initial_note {
+                            logs.auto_adjusted_note_fa = Some(fa);
+                            logs.auto_adjusted_note_en = Some(en);
+                        }
+                    }
+
+                    self.slot_limiter
+                        .set_capacity(active_cfg.effective_parallel_slots() as usize);
                     let mut guard = self.running.lock().await;
                     if let Some(ref mut proc_state) = *guard {
+                        proc_state.config.ctx_size = active_cfg.ctx_size;
                         proc_state.ready = true;
                     }
                     drop(guard);
@@ -531,23 +984,18 @@ impl SidecarManager {
                                 || active_cfg.kv_cache_type == "f16");
                         if oom_recoveries == 1 && can_tighten_fit {
                             let safe_ctx = active_cfg.ctx_size.clamp(512, 4096);
+                            let tightened_fit_target =
+                                next_oom_step1_fit_target_mb(active_cfg.fit_target_mb);
                             active_cfg.auto_fit = true;
                             active_cfg.fit_auto_ctx = true;
-                            active_cfg.fit_target_mb = Some(1536);
+                            active_cfg.fit_target_mb = Some(tightened_fit_target);
                             active_cfg.ctx_size = safe_ctx;
                             active_cfg.kv_cache_type = "q8_0".to_string();
                             active_cfg.flash_attn = true;
                             tracing::warn!(
-                                "Startup VRAM OOM detected; retrying automatically with --fit on --fit-target 1536 --fit-ctx {safe_ctx} and q8_0 KV cache"
+                                "Startup VRAM OOM detected; retrying automatically with --fit on --fit-target {tightened_fit_target} --fit-ctx {safe_ctx} and q8_0 KV cache"
                             );
-                            adjustment_note = Some((
-                                format!(
-                                    "برای جلوگیری از سرریز VRAM، مدل به صورت خودکار با تنظیم هوشمند حافظه گرافیکی (Auto-Fit، حافظه KV فشرده q8_0 و زمینه {safe_ctx}) بارگذاری شد."
-                                ),
-                                format!(
-                                    "VRAM was tight, so FYBY automatically re-fitted GPU layers (Auto-Fit, q8_0 KV cache, {safe_ctx} ctx) to load the model safely."
-                                ),
-                            ));
+                            adjustment_kind = Some(AutoAdjustmentKind::AutoFit);
                             continue;
                         } else if oom_recoveries <= 2
                             && (active_cfg.auto_fit || active_cfg.n_gpu_layers > 0)
@@ -571,29 +1019,13 @@ impl SidecarManager {
                                 active_cfg.backend = "cpu".to_string();
                                 active_cfg.flash_attn = false;
                                 active_cfg.kv_cache_type = "f16".to_string();
-                                adjustment_note = Some((
-                                    format!(
-                                        "به دلیل محدودیت VRAM کارت گرافیک، مدل به صورت خودکار روی پردازنده (CPU، زمینه {}) بارگذاری شد.",
-                                        active_cfg.ctx_size
-                                    ),
-                                    format!(
-                                        "GPU VRAM was insufficient for this model, so FYBY automatically switched to CPU mode ({} ctx).",
-                                        active_cfg.ctx_size
-                                    ),
-                                ));
+                                adjustment_kind = Some(AutoAdjustmentKind::CpuSwitch);
                             } else {
                                 active_cfg.flash_attn = true;
                                 active_cfg.kv_cache_type = next_kv;
-                                adjustment_note = Some((
-                                    format!(
-                                        "برای جلوگیری از سرریز VRAM، مدل به صورت خودکار با بارگذاری ترکیبی ({} لایه روی GPU، حافظه KV فشرده q8_0 و زمینه {}) اجرا شد.",
-                                        next_ngl, active_cfg.ctx_size
-                                    ),
-                                    format!(
-                                        "VRAM was tight, so FYBY automatically fell back to hybrid offload ({} GPU layers, q8_0 KV cache, {} ctx).",
-                                        next_ngl, active_cfg.ctx_size
-                                    ),
-                                ));
+                                adjustment_kind = Some(AutoAdjustmentKind::HybridOffload {
+                                    n_gpu_layers: next_ngl,
+                                });
                             }
                             tracing::warn!(
                                 "Startup VRAM OOM recovery step {oom_recoveries}: retrying with backend={}, ngl={}, ctx={}",
@@ -614,16 +1046,7 @@ impl SidecarManager {
                                 "Startup VRAM OOM final recovery step: falling back to safe CPU mode (ctx={})",
                                 active_cfg.ctx_size
                             );
-                            adjustment_note = Some((
-                                format!(
-                                    "به دلیل ناکافی بودن VRAM، مدل به صورت خودکار در حالت ایمن پردازنده (CPU، زمینه {}) بارگذاری شد.",
-                                    active_cfg.ctx_size
-                                ),
-                                format!(
-                                    "GPU VRAM could not fit this model, so FYBY automatically loaded it in safe CPU mode ({} ctx).",
-                                    active_cfg.ctx_size
-                                ),
-                            ));
+                            adjustment_kind = Some(AutoAdjustmentKind::CpuSafeFallback);
                             continue;
                         }
                     }
@@ -652,7 +1075,7 @@ impl SidecarManager {
         port: u16,
         api_key: &str,
         cancel: &CancellationToken,
-    ) -> Result<(), StartAttemptError> {
+    ) -> Result<Option<u32>, StartAttemptError> {
         let health_url = format!("http://127.0.0.1:{port}/health");
         let started = tokio::time::Instant::now();
         let mut deadline = started + Duration::from_secs(BASE_STARTUP_TIMEOUT_SECS);
@@ -731,7 +1154,7 @@ impl SidecarManager {
             if let Ok(resp) = health_resp {
                 let status = resp.status();
                 if status.is_success() {
-                    return Ok(());
+                    return self.query_effective_n_ctx(port, api_key, cancel).await;
                 }
                 if status == StatusCode::SERVICE_UNAVAILABLE {
                     // 503 means model weights are actively loading into RAM/VRAM; extend grace up to 300s
@@ -764,6 +1187,68 @@ impl SidecarManager {
         )))
     }
 
+    async fn fetch_readiness_json(
+        &self,
+        url: &str,
+        api_key: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<serde_json::Value>, StartAttemptError> {
+        let fut = async {
+            let resp = self
+                .local_http
+                .get(url)
+                .bearer_auth(api_key)
+                .timeout(Duration::from_secs(READINESS_METADATA_TIMEOUT_SECS))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<serde_json::Value>().await.ok()
+        };
+
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                let _ = self.stop_locked().await;
+                Err(StartAttemptError::Fatal(AppError::Cancelled))
+            }
+            res = fut => Ok(res),
+        }
+    }
+
+    async fn query_effective_n_ctx(
+        &self,
+        port: u16,
+        api_key: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<u32>, StartAttemptError> {
+        let props_url = format!("http://127.0.0.1:{port}/props");
+        if let Some(props_json) = self
+            .fetch_readiness_json(&props_url, api_key, cancel)
+            .await?
+        {
+            if let Some(n_ctx) = parse_n_ctx_from_props(&props_json) {
+                return Ok(Some(n_ctx));
+            }
+        }
+
+        let slots_url = format!("http://127.0.0.1:{port}/slots");
+        if let Some(slots_json) = self
+            .fetch_readiness_json(&slots_url, api_key, cancel)
+            .await?
+        {
+            if let Some(n_ctx) = parse_n_ctx_from_slots(&slots_json) {
+                return Ok(Some(n_ctx));
+            }
+        }
+
+        tracing::warn!(
+            "Failed to read effective n_ctx from llama-server /props or /slots on port {port}; keeping configured ctx_size"
+        );
+        Ok(None)
+    }
+
     async fn stop_locked(&self) -> Result<(), AppError> {
         let mut guard = self.running.lock().await;
         if let Some(mut proc_state) = guard.take() {
@@ -787,16 +1272,27 @@ impl SidecarManager {
             prev.cancel();
         }
         let _lifecycle = self.lifecycle_lock.lock().await;
+        *self.paused_for_vram.lock().await = None;
         let res = self.stop_locked().await;
         crate::hardware::invalidate_hardware_cache();
         res
     }
 
     /// Returns `(base_url, api_key, config)` for the active loopback sidecar.
+    /// If `llama-server` was paused for image-generation VRAM handoff, automatically
+    /// stops any warm `sd-server` and restores `llama-server` with its saved config.
     pub async fn active_endpoint(&self) -> Result<(String, String, SidecarLaunchConfig), AppError> {
         #[cfg(test)]
         if let Some(ep) = self.test_endpoint_override.lock().await.clone() {
             return Ok(ep);
+        }
+
+        let needs_restore = {
+            let guard = self.running.lock().await;
+            guard.is_none() && self.paused_for_vram.lock().await.is_some()
+        };
+        if needs_restore {
+            self.restore_paused_if_needed().await?;
         }
 
         let exited_info = {
@@ -1034,9 +1530,61 @@ fn detect_conservative_cache_ram_mb() -> u32 {
     compute_conservative_cache_ram_mb(ram_total_mb)
 }
 
+fn extract_positive_u32(val: Option<&serde_json::Value>) -> Option<u32> {
+    val.and_then(|v| v.as_u64())
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n > 0)
+}
+
+/// Extracts the effective `n_ctx` reported by `llama-server` `GET /props`.
+pub fn parse_n_ctx_from_props(body: &serde_json::Value) -> Option<u32> {
+    extract_positive_u32(
+        body.get("default_generation_settings")
+            .and_then(|settings| settings.get("n_ctx")),
+    )
+    .or_else(|| extract_positive_u32(body.get("n_ctx")))
+}
+
+/// Extracts the effective `n_ctx` reported by `llama-server` `GET /slots`.
+pub fn parse_n_ctx_from_slots(body: &serde_json::Value) -> Option<u32> {
+    if let Some(slots) = body.as_array() {
+        return slots
+            .iter()
+            .find_map(|slot| extract_positive_u32(slot.get("n_ctx")));
+    }
+    if let Some(slots) = body.get("slots").and_then(|v| v.as_array()) {
+        return slots
+            .iter()
+            .find_map(|slot| extract_positive_u32(slot.get("n_ctx")));
+    }
+    extract_positive_u32(body.get("n_ctx"))
+}
+
+fn help_supports_flag(help_text: &str, flag: &str) -> bool {
+    let mut rest = help_text;
+    while let Some(pos) = rest.find(flag) {
+        let before_ok = pos == 0
+            || !rest[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let after = &rest[pos + flag.len()..];
+        let after_ok = after
+            .chars()
+            .next()
+            .map(|c| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .unwrap_or(true);
+        if before_ok && after_ok {
+            return true;
+        }
+        rest = &rest[pos + flag.len()..];
+    }
+    false
+}
+
 /// Parses `<llama-server> --help` output to detect whether `--flash-attn` takes a value
-/// (`--flash-attn on`) vs legacy bare flag (`--flash-attn`), whether `--cache-ram` is supported,
-/// and whether `--fit` automatic VRAM fitting is available.
+/// (`--flash-attn on`) vs legacy bare flag (`--flash-attn`), whether `--cache-ram`, `--fit`,
+/// `--cache-reuse`, `--kv-unified`, `--list-devices`, and `--device` are supported.
 pub fn parse_binary_capabilities_from_help(help_text: &str) -> BinaryCapabilities {
     let mut flash_attn_style = FlashAttnStyle::BareFlag;
     for line in help_text.lines() {
@@ -1058,12 +1606,402 @@ pub fn parse_binary_capabilities_from_help(help_text: &str) -> BinaryCapabilitie
         || help_text.contains("--fit-target");
     let supports_cache_reuse = help_text.contains("--cache-reuse");
     let supports_kv_unified = help_text.contains("--kv-unified");
+    let supports_list_devices = help_supports_flag(help_text, "--list-devices");
+    let supports_device = help_supports_flag(help_text, "--device");
     BinaryCapabilities {
         flash_attn_style,
         supports_cache_ram,
         supports_fit,
         supports_cache_reuse,
         supports_kv_unified,
+        supports_list_devices,
+        supports_device,
+    }
+}
+
+fn parse_device_id_prefix(raw_id: &str) -> Option<(&'static str, usize)> {
+    let trimmed = raw_id.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let prefixes: &[(&str, &'static str)] = &[
+        ("vulkan", "vulkan"),
+        ("cuda", "cuda"),
+        ("metal", "metal"),
+        ("mtl", "metal"),
+        ("rocm", "rocm"),
+        ("hip", "rocm"),
+        ("sycl", "sycl"),
+        ("opencl", "opencl"),
+    ];
+    for &(prefix, backend) in prefixes {
+        if let Some(suffix) = lower.strip_prefix(prefix) {
+            if suffix.is_empty() {
+                return Some((backend, 0));
+            }
+            if suffix.chars().all(|c| c.is_ascii_digit()) {
+                let ordinal = suffix.parse::<usize>().ok()?;
+                return Some((backend, ordinal));
+            }
+        }
+    }
+    None
+}
+
+fn parse_memory_token_mb(segment: &str) -> Option<u64> {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        let num_str = pair[0].trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+        let unit = pair[1]
+            .trim_matches(|c: char| !c.is_ascii_alphabetic())
+            .to_ascii_lowercase();
+        let Ok(value) = num_str.parse::<f64>() else {
+            continue;
+        };
+        match unit.as_str() {
+            "mib" | "mb" => return Some(value.round() as u64),
+            "gib" | "gb" => return Some((value * 1024.0).round() as u64),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_device_name_and_vram(raw_desc: &str) -> (String, Option<u64>, Option<u64>) {
+    let trimmed = raw_desc.trim();
+    if let Some(without_close) = trimmed.strip_suffix(')') {
+        if let Some(open_idx) = without_close.rfind('(') {
+            let inside = &without_close[open_idx + 1..];
+            let parts: Vec<&str> = inside.split(',').collect();
+            if let Some(total_mb) = parts.first().and_then(|s| parse_memory_token_mb(s)) {
+                let free_mb = parts.get(1).and_then(|s| parse_memory_token_mb(s));
+                let name = without_close[..open_idx].trim().to_string();
+                return (name, Some(total_mb), free_mb);
+            }
+        }
+    }
+    (trimmed.to_string(), None, None)
+}
+
+/// Parses `llama-server --list-devices` stdout/stderr into structured backend-native devices.
+pub fn parse_list_devices_output(output: &str) -> Vec<ProbedLlamaDevice> {
+    let lines: Vec<&str> = output.lines().collect();
+    let start_idx = lines
+        .iter()
+        .position(|line| line.trim().eq_ignore_ascii_case("available devices:"))
+        .map(|idx| idx + 1)
+        .unwrap_or(0);
+
+    let mut devices = Vec::new();
+    for line in &lines[start_idx..] {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((raw_id, raw_desc)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let Some((backend, ordinal)) = parse_device_id_prefix(raw_id) else {
+            continue;
+        };
+        let (name, vram_total_mb, vram_free_mb) = parse_device_name_and_vram(raw_desc);
+        if name.is_empty() {
+            continue;
+        }
+        devices.push(ProbedLlamaDevice {
+            id: raw_id.trim().to_string(),
+            backend: backend.to_string(),
+            ordinal,
+            name,
+            vram_total_mb,
+            vram_free_mb,
+        });
+    }
+    devices
+}
+
+fn normalize_gpu_name(name: &str) -> String {
+    let cleaned = name
+        .to_ascii_lowercase()
+        .replace("(r)", " ")
+        .replace("(tm)", " ")
+        .replace("(c)", " ")
+        .replace(['®', '™', '©'], " ");
+    let mut normalized = String::with_capacity(cleaned.len());
+    let mut prev_space = true;
+    for ch in cleaned.chars() {
+        if ch.is_ascii_alphanumeric() {
+            normalized.push(ch);
+            prev_space = false;
+        } else if !prev_space {
+            normalized.push(' ');
+            prev_space = true;
+        }
+    }
+    normalized.trim().to_string()
+}
+
+fn infer_vendor_from_name(name: &str) -> GpuVendor {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("nvidia")
+        || lower.contains("geforce")
+        || lower.contains("rtx")
+        || lower.contains("gtx")
+        || lower.contains("quadro")
+        || lower.contains("tesla")
+        || lower.contains("titan")
+    {
+        GpuVendor::Nvidia
+    } else if lower.contains("amd") || lower.contains("radeon") || lower.contains("rx ") {
+        GpuVendor::Amd
+    } else if lower.contains("intel")
+        || lower.contains("uhd")
+        || lower.contains("iris")
+        || lower.contains("arc")
+    {
+        GpuVendor::Intel
+    } else if lower.contains("apple") {
+        GpuVendor::Apple
+    } else {
+        GpuVendor::Unknown
+    }
+}
+
+fn vram_within_tolerance(a_mb: u64, b_mb: u64) -> bool {
+    if a_mb == 0 || b_mb == 0 {
+        return true;
+    }
+    let tolerance = (a_mb.max(b_mb) / 5).max(512);
+    a_mb.abs_diff(b_mb) <= tolerance
+}
+
+fn is_filler_gpu_token(token: &str) -> bool {
+    matches!(
+        token,
+        "graphics" | "gpu" | "series" | "controller" | "adapter" | "video" | "display" | "family"
+    )
+}
+
+fn score_gpu_name_match(norm_target: &str, norm_candidate: &str) -> Option<u32> {
+    if norm_target.is_empty() || norm_candidate.is_empty() {
+        return None;
+    }
+    if norm_target == norm_candidate {
+        return Some(100);
+    }
+    if norm_target.contains(norm_candidate) || norm_candidate.contains(norm_target) {
+        return Some(85);
+    }
+
+    let target_tokens: Vec<&str> = norm_target
+        .split_whitespace()
+        .filter(|t| !is_filler_gpu_token(t))
+        .collect();
+    let cand_tokens: Vec<&str> = norm_candidate
+        .split_whitespace()
+        .filter(|t| !is_filler_gpu_token(t))
+        .collect();
+    if target_tokens.is_empty() || cand_tokens.is_empty() {
+        return None;
+    }
+
+    // Model-number tokens (e.g. "4070", "3060", "770", "7900") must agree when both sides have them.
+    let target_nums: Vec<&str> = target_tokens
+        .iter()
+        .copied()
+        .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+        .collect();
+    let cand_nums: Vec<&str> = cand_tokens
+        .iter()
+        .copied()
+        .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+        .collect();
+    if !target_nums.is_empty()
+        && !cand_nums.is_empty()
+        && !target_nums.iter().any(|n| cand_nums.contains(n))
+    {
+        return None;
+    }
+
+    let shared = target_tokens
+        .iter()
+        .filter(|t| cand_tokens.contains(t))
+        .count();
+    if shared == 0 {
+        return None;
+    }
+    let union = target_tokens.len() + cand_tokens.len() - shared;
+    let jaccard = (shared * 100) / union.max(1);
+    if jaccard >= 40 {
+        Some(40 + (jaccard as u32 * 40) / 100)
+    } else {
+        None
+    }
+}
+
+fn adapters_equivalent_for_ordinal(a: &GpuAdapterInfo, b: &GpuAdapterInfo) -> bool {
+    if a.vendor != GpuVendor::Unknown && b.vendor != GpuVendor::Unknown && a.vendor != b.vendor {
+        return false;
+    }
+    normalize_gpu_name(&a.name) == normalize_gpu_name(&b.name)
+        && vram_within_tolerance(a.vram_total_mb, b.vram_total_mb)
+}
+
+/// Resolves the backend-native `--device` identifier (e.g. `"Vulkan1"`, `"CUDA0"`) matching
+/// `gpus[gpu_device_index]` against `probed_devices` using normalized name, vendor, VRAM
+/// tolerance, and deterministic ordinal tie-breaking for identical cards.
+pub fn resolve_llama_device_id(
+    gpus: &[GpuAdapterInfo],
+    gpu_device_index: usize,
+    backend: &str,
+    probed_devices: &[ProbedLlamaDevice],
+) -> Option<String> {
+    let backend_lower = backend.trim().to_ascii_lowercase();
+    if backend_lower == "cpu" {
+        return None;
+    }
+    let target = gpus.get(gpu_device_index)?;
+    let target_vendor = if target.vendor != GpuVendor::Unknown {
+        target.vendor
+    } else {
+        infer_vendor_from_name(&target.name)
+    };
+    if backend_lower == "cuda"
+        && target_vendor != GpuVendor::Nvidia
+        && target_vendor != GpuVendor::Unknown
+        && !target.cuda_capable
+    {
+        return None;
+    }
+
+    let norm_target = normalize_gpu_name(&target.name);
+    let mut scored: Vec<(u32, usize, &ProbedLlamaDevice)> = Vec::new();
+
+    for (pos, dev) in probed_devices.iter().enumerate() {
+        if !dev.backend.eq_ignore_ascii_case(&backend_lower) {
+            continue;
+        }
+        let dev_vendor = infer_vendor_from_name(&dev.name);
+        if target_vendor != GpuVendor::Unknown
+            && dev_vendor != GpuVendor::Unknown
+            && target_vendor != dev_vendor
+        {
+            continue;
+        }
+
+        let norm_dev = normalize_gpu_name(&dev.name);
+        let Some(name_score) = score_gpu_name_match(&norm_target, &norm_dev) else {
+            continue;
+        };
+
+        let vram_bonus: u32 = match (target.vram_total_mb, dev.vram_total_mb) {
+            (t, Some(d)) if t > 0 && d > 0 => {
+                let diff = t.abs_diff(d);
+                let tight = (t.max(d) / 10).max(256);
+                let loose = (t.max(d) / 5).max(512);
+                if diff <= tight {
+                    30
+                } else if diff <= loose {
+                    15
+                } else {
+                    0
+                }
+            }
+            _ => 10,
+        };
+
+        let vendor_bonus: u32 =
+            if target_vendor != GpuVendor::Unknown && target_vendor == dev_vendor {
+                20
+            } else {
+                0
+            };
+
+        scored.push((name_score + vram_bonus + vendor_bonus, pos, dev));
+    }
+
+    let best_score = scored.iter().map(|(s, _, _)| *s).max()?;
+    let mut tied: Vec<(usize, &ProbedLlamaDevice)> = scored
+        .into_iter()
+        .filter(|(s, _, _)| *s == best_score)
+        .map(|(_, pos, dev)| (pos, dev))
+        .collect();
+    tied.sort_by_key(|(pos, dev)| (dev.ordinal, *pos));
+
+    let target_ordinal = gpus[..gpu_device_index]
+        .iter()
+        .filter(|prev| adapters_equivalent_for_ordinal(prev, target))
+        .count();
+
+    tied.get(target_ordinal)
+        .or_else(|| tied.last())
+        .map(|(_, dev)| dev.id.clone())
+}
+
+/// Computes the backend-filtered GPU index for fallback environment-variable pinning
+/// (`CUDA_VISIBLE_DEVICES` / `GGML_VK_VISIBLE_DEVICES`) when `--list-devices` is unavailable
+/// or no probed device matched.
+pub fn compute_backend_filtered_device_index(
+    gpus: &[GpuAdapterInfo],
+    gpu_device_index: usize,
+    backend: &str,
+) -> Option<usize> {
+    let backend_lower = backend.trim().to_ascii_lowercase();
+    if backend_lower == "cpu" {
+        return None;
+    }
+    let target = gpus.get(gpu_device_index)?;
+    match backend_lower.as_str() {
+        "cuda" => {
+            let is_cuda = |g: &GpuAdapterInfo| g.vendor == GpuVendor::Nvidia || g.cuda_capable;
+            if !is_cuda(target) {
+                return None;
+            }
+            Some(
+                gpus[..gpu_device_index]
+                    .iter()
+                    .filter(|g| is_cuda(g))
+                    .count(),
+            )
+        }
+        "vulkan" => {
+            let is_vk = |g: &GpuAdapterInfo| g.vendor != GpuVendor::Apple;
+            if !is_vk(target) {
+                return None;
+            }
+            Some(gpus[..gpu_device_index].iter().filter(|g| is_vk(g)).count())
+        }
+        "metal" => {
+            let is_metal = |g: &GpuAdapterInfo| g.vendor == GpuVendor::Apple || g.source == "metal";
+            if !is_metal(target) {
+                return None;
+            }
+            Some(
+                gpus[..gpu_device_index]
+                    .iter()
+                    .filter(|g| is_metal(g))
+                    .count(),
+            )
+        }
+        _ => Some(gpu_device_index),
+    }
+}
+
+fn apply_cuda_runtime_env(cmd: &mut Command, paths: &AppPaths, bin_path: &Path) {
+    cmd.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+    let cuda_dir = paths.cuda_dir();
+    if cuda_dir.exists() {
+        let mut paths_vec = vec![cuda_dir];
+        if let Some(parent) = bin_path.parent() {
+            paths_vec.push(parent.to_path_buf());
+        }
+        if let Some(existing_path) = std::env::var_os("PATH") {
+            paths_vec.extend(std::env::split_paths(&existing_path));
+        }
+        if let Ok(joined) = std::env::join_paths(paths_vec) {
+            cmd.env("PATH", joined);
+        }
     }
 }
 
@@ -1248,29 +2186,34 @@ pub fn build_sidecar_command(
     }
 
     // Backend isolation & multi-GPU device pinning
+    let resolved_device = if config.backend != "cpu" && capabilities.supports_device {
+        config
+            .resolved_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
     if config.backend == "cuda" {
-        let cuda_dir = paths.cuda_dir();
-        if cuda_dir.exists() {
-            let mut paths_vec = vec![cuda_dir];
-            if let Some(parent) = bin_path.parent() {
-                paths_vec.push(parent.to_path_buf());
-            }
-            if let Some(existing_path) = std::env::var_os("PATH") {
-                paths_vec.extend(std::env::split_paths(&existing_path));
-            }
-            if let Ok(joined) = std::env::join_paths(paths_vec) {
-                cmd.env("PATH", joined);
-            }
-        }
-        if let Some(idx) = config.gpu_device_index {
+        apply_cuda_runtime_env(&mut cmd, paths, bin_path);
+        if let Some(device_id) = resolved_device {
+            cmd.arg("--device").arg(device_id);
+        } else if let Some(idx) = config.backend_device_index.or(config.gpu_device_index) {
             cmd.env("CUDA_VISIBLE_DEVICES", idx.to_string());
         }
     } else if config.backend == "vulkan" {
-        if let Some(idx) = config.gpu_device_index {
+        if let Some(device_id) = resolved_device {
+            cmd.arg("--device").arg(device_id);
+        } else if let Some(idx) = config.backend_device_index.or(config.gpu_device_index) {
             cmd.env("GGML_VK_VISIBLE_DEVICES", idx.to_string());
         }
     } else if config.backend == "metal" {
         // Apple Metal uses unified GPU memory on macOS; DYLD_LIBRARY_PATH is configured above.
+        if let Some(device_id) = resolved_device {
+            cmd.arg("--device").arg(device_id);
+        }
     } else if config.backend == "cpu" {
         cmd.env("GGML_VK_VISIBLE_DEVICES", "");
         cmd.env("CUDA_VISIBLE_DEVICES", "");
@@ -1367,26 +2310,47 @@ pub fn format_early_exit_error(
     }
 }
 
+fn log_contains_device_prefix_colon(lower: &str, prefix: &str) -> bool {
+    let mut offset = 0;
+    while let Some(rel) = lower[offset..].find(prefix) {
+        let start = offset + rel;
+        let before_ok = start == 0
+            || !lower[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        let after = &lower[start + prefix.len()..];
+        if before_ok {
+            let digits_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if after.as_bytes().get(digits_len) == Some(&b':') {
+                return true;
+            }
+        }
+        offset = start + prefix.len();
+    }
+    false
+}
+
 /// Detects active inference backend from `llama-server` startup logs so the UI never
 /// displays a false `"cuda"` badge if a Vulkan or CPU build actually ran.
 pub fn detect_backend_from_log_line(line: &str) -> Option<&'static str> {
     let lower = line.to_ascii_lowercase();
     if (lower.contains("ggml_cuda_init: found") && !lower.contains("found 0"))
-        || lower.contains("cuda0:")
-        || (lower.contains("ggml_cuda") && lower.contains("device 0"))
+        || log_contains_device_prefix_colon(&lower, "cuda")
+        || (lower.contains("ggml_cuda") && lower.contains("device "))
     {
         return Some("cuda");
     }
     if (lower.contains("ggml_vulkan: found") && !lower.contains("found 0"))
-        || lower.contains("vulkan0:")
+        || log_contains_device_prefix_colon(&lower, "vulkan")
     {
         return Some("vulkan");
     }
     if (lower.contains("ggml_metal")
         && !lower.contains("found 0")
         && !lower.contains("ggml_metal_disable"))
-        || lower.contains("metal:")
-        || lower.contains("metal0:")
+        || log_contains_device_prefix_colon(&lower, "metal")
+        || log_contains_device_prefix_colon(&lower, "mtl")
         || lower.contains("using device metal")
     {
         return Some("metal");
@@ -1416,6 +2380,8 @@ pub fn detect_oom_line(line: &str) -> bool {
         || lower.contains("cudaerrormemoryallocation")
         || lower.contains("vk_error_out_of_device_memory")
         || lower.contains("vk::device::allocatememory")
+        || lower.contains("kiogpucommandbuffercallbackerroroutofmemory")
+        || lower.contains("mtlcommandbufferstatuserror")
         || lower.contains("failed to allocate")
         || lower.contains("not enough vram")
         || lower.contains("unable to allocate")
@@ -1447,6 +2413,8 @@ mod tests {
             binary_override: None,
             no_mmap: false,
             gpu_device_index: None,
+            resolved_device_id: None,
+            backend_device_index: None,
             cache_ram_mb: None,
             auto_fit: false,
             fit_target_mb: None,
@@ -1487,6 +2455,12 @@ mod tests {
         assert!(detect_oom_line(
             "llama_kv_cache_init: failed to allocate buffer"
         ));
+        assert!(detect_oom_line(
+            "ggml_metal_graph_compute: command buffer failed: kIOGPUCommandBufferCallbackErrorOutOfMemory"
+        ));
+        assert!(detect_oom_line(
+            "ggml_metal: MTLCommandBufferStatusError (code 5)"
+        ));
         assert!(!detect_oom_line("srv  update_slots: all slots are idle"));
     }
 
@@ -1499,6 +2473,8 @@ mod tests {
   -kvu, --kv-unified                use single unified KV buffer for the KV cache of all sequences
   -fit, --fit [on|off]              whether to adjust unset arguments to fit in device memory
   -fitt, --fit-target MiB           target margin per device for --fit
+  --list-devices                    list available devices and exit
+  -dev, --device <dev1,dev2,..>     comma-separated list of devices to use for offloading
 "#;
         let modern = parse_binary_capabilities_from_help(modern_help);
         assert_eq!(modern.flash_attn_style, FlashAttnStyle::ValueArg);
@@ -1506,6 +2482,8 @@ mod tests {
         assert!(modern.supports_fit);
         assert!(modern.supports_cache_reuse);
         assert!(modern.supports_kv_unified);
+        assert!(modern.supports_list_devices);
+        assert!(modern.supports_device);
 
         let legacy_help = r#"
   -fa, --flash-attn                 enable Flash Attention (default: disabled)
@@ -1517,6 +2495,13 @@ mod tests {
         assert!(!legacy.supports_fit);
         assert!(!legacy.supports_cache_reuse);
         assert!(!legacy.supports_kv_unified);
+        assert!(!legacy.supports_list_devices);
+        assert!(!legacy.supports_device);
+
+        // `--list-devices` alone must NOT falsely trigger `supports_device`
+        let list_only = parse_binary_capabilities_from_help("  --list-devices   list devices\n");
+        assert!(list_only.supports_list_devices);
+        assert!(!list_only.supports_device);
     }
 
     #[test]
@@ -1587,6 +2572,8 @@ mod tests {
                 supports_fit: true,
                 supports_cache_reuse: true,
                 supports_kv_unified: true,
+                supports_list_devices: true,
+                supports_device: true,
             },
             1024,
         );
@@ -1632,6 +2619,8 @@ mod tests {
                 supports_fit: true,
                 supports_cache_reuse: true,
                 supports_kv_unified: true,
+                supports_list_devices: true,
+                supports_device: true,
             },
             1024,
         );
@@ -1660,6 +2649,8 @@ mod tests {
                 supports_fit: true,
                 supports_cache_reuse: true,
                 supports_kv_unified: true,
+                supports_list_devices: true,
+                supports_device: true,
             },
             1024,
         );
@@ -1673,7 +2664,7 @@ mod tests {
             .any(|w| w == ["--cache-type-k", "q8_0"]));
         assert!(!no_fa_args.iter().any(|a| a == "--cache-type-v"));
 
-        // CUDA pinning test
+        // CUDA pinning test (legacy binary without --device falls back to CUDA_VISIBLE_DEVICES + PCI_BUS_ID)
         let mut cuda_cfg = sample_launch_config("cuda");
         cuda_cfg.gpu_device_index = Some(0);
         let cuda_cmd = build_sidecar_command(
@@ -1688,6 +2679,8 @@ mod tests {
                 supports_fit: false,
                 supports_cache_reuse: false,
                 supports_kv_unified: false,
+                supports_list_devices: false,
+                supports_device: false,
             },
             512,
         );
@@ -1703,6 +2696,10 @@ mod tests {
                 })
             })
             .collect();
+        assert_eq!(
+            cuda_envs.get("CUDA_DEVICE_ORDER").map(String::as_str),
+            Some("PCI_BUS_ID")
+        );
         assert_eq!(
             cuda_envs.get("CUDA_VISIBLE_DEVICES").map(String::as_str),
             Some("0")
@@ -1722,6 +2719,8 @@ mod tests {
                 supports_fit: true,
                 supports_cache_reuse: true,
                 supports_kv_unified: true,
+                supports_list_devices: true,
+                supports_device: true,
             },
             1024,
         );
@@ -1771,6 +2770,8 @@ mod tests {
                 supports_fit: true,
                 supports_cache_reuse: true,
                 supports_kv_unified: true,
+                supports_list_devices: true,
+                supports_device: true,
             },
             1024,
         );
@@ -1836,6 +2837,8 @@ mod tests {
             supports_fit: true,
             supports_cache_reuse: true,
             supports_kv_unified: true,
+            supports_list_devices: true,
+            supports_device: true,
         };
         let legacy_caps = BinaryCapabilities {
             flash_attn_style: FlashAttnStyle::BareFlag,
@@ -1843,13 +2846,15 @@ mod tests {
             supports_fit: false,
             supports_cache_reuse: false,
             supports_kv_unified: false,
+            supports_list_devices: false,
+            supports_device: false,
         };
 
         // 1. Modern GPU launch with -np 2 emits -tb, -b, -ub, -np 2, --kv-unified, and --cache-reuse
         let mut gpu_cfg = sample_launch_config("cuda");
         gpu_cfg.ctx_size = 8192;
         gpu_cfg.threads = 7;
-        gpu_cfg.threads_batch = Some(14);
+        gpu_cfg.threads_batch = Some(8);
         gpu_cfg.batch_size = Some(2048);
         gpu_cfg.ubatch_size = Some(512);
         gpu_cfg.parallel_slots = Some(2);
@@ -1870,12 +2875,33 @@ mod tests {
             .map(|a| a.to_string_lossy().to_string())
             .collect();
         assert!(gpu_args.windows(2).any(|w| w == ["-t", "7"]));
-        assert!(gpu_args.windows(2).any(|w| w == ["-tb", "14"]));
+        assert!(gpu_args.windows(2).any(|w| w == ["-tb", "8"]));
         assert!(gpu_args.windows(2).any(|w| w == ["-b", "2048"]));
         assert!(gpu_args.windows(2).any(|w| w == ["-ub", "512"]));
         assert!(gpu_args.windows(2).any(|w| w == ["-np", "2"]));
         assert!(gpu_args.iter().any(|a| a == "--kv-unified"));
         assert!(gpu_args.windows(2).any(|w| w == ["--cache-reuse", "256"]));
+
+        // Apple Silicon 4P+4E launch emits P-core capped -t 4 and -tb 4
+        let mut apple_cfg = sample_launch_config("metal");
+        apple_cfg.threads = 4;
+        apple_cfg.threads_batch = Some(4);
+        let apple_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &apple_cfg,
+            12403,
+            "k",
+            modern_caps,
+            1024,
+        );
+        let apple_args: Vec<String> = apple_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(apple_args.windows(2).any(|w| w == ["-t", "4"]));
+        assert!(apple_args.windows(2).any(|w| w == ["-tb", "4"]));
 
         // 2. Binary lacking --kv-unified MUST force -np 1 (never divide n_ctx across slots)
         let no_kvu_cmd = build_sidecar_command(
@@ -1990,5 +3016,833 @@ mod tests {
         assert_eq!(deserialized.ubatch_size, None);
         assert_eq!(deserialized.parallel_slots, None);
         assert_eq!(deserialized.cache_reuse_tokens, None);
+        assert_eq!(deserialized.resolved_device_id, None);
+        assert_eq!(deserialized.backend_device_index, None);
+    }
+
+    fn make_gpu(name: &str, vendor: GpuVendor, vram_mb: u64, cuda_capable: bool) -> GpuAdapterInfo {
+        GpuAdapterInfo {
+            name: name.into(),
+            vendor,
+            vram_total_mb: vram_mb,
+            vram_free_mb: Some(vram_mb.saturating_sub(512)),
+            driver_version: None,
+            cuda_capable,
+            compute_capability: None,
+            pci_vendor_id: None,
+            source: if cuda_capable { "nvml" } else { "dxgi" }.into(),
+        }
+    }
+
+    #[test]
+    fn parses_vulkan_and_cuda_list_devices_and_resolves_hybrid_order_mismatch() {
+        let vulkan_output = r#"
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = Intel(R) UHD Graphics 770 (Intel) | uma: 1 | fp16: 1
+ggml_vulkan: 1 = NVIDIA GeForce RTX 4070 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1
+Available devices:
+  Vulkan0: Intel(R) UHD Graphics 770 (16230 MiB, 16230 MiB free)
+  Vulkan1: NVIDIA GeForce RTX 4070 Laptop GPU (8188 MiB, 7900 MiB free)
+"#;
+        let vk_devices = parse_list_devices_output(vulkan_output);
+        assert_eq!(vk_devices.len(), 2);
+        assert_eq!(vk_devices[0].id, "Vulkan0");
+        assert_eq!(vk_devices[0].backend, "vulkan");
+        assert_eq!(vk_devices[0].ordinal, 0);
+        assert_eq!(vk_devices[0].name, "Intel(R) UHD Graphics 770");
+        assert_eq!(vk_devices[0].vram_total_mb, Some(16230));
+        assert_eq!(vk_devices[0].vram_free_mb, Some(16230));
+        assert_eq!(vk_devices[1].id, "Vulkan1");
+        assert_eq!(vk_devices[1].name, "NVIDIA GeForce RTX 4070 Laptop GPU");
+        assert_eq!(vk_devices[1].vram_total_mb, Some(8188));
+        assert_eq!(vk_devices[1].vram_free_mb, Some(7900));
+
+        // HardwareProfile.gpus places NVML NVIDIA at index 0 and DXGI Intel at index 1,
+        // which is inverted relative to Vulkan0 (Intel) and Vulkan1 (NVIDIA).
+        let gpus = vec![
+            make_gpu(
+                "NVIDIA GeForce RTX 4070 Laptop GPU",
+                GpuVendor::Nvidia,
+                8192,
+                true,
+            ),
+            make_gpu("Intel(R) UHD Graphics 770", GpuVendor::Intel, 16384, false),
+        ];
+        assert_eq!(
+            resolve_llama_device_id(&gpus, 0, "vulkan", &vk_devices).as_deref(),
+            Some("Vulkan1")
+        );
+        assert_eq!(
+            resolve_llama_device_id(&gpus, 1, "vulkan", &vk_devices).as_deref(),
+            Some("Vulkan0")
+        );
+        // CPU backend must never resolve a GPU device ID
+        assert_eq!(resolve_llama_device_id(&gpus, 0, "cpu", &vk_devices), None);
+
+        let cuda_output = r#"
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 3060 (12288 MiB, 11900 MiB free)
+  CUDA1: NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)
+"#;
+        let cuda_devices = parse_list_devices_output(cuda_output);
+        assert_eq!(cuda_devices.len(), 2);
+        assert_eq!(cuda_devices[0].id, "CUDA0");
+        assert_eq!(cuda_devices[1].id, "CUDA1");
+
+        let cuda_gpus = vec![
+            make_gpu("NVIDIA GeForce RTX 4090", GpuVendor::Nvidia, 24576, true),
+            make_gpu("NVIDIA GeForce RTX 3060", GpuVendor::Nvidia, 12288, true),
+        ];
+        assert_eq!(
+            resolve_llama_device_id(&cuda_gpus, 0, "cuda", &cuda_devices).as_deref(),
+            Some("CUDA1")
+        );
+        assert_eq!(
+            resolve_llama_device_id(&cuda_gpus, 1, "cuda", &cuda_devices).as_deref(),
+            Some("CUDA0")
+        );
+    }
+
+    #[test]
+    fn resolves_identical_dual_gpu_cards_deterministically_by_ordinal() {
+        let cuda_devices = parse_list_devices_output(
+            r#"
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)
+  CUDA1: NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)
+"#,
+        );
+        let dual_cuda_gpus = vec![
+            make_gpu("NVIDIA GeForce RTX 4090", GpuVendor::Nvidia, 24576, true),
+            make_gpu("NVIDIA GeForce RTX 4090", GpuVendor::Nvidia, 24576, true),
+        ];
+        assert_eq!(
+            resolve_llama_device_id(&dual_cuda_gpus, 0, "cuda", &cuda_devices).as_deref(),
+            Some("CUDA0")
+        );
+        assert_eq!(
+            resolve_llama_device_id(&dual_cuda_gpus, 1, "cuda", &cuda_devices).as_deref(),
+            Some("CUDA1")
+        );
+
+        // Hybrid workstation with Intel iGPU + two identical RTX 4090s on Vulkan
+        let vk_devices = parse_list_devices_output(
+            r#"
+Available devices:
+  Vulkan0: Intel(R) UHD Graphics 770 (16230 MiB, 16230 MiB free)
+  Vulkan1: NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)
+  Vulkan2: NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)
+"#,
+        );
+        let hybrid_gpus = vec![
+            make_gpu("NVIDIA GeForce RTX 4090", GpuVendor::Nvidia, 24576, true),
+            make_gpu("NVIDIA GeForce RTX 4090", GpuVendor::Nvidia, 24576, true),
+            make_gpu("Intel(R) UHD Graphics 770", GpuVendor::Intel, 16384, false),
+        ];
+        assert_eq!(
+            resolve_llama_device_id(&hybrid_gpus, 0, "vulkan", &vk_devices).as_deref(),
+            Some("Vulkan1")
+        );
+        assert_eq!(
+            resolve_llama_device_id(&hybrid_gpus, 1, "vulkan", &vk_devices).as_deref(),
+            Some("Vulkan2")
+        );
+        assert_eq!(
+            resolve_llama_device_id(&hybrid_gpus, 2, "vulkan", &vk_devices).as_deref(),
+            Some("Vulkan0")
+        );
+    }
+
+    #[test]
+    fn build_sidecar_command_emits_device_flag_sets_cuda_pci_order_and_falls_back_on_legacy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+
+        let modern_caps = BinaryCapabilities {
+            flash_attn_style: FlashAttnStyle::ValueArg,
+            supports_cache_ram: true,
+            supports_fit: true,
+            supports_cache_reuse: true,
+            supports_kv_unified: true,
+            supports_list_devices: true,
+            supports_device: true,
+        };
+        let legacy_caps = BinaryCapabilities {
+            flash_attn_style: FlashAttnStyle::BareFlag,
+            supports_cache_ram: false,
+            supports_fit: false,
+            supports_cache_reuse: false,
+            supports_kv_unified: false,
+            supports_list_devices: false,
+            supports_device: false,
+        };
+
+        // 1. Modern Vulkan with resolved device ID emits `--device Vulkan1` and omits GGML_VK_VISIBLE_DEVICES
+        let mut vk_cfg = sample_launch_config("vulkan");
+        vk_cfg.gpu_device_index = Some(0);
+        vk_cfg.resolved_device_id = Some("Vulkan1".into());
+        let vk_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &vk_cfg,
+            12500,
+            "k",
+            modern_caps,
+            1024,
+        );
+        let vk_args: Vec<String> = vk_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let vk_envs: HashMap<String, String> = vk_cmd
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| {
+                v.map(|val| {
+                    (
+                        k.to_string_lossy().to_string(),
+                        val.to_string_lossy().to_string(),
+                    )
+                })
+            })
+            .collect();
+        assert!(vk_args.windows(2).any(|w| w == ["--device", "Vulkan1"]));
+        assert!(!vk_envs.contains_key("GGML_VK_VISIBLE_DEVICES"));
+
+        // 2. Modern CUDA with resolved device ID emits `--device CUDA1`, sets CUDA_DEVICE_ORDER=PCI_BUS_ID, and omits CUDA_VISIBLE_DEVICES
+        let mut cuda_cfg = sample_launch_config("cuda");
+        cuda_cfg.gpu_device_index = Some(0);
+        cuda_cfg.resolved_device_id = Some("CUDA1".into());
+        let cuda_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &cuda_cfg,
+            12501,
+            "k",
+            modern_caps,
+            1024,
+        );
+        let cuda_args: Vec<String> = cuda_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let cuda_envs: HashMap<String, String> = cuda_cmd
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| {
+                v.map(|val| {
+                    (
+                        k.to_string_lossy().to_string(),
+                        val.to_string_lossy().to_string(),
+                    )
+                })
+            })
+            .collect();
+        assert!(cuda_args.windows(2).any(|w| w == ["--device", "CUDA1"]));
+        assert_eq!(
+            cuda_envs.get("CUDA_DEVICE_ORDER").map(String::as_str),
+            Some("PCI_BUS_ID")
+        );
+        assert!(!cuda_envs.contains_key("CUDA_VISIBLE_DEVICES"));
+
+        // 3. Legacy binary without --device falls back to backend-filtered env var
+        let gpus = vec![
+            make_gpu("Intel(R) UHD Graphics 770", GpuVendor::Intel, 16384, false),
+            make_gpu("NVIDIA GeForce RTX 4070", GpuVendor::Nvidia, 8192, true),
+        ];
+        assert_eq!(
+            compute_backend_filtered_device_index(&gpus, 1, "cuda"),
+            Some(0)
+        );
+        assert_eq!(
+            compute_backend_filtered_device_index(&gpus, 0, "cuda"),
+            None
+        );
+
+        let mut legacy_cuda_cfg = sample_launch_config("cuda");
+        legacy_cuda_cfg.gpu_device_index = Some(1);
+        legacy_cuda_cfg.backend_device_index =
+            compute_backend_filtered_device_index(&gpus, 1, "cuda");
+        legacy_cuda_cfg.resolved_device_id = Some("CUDA0".into());
+        let legacy_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &legacy_cuda_cfg,
+            12502,
+            "k",
+            legacy_caps,
+            512,
+        );
+        let legacy_args: Vec<String> = legacy_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let legacy_envs: HashMap<String, String> = legacy_cmd
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| {
+                v.map(|val| {
+                    (
+                        k.to_string_lossy().to_string(),
+                        val.to_string_lossy().to_string(),
+                    )
+                })
+            })
+            .collect();
+        assert!(!legacy_args.iter().any(|a| a == "--device"));
+        assert_eq!(
+            legacy_envs.get("CUDA_DEVICE_ORDER").map(String::as_str),
+            Some("PCI_BUS_ID")
+        );
+        assert_eq!(
+            legacy_envs.get("CUDA_VISIBLE_DEVICES").map(String::as_str),
+            Some("0")
+        );
+
+        // 4. CPU backend must NEVER emit `--device` even if resolved_device_id is populated
+        let mut cpu_cfg = sample_launch_config("cpu");
+        cpu_cfg.gpu_device_index = Some(1);
+        cpu_cfg.resolved_device_id = Some("Vulkan1".into());
+        let cpu_cmd = build_sidecar_command(
+            Path::new("llama-server"),
+            &paths,
+            &cpu_cfg,
+            12503,
+            "k",
+            modern_caps,
+            512,
+        );
+        let cpu_args: Vec<String> = cpu_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let cpu_envs: HashMap<String, String> = cpu_cmd
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| {
+                v.map(|val| {
+                    (
+                        k.to_string_lossy().to_string(),
+                        val.to_string_lossy().to_string(),
+                    )
+                })
+            })
+            .collect();
+        assert!(!cpu_args.iter().any(|a| a == "--device"));
+        assert!(!cpu_envs.contains_key("CUDA_DEVICE_ORDER"));
+        assert_eq!(
+            cpu_envs.get("GGML_VK_VISIBLE_DEVICES").map(String::as_str),
+            Some("")
+        );
+        assert_eq!(
+            cpu_envs.get("CUDA_VISIBLE_DEVICES").map(String::as_str),
+            Some("")
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_llama_devices_executes_and_caches_per_binary_and_backend() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let manager = SidecarManager::new(paths, Client::new());
+
+        let counter_file = tmp.path().join("calls.log");
+        let script_path = tmp.path().join("fake-llama-server.sh");
+        let script = format!(
+            "#!/bin/sh\necho \"$CUDA_DEVICE_ORDER\" >> \"{}\"\necho \"Available devices:\"\necho \"  CUDA0: NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)\"\n",
+            counter_file.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).unwrap();
+
+        let cancel = CancellationToken::new();
+        let first = manager
+            .probe_llama_devices(&script_path, "cuda", &cancel)
+            .await
+            .unwrap();
+        let second = manager
+            .probe_llama_devices(&script_path, "cuda", &cancel)
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "CUDA0");
+        assert_eq!(second, first);
+
+        // Second call for same (binary, backend) must hit cache; first call must pass CUDA_DEVICE_ORDER=PCI_BUS_ID
+        let calls = std::fs::read_to_string(&counter_file).unwrap();
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(lines, vec!["PCI_BUS_ID"]);
+    }
+
+    #[test]
+    fn parses_effective_n_ctx_from_props_and_slots_payloads() {
+        let props = serde_json::json!({
+            "default_generation_settings": {
+                "n_ctx": 12288,
+                "n_predict": -1
+            },
+            "total_slots": 2
+        });
+        assert_eq!(parse_n_ctx_from_props(&props), Some(12288));
+
+        let top_level_props = serde_json::json!({ "n_ctx": 6144 });
+        assert_eq!(parse_n_ctx_from_props(&top_level_props), Some(6144));
+
+        let missing_props = serde_json::json!({
+            "default_generation_settings": { "n_ctx": 0 }
+        });
+        assert_eq!(parse_n_ctx_from_props(&missing_props), None);
+
+        let slots = serde_json::json!([
+            { "id": 0, "n_ctx": 3072, "is_processing": false },
+            { "id": 1, "n_ctx": 3072, "is_processing": false }
+        ]);
+        assert_eq!(parse_n_ctx_from_slots(&slots), Some(3072));
+
+        let wrapped_slots = serde_json::json!({
+            "slots": [{ "id": 0, "n_ctx": 2048 }]
+        });
+        assert_eq!(parse_n_ctx_from_slots(&wrapped_slots), Some(2048));
+
+        let empty_slots = serde_json::json!([]);
+        assert_eq!(parse_n_ctx_from_slots(&empty_slots), None);
+    }
+
+    #[test]
+    fn formats_auto_adjustment_notes_with_fitted_context_length() {
+        let (fa, en) = AutoAdjustmentKind::AutoFit.format_note(12288);
+        assert!(fa.contains("12288"));
+        assert!(en.contains("12288 ctx"));
+
+        let (fa_hybrid, en_hybrid) =
+            AutoAdjustmentKind::HybridOffload { n_gpu_layers: 20 }.format_note(3072);
+        assert!(fa_hybrid.contains("20"));
+        assert!(fa_hybrid.contains("3072"));
+        assert!(en_hybrid.contains("20 GPU layers"));
+        assert!(en_hybrid.contains("3072 ctx"));
+    }
+
+    async fn spawn_mock_readiness_server(
+        expected_token: String,
+        props_response: Option<(u16, String)>,
+        slots_response: Option<(u16, String)>,
+        props_delay: Duration,
+    ) -> (u16, JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    break;
+                };
+                if n == 0 {
+                    continue;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let auth_header = format!("authorization: bearer {expected_token}");
+                let has_auth = req
+                    .lines()
+                    .any(|line| line.to_ascii_lowercase().trim() == auth_header);
+
+                let first_line = req.lines().next().unwrap_or_default();
+                let (status, body) = if !has_auth {
+                    (401, r#"{"error":"unauthorized"}"#.to_string())
+                } else if first_line.starts_with("GET /props ") {
+                    if !props_delay.is_zero() {
+                        tokio::time::sleep(props_delay).await;
+                    }
+                    props_response
+                        .clone()
+                        .unwrap_or((404, r#"{"error":"not found"}"#.to_string()))
+                } else if first_line.starts_with("GET /slots ") {
+                    slots_response
+                        .clone()
+                        .unwrap_or((404, r#"{"error":"not found"}"#.to_string()))
+                } else {
+                    (404, r#"{"error":"unknown"}"#.to_string())
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn query_effective_n_ctx_prefers_props_falls_back_to_slots_and_handles_failures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let manager = SidecarManager::new(paths, Client::builder().no_proxy().build().unwrap());
+        let token = "test-session-token";
+        let cancel = CancellationToken::new();
+
+        // 1. /props returns fitted n_ctx
+        let (port1, h1) = spawn_mock_readiness_server(
+            token.to_string(),
+            Some((
+                200,
+                r#"{"default_generation_settings":{"n_ctx":12288}}"#.to_string(),
+            )),
+            Some((200, r#"[{"id":0,"n_ctx":4096}]"#.to_string())),
+            Duration::ZERO,
+        )
+        .await;
+        let ctx1 = manager
+            .query_effective_n_ctx(port1, token, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(ctx1, Some(12288));
+        h1.abort();
+
+        // 2. /props omits n_ctx -> falls back to /slots
+        let (port2, h2) = spawn_mock_readiness_server(
+            token.to_string(),
+            Some((200, r#"{"default_generation_settings":{}}"#.to_string())),
+            Some((200, r#"[{"id":0,"n_ctx":3072}]"#.to_string())),
+            Duration::ZERO,
+        )
+        .await;
+        let ctx2 = manager
+            .query_effective_n_ctx(port2, token, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(ctx2, Some(3072));
+        h2.abort();
+
+        // 3. Both /props and /slots fail -> returns Ok(None) without failing startup
+        let (port3, h3) = spawn_mock_readiness_server(
+            token.to_string(),
+            Some((500, "internal error".to_string())),
+            Some((500, "internal error".to_string())),
+            Duration::ZERO,
+        )
+        .await;
+        let ctx3 = manager
+            .query_effective_n_ctx(port3, token, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(ctx3, None);
+        h3.abort();
+
+        // 4. Cancellation token aborts slow /props query promptly
+        let (port4, h4) = spawn_mock_readiness_server(
+            token.to_string(),
+            Some((
+                200,
+                r#"{"default_generation_settings":{"n_ctx":8192}}"#.to_string(),
+            )),
+            None,
+            Duration::from_secs(5),
+        )
+        .await;
+        let cancel_slow = CancellationToken::new();
+        let cancel_trigger = cancel_slow.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel_trigger.cancel();
+        });
+        let res4 = manager
+            .query_effective_n_ctx(port4, token, &cancel_slow)
+            .await;
+        assert!(matches!(
+            res4,
+            Err(StartAttemptError::Fatal(AppError::Cancelled))
+        ));
+        h4.abort();
+    }
+
+    #[tokio::test]
+    async fn capability_probe_does_not_cache_spawn_failures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let manager = SidecarManager::new(paths, Client::new());
+
+        let missing_bin = tmp.path().join("nonexistent-llama-server");
+        let caps = manager
+            .probe_binary_capabilities_with_timeout(&missing_bin, Duration::from_millis(200))
+            .await;
+        assert_eq!(caps, LEGACY_FALLBACK_CAPABILITIES);
+        assert!(
+            !manager
+                .capabilities_cache
+                .lock()
+                .await
+                .contains_key(&missing_bin),
+            "spawn failure fallback must never be cached"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn capability_probe_retries_once_and_skips_cache_on_timeout_or_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let manager = SidecarManager::new(paths, Client::new());
+
+        // Script sleeps on calls 1 & 2 (so first probe times out on both attempts),
+        // then prints modern --help output on call 3.
+        let counter_path = tmp.path().join("counter");
+        let script_path = tmp.path().join("fake-llama-server.sh");
+        let script = format!(
+            "#!/bin/sh\ncount=$(cat '{}' 2>/dev/null || echo 0)\ncount=$((count + 1))\necho $count > '{}'\nif [ \"$count\" -le 2 ]; then\n  sleep 2\nfi\necho '  --flash-attn [on|off|auto]'\necho '  --cache-ram N'\necho '  --cache-reuse N'\necho '  --kv-unified'\necho '  --fit [on|off]'\n",
+            counter_path.display(),
+            counter_path.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).unwrap();
+
+        // First call times out on both attempts -> returns legacy fallback and does NOT cache
+        let timed_out = manager
+            .probe_binary_capabilities_with_timeout(&script_path, Duration::from_millis(120))
+            .await;
+        assert_eq!(timed_out, LEGACY_FALLBACK_CAPABILITIES);
+        assert!(
+            !manager
+                .capabilities_cache
+                .lock()
+                .await
+                .contains_key(&script_path),
+            "timed-out capability probe must not be cached"
+        );
+
+        // Second call succeeds on call 3 -> returns modern capabilities and caches them
+        let recovered = manager
+            .probe_binary_capabilities_with_timeout(&script_path, Duration::from_secs(2))
+            .await;
+        assert_eq!(recovered.flash_attn_style, FlashAttnStyle::ValueArg);
+        assert!(recovered.supports_cache_ram);
+        assert!(recovered.supports_fit);
+        assert!(recovered.supports_cache_reuse);
+        assert!(recovered.supports_kv_unified);
+        assert_eq!(
+            manager.capabilities_cache.lock().await.get(&script_path),
+            Some(&recovered)
+        );
+
+        // Non-zero exit must also not be cached
+        let failing_script = tmp.path().join("failing-llama-server.sh");
+        std::fs::write(&failing_script, "#!/bin/sh\necho '--fit on'\nexit 1\n").unwrap();
+        let mut fail_perms = std::fs::metadata(&failing_script).unwrap().permissions();
+        fail_perms.set_mode(0o755);
+        std::fs::set_permissions(&failing_script, fail_perms).unwrap();
+
+        let failed_caps = manager
+            .probe_binary_capabilities_with_timeout(&failing_script, Duration::from_secs(2))
+            .await;
+        assert_eq!(failed_caps, LEGACY_FALLBACK_CAPABILITIES);
+        assert!(
+            !manager
+                .capabilities_cache
+                .lock()
+                .await
+                .contains_key(&failing_script),
+            "non-zero exit capability probe must not be cached"
+        );
+
+        // Clean exit with empty output must not be cached
+        let empty_script = tmp.path().join("empty-llama-server.sh");
+        std::fs::write(&empty_script, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut empty_perms = std::fs::metadata(&empty_script).unwrap().permissions();
+        empty_perms.set_mode(0o755);
+        std::fs::set_permissions(&empty_script, empty_perms).unwrap();
+
+        let empty_caps = manager
+            .probe_binary_capabilities_with_timeout(&empty_script, Duration::from_secs(2))
+            .await;
+        assert_eq!(empty_caps, LEGACY_FALLBACK_CAPABILITIES);
+        assert!(
+            !manager
+                .capabilities_cache
+                .lock()
+                .await
+                .contains_key(&empty_script),
+            "empty output capability probe must not be cached"
+        );
+
+        // Single retry recovery: attempt 1 times out, attempt 2 succeeds and caches
+        let retry_counter = tmp.path().join("retry-counter");
+        let retry_script = tmp.path().join("retry-llama-server.sh");
+        let retry_body = format!(
+            "#!/bin/sh\ncount=$(cat '{}' 2>/dev/null || echo 0)\ncount=$((count + 1))\necho $count > '{}'\nif [ \"$count\" -eq 1 ]; then\n  sleep 2\nfi\necho '  --flash-attn [on|off|auto]'\necho '  --fit [on|off]'\n",
+            retry_counter.display(),
+            retry_counter.display()
+        );
+        std::fs::write(&retry_script, retry_body).unwrap();
+        let mut retry_perms = std::fs::metadata(&retry_script).unwrap().permissions();
+        retry_perms.set_mode(0o755);
+        std::fs::set_permissions(&retry_script, retry_perms).unwrap();
+
+        let retried = manager
+            .probe_binary_capabilities_with_timeout(&retry_script, Duration::from_millis(200))
+            .await;
+        assert_eq!(retried.flash_attn_style, FlashAttnStyle::ValueArg);
+        assert!(retried.supports_fit);
+        assert_eq!(
+            manager.capabilities_cache.lock().await.get(&retry_script),
+            Some(&retried)
+        );
+    }
+
+    #[test]
+    fn oom_step1_fit_target_never_shrinks_mmproj_headroom() {
+        assert_eq!(next_oom_step1_fit_target_mb(None), 1536);
+        assert_eq!(next_oom_step1_fit_target_mb(Some(1024)), 1536);
+        assert_eq!(next_oom_step1_fit_target_mb(Some(1536)), 1536);
+        assert_eq!(next_oom_step1_fit_target_mb(Some(2436)), 2436);
+        assert_eq!(next_oom_step1_fit_target_mb(Some(4096)), 4096);
+    }
+
+    #[test]
+    fn effective_per_slot_ctx_size_divides_unified_kv_and_preserves_single_slot() {
+        // Single-slot GPU retains 100% of ctx_size
+        let mut single_gpu = sample_launch_config("cuda");
+        single_gpu.ctx_size = 8_192;
+        single_gpu.parallel_slots = Some(1);
+        assert_eq!(single_gpu.effective_per_slot_ctx_size(), 8_192);
+
+        // CPU backend clamps parallel_slots to 1 and retains 100% of ctx_size
+        let mut cpu_cfg = sample_launch_config("cpu");
+        cpu_cfg.ctx_size = 8_192;
+        cpu_cfg.parallel_slots = Some(2);
+        assert_eq!(cpu_cfg.effective_per_slot_ctx_size(), 8_192);
+
+        // Dual-slot GPU divides ctx_size by 2
+        let mut dual_gpu = sample_launch_config("cuda");
+        dual_gpu.ctx_size = 8_192;
+        dual_gpu.parallel_slots = Some(2);
+        assert_eq!(dual_gpu.effective_per_slot_ctx_size(), 4_096);
+
+        // 4 slots on 2048 ctx enforces MIN_PER_SLOT_CTX_TOKENS floor (1024)
+        let mut floor_gpu = sample_launch_config("cuda");
+        floor_gpu.ctx_size = 2_048;
+        floor_gpu.parallel_slots = Some(4);
+        assert_eq!(
+            floor_gpu.effective_per_slot_ctx_size(),
+            MIN_PER_SLOT_CTX_TOKENS
+        );
+
+        // Small single-slot context (< 1024) never inflates above ctx_size
+        let mut tiny_cfg = sample_launch_config("cuda");
+        tiny_cfg.ctx_size = 512;
+        tiny_cfg.parallel_slots = Some(2);
+        assert_eq!(tiny_cfg.effective_per_slot_ctx_size(), 512);
+
+        // Solo desktop requests keep 100% of ctx_size even with parallel_slots > 1 under --kv-unified,
+        // while concurrent requests divide by parallel_slots.
+        assert_eq!(dual_gpu.effective_ctx_size_for_request(false), 8_192);
+        assert_eq!(dual_gpu.effective_ctx_size_for_request(true), 4_096);
+        assert_eq!(single_gpu.effective_ctx_size_for_request(false), 8_192);
+        assert_eq!(single_gpu.effective_ctx_size_for_request(true), 8_192);
+        assert_eq!(cpu_cfg.effective_ctx_size_for_request(false), 8_192);
+        assert_eq!(cpu_cfg.effective_ctx_size_for_request(true), 8_192);
+    }
+
+    #[test]
+    fn parses_mtl0_apple_silicon_device_and_leading_text_memory_tokens() {
+        let output = "Available devices:\n  MTL0: Apple M4 Pro (49152 MiB, 36000 MiB free)\n";
+        let devices = parse_list_devices_output(output);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].id, "MTL0");
+        assert_eq!(devices[0].backend, "metal");
+        assert_eq!(devices[0].ordinal, 0);
+        assert_eq!(devices[0].name, "Apple M4 Pro");
+        assert_eq!(devices[0].vram_total_mb, Some(49_152));
+        assert_eq!(devices[0].vram_free_mb, Some(36_000));
+
+        // Leading non-numeric tokens before number/unit parse cleanly
+        assert_eq!(parse_memory_token_mb("free 7900 MiB"), Some(7_900));
+        assert_eq!(parse_memory_token_mb("approx 7.5 GiB free"), Some(7_680));
+        assert_eq!(parse_memory_token_mb("no numbers here"), None);
+
+        // Backend log line detection supports MTL0 and non-zero ordinals without false positives
+        assert_eq!(
+            detect_backend_from_log_line("MTL0: Apple M4 Pro (49152 MiB, 36000 MiB free)"),
+            Some("metal")
+        );
+        assert_eq!(
+            detect_backend_from_log_line("CUDA1: NVIDIA GeForce RTX 4070"),
+            Some("cuda")
+        );
+        assert_eq!(
+            detect_backend_from_log_line("Vulkan1: AMD Radeon RX 7900 XT"),
+            Some("vulkan")
+        );
+        assert_eq!(
+            detect_backend_from_log_line("html0: not a metal device"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn device_probe_does_not_cache_failures_and_respects_cancellation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let manager = SidecarManager::new(paths, Client::new());
+        let cancel = CancellationToken::new();
+
+        // Spawn failure (missing binary) returns empty list and MUST NOT be cached
+        let missing_bin = tmp.path().join("nonexistent-llama-server");
+        let devices = manager
+            .probe_llama_devices_with_timeout(
+                &missing_bin,
+                "vulkan",
+                Duration::from_millis(200),
+                &cancel,
+            )
+            .await
+            .unwrap();
+        assert!(devices.is_empty());
+        assert!(
+            !manager
+                .devices_cache
+                .lock()
+                .await
+                .contains_key(&(missing_bin.clone(), "vulkan".to_string())),
+            "failed device probe must never poison devices_cache"
+        );
+
+        // Pre-cancelled token exits immediately with AppError::Cancelled and does not cache
+        let pre_cancelled = CancellationToken::new();
+        pre_cancelled.cancel();
+        let res = manager
+            .probe_llama_devices_with_timeout(
+                &missing_bin,
+                "cuda",
+                Duration::from_secs(5),
+                &pre_cancelled,
+            )
+            .await;
+        assert!(matches!(res, Err(AppError::Cancelled)));
+        assert!(!manager
+            .devices_cache
+            .lock()
+            .await
+            .contains_key(&(missing_bin, "cuda".to_string())));
     }
 }

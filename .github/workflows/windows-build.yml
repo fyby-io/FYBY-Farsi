@@ -286,11 +286,13 @@ jobs:
               os.path.join(macos_dir, executable_name),
               os.path.join(bin_dir, "llama-server"),
               os.path.join(bin_dir, "piper"),
+              os.path.join(bin_dir, "whisper", "whisper-cli"),
+              os.path.join(bin_dir, "whisper", "whisper-server"),
           ]
           if expected_arch == "arm64":
               required_bins.extend([
-                  os.path.join(bin_dir, "whisper", "whisper-cli"),
                   os.path.join(bin_dir, "sd", "sd-cli"),
+                  os.path.join(bin_dir, "sd", "sd-server"),
               ])
 
           macho_set = set(macho_files)
@@ -426,9 +428,11 @@ jobs:
           # Smoke-run all bundled sidecars directly from the mounted DMG WITHOUT DYLD_LIBRARY_PATH
           env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/llama-server" --version
           env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/piper" --help
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/whisper/whisper-cli" --help
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/whisper/whisper-server" --help
           if [[ "$expected_arch" == "arm64" ]]; then
-            env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/whisper/whisper-cli" --help
             env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/sd/sd-cli" --help
+            env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$bin/sd/sd-server" --help
           fi
           shasum -a 256 "${images[0]}"
 

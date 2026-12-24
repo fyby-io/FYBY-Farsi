@@ -14,7 +14,7 @@ import {
   SettingsIcon,
   StopIcon,
 } from '@/components/icons/PersianIcons';
-import { formatBytes, formatDigits, formatEta, formatSpeed } from '@/lib/persian';
+import { formatBytes, formatDigits } from '@/lib/persian';
 import { extractErrorPayload, isTauriRuntime } from '@/lib/tauri';
 import type {
   DownloadProgressEvent,
@@ -28,6 +28,8 @@ import type {
 } from '@/lib/types';
 import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+
+import { DownloadProgressBar } from './DownloadProgressBar';
 
 export type CatalogueSourceFilter = 'curated' | 'huggingface';
 export type GpuFitTier = 'full' | 'partial' | 'cpu';
@@ -374,7 +376,6 @@ function QuantizationPicker({
     const partial = !installed ? findMatchingPartial(repoId, opt, partialDownloads) : undefined;
     const fitTier = getGpuFitTier(gpuVram, opt.minVramMb);
     const minVramGb = Math.max(1, Math.round(opt.minVramMb / 1024));
-    const clampedPercent = dl ? Math.min(100, Math.max(0, dl.percent)) : 0;
 
     return (
       <div
@@ -515,38 +516,7 @@ function QuantizationPicker({
           </div>
         </div>
 
-        {dl && (
-          <div className="mt-2.5 space-y-1.5 border-t border-border-subtle/70 pt-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-ui-10">
-              <span className="font-semibold text-turquoise-bright">
-                {dl.stage === 'verifying'
-                  ? copy('در حال تأیید یکپارچگی فایل (SHA-256)…', 'Verifying checksum (SHA-256)…')
-                  : copy('در حال دریافت فایل GGUF…', 'Downloading GGUF…')}
-              </span>
-              <span className="fyby-tabular-nums font-bold text-gold-bright">
-                {formatDigits(`${dl.percent.toFixed(1)}%`, numerals)}
-              </span>
-            </div>
-            <div className="fyby-progress-track h-2 w-full rounded-full">
-              <div
-                className="fyby-progress-fill h-full rounded-full"
-                style={{ width: `${clampedPercent}%` }}
-              />
-            </div>
-            <div className="fyby-tabular-nums flex flex-wrap justify-between gap-2 text-ui-10 text-ink-secondary">
-              <span>
-                {formatBytes(dl.downloadedBytes, locale, numerals)}
-                {dl.totalBytes ? ` / ${formatBytes(dl.totalBytes, locale, numerals)}` : ''}
-              </span>
-              <span>
-                {formatSpeed(dl.speedBytesPerSec, locale, numerals)}
-                {dl.etaSeconds
-                  ? ` • ${copy('زمان باقی‌مانده', 'remaining')} ${formatEta(dl.etaSeconds, locale, numerals)}`
-                  : ''}
-              </span>
-            </div>
-          </div>
-        )}
+        {dl && <DownloadProgressBar progress={dl} variant="compact" />}
       </div>
     );
   };

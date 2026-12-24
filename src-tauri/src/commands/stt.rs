@@ -6,24 +6,28 @@ use crate::error::AppError;
 use crate::models::downloader::{
     download_file_resumable_with_options, DownloadOptions, DownloadProgressEvent,
 };
+use crate::paths::remove_file_with_retry;
 use crate::state::AppState;
 use crate::stt::{
-    decode_stt_wav_base64, inspect_stt_runtime, run_whisper_transcription, whisper_binary_names,
-    whisper_model_catalog, SttModelSpec, SttRuntimeStatus, SttTranscriptionResult,
+    decode_stt_wav_base64, inspect_stt_runtime, whisper_model_catalog, SttModelSpec,
+    SttRuntimeStatus, SttTranscriptionResult,
 };
 #[cfg(target_os = "windows")]
 use crate::stt::{extract_whisper_zip_to_dir, WHISPER_WIN_X64_ZIP_URL};
 
 #[tauri::command]
-pub fn get_stt_status(
+pub async fn get_stt_status(
     state: State<'_, AppState>,
     binary_override: Option<String>,
 ) -> Result<SttRuntimeStatus, AppError> {
+    let paths = state.paths.clone();
     let override_path = binary_override
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    Ok(inspect_stt_runtime(&state.paths, override_path.as_deref()))
+    tokio::task::spawn_blocking(move || inspect_stt_runtime(&paths, override_path.as_deref()))
+        .await
+        .map_err(|e| AppError::Io(format!("STT status task failed: {e}")))
 }
 
 #[tauri::command]
@@ -46,6 +50,7 @@ pub async fn install_whisper_engine(
         let target_dir = state.paths.whisper_dir();
         let zip_dest = target_dir.join("whisper-bin-x64.zip");
         let http = &state.http;
+        let stt_worker = &state.stt_worker;
 
         state
             .run_managed_download(download_id, |cancel| {
@@ -64,6 +69,11 @@ pub async fn install_whisper_engine(
                         },
                     )
                     .await?;
+
+                    // Stop any warm whisper-server holding DLL/EXE handles in `backends/whisper/`
+                    // before extracting the new archive on Windows (non-terminal so future
+                    // transcriptions can respawn cleanly).
+                    stt_worker.evict_all().await;
 
                     let zip_clone = zip_dest.clone();
                     let dir_clone = target_dir.clone();
@@ -135,16 +145,22 @@ pub async fn download_stt_model(
 }
 
 #[tauri::command]
-pub fn remove_stt_model(state: State<'_, AppState>, model_id: String) -> Result<(), AppError> {
+pub async fn remove_stt_model(
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<(), AppError> {
     let catalog = whisper_model_catalog(&state.paths);
     let spec = catalog
         .into_iter()
         .find(|m| m.id == model_id)
         .ok_or_else(|| AppError::InvalidInput(format!("مدل گفتار به متن ناشناخته: {model_id}")))?;
 
+    // Stop any warm whisper-server holding this model so file handles are released cleanly.
+    state.stt_worker.evict_model(&model_id).await;
+
     let path = state.paths.stt_models_dir().join(&spec.filename);
     if path.is_file() {
-        std::fs::remove_file(&path)?;
+        remove_file_with_retry(&path).await?;
     }
     let part = state
         .paths
@@ -154,8 +170,8 @@ pub fn remove_stt_model(state: State<'_, AppState>, model_id: String) -> Result<
         .paths
         .stt_models_dir()
         .join(format!("{}.part.meta", spec.filename));
-    let _ = std::fs::remove_file(part);
-    let _ = std::fs::remove_file(meta);
+    let _ = tokio::fs::remove_file(part).await;
+    let _ = tokio::fs::remove_file(meta).await;
     Ok(())
 }
 
@@ -171,15 +187,6 @@ pub async fn transcribe_audio_wav(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let bin = state
-        .paths
-        .find_whisper_binary(whisper_binary_names(), override_path.as_deref())
-        .ok_or_else(|| {
-            AppError::InvalidInput(
-                "موتور whisper.cpp نصب نیست. در بخش «گفتار فارسی ← شنیدار (STT)» موتور را با یک کلیک نصب کنید."
-                    .into(),
-            )
-        })?;
 
     let catalog = whisper_model_catalog(&state.paths);
     let chosen = if let Some(ref wanted) = model_id {
@@ -205,5 +212,14 @@ pub async fn transcribe_audio_wav(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "fa".to_string());
 
-    run_whisper_transcription(&bin, &model_path, &chosen.id, &wav_bytes, &lang).await
+    state
+        .stt_worker
+        .transcribe(
+            &chosen.id,
+            &model_path,
+            &wav_bytes,
+            &lang,
+            override_path.as_deref(),
+        )
+        .await
 }

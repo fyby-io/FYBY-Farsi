@@ -85,6 +85,8 @@ pub struct HardwareProfile {
     pub cpu_name: String,
     pub cpu_cores_physical: usize,
     pub cpu_cores_logical: usize,
+    #[serde(default)]
+    pub cpu_cores_performance: Option<usize>,
     pub ram_total_mb: u64,
     pub ram_available_mb: u64,
     pub gpus: Vec<GpuAdapterInfo>,
@@ -169,6 +171,7 @@ struct StaticHardwareInfo {
     cpu_name: String,
     cpu_cores_physical: usize,
     cpu_cores_logical: usize,
+    cpu_cores_performance: Option<usize>,
     ram_total_mb: u64,
     #[cfg(target_os = "macos")]
     macos_gpus: Vec<GpuAdapterInfo>,
@@ -225,6 +228,10 @@ fn static_hardware_info() -> &'static StaticHardwareInfo {
             .physical_core_count()
             .unwrap_or_else(|| sys.cpus().len().max(1));
         let cpu_cores_logical = sys.cpus().len().max(1);
+        #[cfg(target_os = "macos")]
+        let cpu_cores_performance = probe_macos_performance_cores(cpu_cores_physical);
+        #[cfg(not(target_os = "macos"))]
+        let cpu_cores_performance = None;
         let ram_total_mb = sys.total_memory() / (1024 * 1024);
 
         #[cfg(target_os = "macos")]
@@ -237,6 +244,7 @@ fn static_hardware_info() -> &'static StaticHardwareInfo {
             cpu_name,
             cpu_cores_physical,
             cpu_cores_logical,
+            cpu_cores_performance,
             ram_total_mb,
             #[cfg(target_os = "macos")]
             macos_gpus,
@@ -299,6 +307,19 @@ fn probe_live_hardware(paths: &AppPaths, ttl: Duration) -> LiveHardwareSnapshot 
 
     let mut sys = System::new();
     sys.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+    #[cfg(target_os = "macos")]
+    let ram_available_mb = {
+        let total_mb = sys.total_memory() / (1024 * 1024);
+        let probed_mb = probe_macos_available_memory_mb().unwrap_or_else(|| {
+            sys.total_memory().saturating_sub(sys.used_memory()) / (1024 * 1024)
+        });
+        if total_mb > 0 {
+            probed_mb.min(total_mb)
+        } else {
+            probed_mb
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
     let ram_available_mb = sys.available_memory() / (1024 * 1024);
 
     #[cfg(not(target_os = "macos"))]
@@ -337,15 +358,28 @@ pub fn invalidate_hardware_cache() {
     guard.cuda_status = None;
 }
 
-fn build_hardware_profile(paths: &AppPaths, ttl: Duration) -> HardwareProfile {
-    let static_hw = static_hardware_info();
-    let live = probe_live_hardware(paths, ttl);
+/// Populates live `vram_free_mb` for Apple Silicon Metal unified-memory GPUs by
+/// clamping live macOS available RAM to the Metal working-set limit (`vram_total_mb`).
+fn apply_apple_silicon_live_memory(gpus: &mut [GpuAdapterInfo], ram_available_mb: u64) {
+    for gpu in gpus {
+        if gpu.vendor == GpuVendor::Apple && gpu.source == "metal" {
+            gpu.vram_free_mb = Some(ram_available_mb.min(gpu.vram_total_mb));
+        }
+    }
+}
 
-    #[cfg(target_os = "macos")]
-    let gpus = static_hw.macos_gpus.clone();
-
-    #[cfg(not(target_os = "macos"))]
-    let gpus = merge_gpu_lists(live.nvml_gpus, static_hw.dxgi_gpus.clone());
+#[allow(clippy::too_many_arguments)]
+fn build_hardware_profile_from_parts(
+    cpu_name: String,
+    cpu_cores_physical: usize,
+    cpu_cores_logical: usize,
+    cpu_cores_performance: Option<usize>,
+    ram_total_mb: u64,
+    ram_available_mb: u64,
+    mut gpus: Vec<GpuAdapterInfo>,
+    cuda_status: cuda_pack::CudaPackStatus,
+) -> HardwareProfile {
+    apply_apple_silicon_live_memory(&mut gpus, ram_available_mb);
 
     // Pick primary GPU prioritizing Apple Metal / highest VRAM discrete GPU (Apple > NVIDIA > AMD > Intel)
     let primary_gpu = gpus
@@ -363,15 +397,15 @@ fn build_hardware_profile(paths: &AppPaths, ttl: Duration) -> HardwareProfile {
         .cloned();
 
     let nvidia_detected = gpus.iter().any(|g| g.vendor == GpuVendor::Nvidia);
-    let cuda_status = live.cuda_status;
 
     let recommended_backend =
         select_recommended_backend(&gpus, primary_gpu.as_ref(), cuda_status.installed);
 
     let default_recommendation = recommend_for_model(
         primary_gpu.as_ref(),
-        static_hw.ram_total_mb,
-        static_hw.cpu_cores_physical,
+        ram_total_mb,
+        cpu_cores_physical,
+        cpu_cores_performance,
         4_500, // default ~7B Q4_K_M model (~4.5 GB)
         7.0,
     );
@@ -379,11 +413,12 @@ fn build_hardware_profile(paths: &AppPaths, ttl: Duration) -> HardwareProfile {
     HardwareProfile {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
-        cpu_name: static_hw.cpu_name.clone(),
-        cpu_cores_physical: static_hw.cpu_cores_physical,
-        cpu_cores_logical: static_hw.cpu_cores_logical,
-        ram_total_mb: static_hw.ram_total_mb,
-        ram_available_mb: live.ram_available_mb,
+        cpu_name,
+        cpu_cores_physical,
+        cpu_cores_logical,
+        cpu_cores_performance,
+        ram_total_mb,
+        ram_available_mb,
         gpus,
         primary_gpu,
         recommended_backend,
@@ -392,6 +427,28 @@ fn build_hardware_profile(paths: &AppPaths, ttl: Duration) -> HardwareProfile {
         cuda_pack_dir: cuda_status.install_dir,
         default_recommendation,
     }
+}
+
+fn build_hardware_profile(paths: &AppPaths, ttl: Duration) -> HardwareProfile {
+    let static_hw = static_hardware_info();
+    let live = probe_live_hardware(paths, ttl);
+
+    #[cfg(target_os = "macos")]
+    let gpus = static_hw.macos_gpus.clone();
+
+    #[cfg(not(target_os = "macos"))]
+    let gpus = merge_gpu_lists(live.nvml_gpus, static_hw.dxgi_gpus.clone());
+
+    build_hardware_profile_from_parts(
+        static_hw.cpu_name.clone(),
+        static_hw.cpu_cores_physical,
+        static_hw.cpu_cores_logical,
+        static_hw.cpu_cores_performance,
+        static_hw.ram_total_mb,
+        live.ram_available_mb,
+        gpus,
+        live.cuda_status,
+    )
 }
 
 /// Probes host CPU, RAM, and platform GPUs (Apple Metal on macOS; DXGI + dynamic `nvml.dll` on Windows;
@@ -442,6 +499,113 @@ pub async fn inspect_cuda_pack_cached_async(
     tokio::task::spawn_blocking(move || inspect_cuda_pack_cached(&paths))
         .await
         .map_err(|e| AppError::Io(format!("CUDA pack inspection task failed: {e}")))
+}
+
+/// Validates an optional performance-core count against the host's physical core count.
+/// Returns `Some(p)` only when `1 <= p <= cpu_cores_physical.max(1)`.
+pub fn validated_performance_cores(
+    cpu_cores_physical: usize,
+    cpu_cores_performance: Option<usize>,
+) -> Option<usize> {
+    let physical = cpu_cores_physical.max(1);
+    cpu_cores_performance.filter(|&p| p >= 1 && p <= physical)
+}
+
+/// Returns the effective compute core count for GGML worker sizing:
+/// validated performance cores (e.g., Apple Silicon P-cores) when available,
+/// otherwise physical CPU cores (clamped to at least 1).
+pub fn effective_compute_cores(
+    cpu_cores_physical: usize,
+    cpu_cores_performance: Option<usize>,
+) -> usize {
+    validated_performance_cores(cpu_cores_physical, cpu_cores_performance)
+        .unwrap_or_else(|| cpu_cores_physical.max(1))
+}
+
+/// Parses macOS `vm_stat` output to compute reclaimable/available RAM in MiB as
+/// `(free.saturating_sub(speculative) + inactive + purgeable) * page_size / 1 MiB`.
+///
+/// Avoids `sysinfo 0.33.1`'s macOS `available_memory()` bug which double-subtracts
+/// `compressor_page_count` from `free + inactive + purgeable` and severely under-reports
+/// live unified memory on active Apple Silicon Macs.
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_vm_stat_available_mb(raw: &str) -> Option<u64> {
+    let mut page_size: Option<u64> = None;
+    let mut pages_free: Option<u64> = None;
+    let mut pages_inactive: Option<u64> = None;
+    let mut pages_speculative: u64 = 0;
+    let mut pages_purgeable: u64 = 0;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if page_size.is_none() {
+            if let Some(pos) = trimmed.find("page size of ") {
+                let after = &trimmed[pos + "page size of ".len()..];
+                let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(ps) = digits.parse::<u64>() {
+                    if ps > 0 {
+                        page_size = Some(ps);
+                    }
+                }
+            }
+            continue;
+        }
+
+        let Some((label, value_part)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let value_str = value_part.trim().trim_end_matches('.');
+        let Ok(count) = value_str.parse::<u64>() else {
+            continue;
+        };
+        match label.trim() {
+            "Pages free" => pages_free = Some(count),
+            "Pages inactive" => pages_inactive = Some(count),
+            "Pages speculative" => pages_speculative = count,
+            "Pages purgeable" => pages_purgeable = count,
+            _ => {}
+        }
+    }
+
+    let ps = page_size?;
+    let free = pages_free?;
+    let inactive = pages_inactive?;
+    let reclaimable_pages = free
+        .saturating_sub(pages_speculative)
+        .saturating_add(inactive)
+        .saturating_add(pages_purgeable);
+    let available_bytes = (reclaimable_pages as u128).saturating_mul(ps as u128);
+    Some((available_bytes / (1024 * 1024)) as u64)
+}
+
+#[cfg(target_os = "macos")]
+fn probe_macos_available_memory_mb() -> Option<u64> {
+    let raw = std::process::Command::new("/usr/bin/vm_stat")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())?;
+    parse_macos_vm_stat_available_mb(&raw)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_performance_core_count(raw: &str, cpu_cores_physical: usize) -> Option<usize> {
+    let parsed = raw.trim().parse::<usize>().ok()?;
+    validated_performance_cores(cpu_cores_physical, Some(parsed))
+}
+
+#[cfg(target_os = "macos")]
+fn probe_macos_performance_cores(cpu_cores_physical: usize) -> Option<usize> {
+    if !cfg!(target_arch = "aarch64") {
+        return None;
+    }
+    let raw = std::process::Command::new("sysctl")
+        .args(["-n", "hw.perflevel0.physicalcpu"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())?;
+    parse_performance_core_count(&raw, cpu_cores_physical)
 }
 
 #[cfg(target_os = "macos")]
@@ -631,7 +795,7 @@ fn merge_gpu_lists(
 pub struct GgufKvMetadata {
     pub context_length: Option<u32>,
     pub head_count: Option<u32>,
-    pub head_count_kv: Option<u32>,
+    pub head_count_kv: Option<f64>,
     pub key_length: Option<u32>,
     pub value_length: Option<u32>,
     pub embedding_length: Option<u32>,
@@ -671,7 +835,7 @@ pub fn estimate_kv_cache_mb(
     let bytes_per_elem = kv_cache_bytes_per_element(kv_cache_type);
 
     if let (Some(layers), Some(meta)) = (block_count.filter(|&n| n > 0), kv_meta) {
-        if let Some(n_head_kv) = meta.head_count_kv.filter(|&n| n > 0) {
+        if let Some(n_head_kv) = meta.head_count_kv.filter(|&n| n.is_finite() && n > 0.0) {
             let derived_head_dim = match (
                 meta.embedding_length.filter(|&n| n > 0),
                 meta.head_count.filter(|&n| n > 0),
@@ -695,8 +859,7 @@ pub fn estimate_kv_cache_mb(
                 .or(key_dim);
 
             if let (Some(dk), Some(dv)) = (key_dim, val_dim) {
-                let elements_per_token =
-                    (layers as f64) * (n_head_kv as f64) * ((dk as f64) + (dv as f64));
+                let elements_per_token = (layers as f64) * n_head_kv * ((dk as f64) + (dv as f64));
                 let total_bytes = elements_per_token * bytes_per_elem * (ctx_size as f64);
                 let mb = (total_bytes / (1024.0 * 1024.0)).ceil() as u64;
                 return (mb.max(1), true);
@@ -712,14 +875,30 @@ pub fn estimate_kv_cache_mb(
     (fallback_mb.max(1), false)
 }
 
+/// Vision encoder scratchpad memory (MiB) reserved alongside `mmproj` weights
+/// when a multimodal projector is attached.
+pub const MMPROJ_VISION_SCRATCHPAD_MB: u64 = 512;
+
+/// Computes total GPU VRAM overhead in MiB for an attached `mmproj` vision projector:
+/// projector weights plus vision encoder compute scratchpad (`MMPROJ_VISION_SCRATCHPAD_MB`).
+/// Returns `0` when `mmproj_size_mb == 0` so text-only model budgets stay unchanged.
+pub fn estimate_mmproj_vram_overhead_mb(mmproj_size_mb: u64) -> u64 {
+    if mmproj_size_mb == 0 {
+        0
+    } else {
+        mmproj_size_mb.saturating_add(MMPROJ_VISION_SCRATCHPAD_MB)
+    }
+}
+
 /// Computes recommended quantization, GPU offload layers (`-ngl`), FlashAttention,
 /// KV cache quantization (`q8_0`), and context size for a given model size.
-/// Factors in live `vram_free_mb` (when reported by NVML) so active games/browsers
-/// occupying GPU memory don't trigger immediate OOM crashes.
+/// Factors in live `vram_free_mb` (when reported by NVML or Apple Silicon unified memory)
+/// so active games/browsers occupying memory don't trigger immediate OOM crashes.
 pub fn recommend_for_model(
     primary_gpu: Option<&GpuAdapterInfo>,
     ram_total_mb: u64,
     cpu_cores_physical: usize,
+    cpu_cores_performance: Option<usize>,
     model_size_mb: u64,
     params_b: f32,
 ) -> ModelLaunchRecommendation {
@@ -727,30 +906,38 @@ pub fn recommend_for_model(
         primary_gpu,
         ram_total_mb,
         cpu_cores_physical,
+        cpu_cores_performance,
         model_size_mb,
         params_b,
         None,
         false,
         None,
+        0,
     )
 }
 
 /// Hardware-aware recommendation that incorporates parsed GGUF layer count (`block_count`),
 /// GGUF attention dimensions (`GgufKvMetadata`) for exact quantized KV cache math,
-/// and hybrid recurrent-state (`rs cache`, e.g., Qwen3-Next / Qwen3.8 / Mamba / DeltaNet)
-/// memory overhead so large imported models never overshoot GPU VRAM on first load.
+/// hybrid recurrent-state (`rs cache`, e.g., Qwen3-Next / Qwen3.8 / Mamba / DeltaNet)
+/// memory overhead, and optional `mmproj` vision projector weights + scratchpad memory
+/// so large or multimodal imported models never overshoot GPU VRAM on first load.
 #[allow(clippy::too_many_arguments)]
 pub fn recommend_for_model_detailed(
     primary_gpu: Option<&GpuAdapterInfo>,
     ram_total_mb: u64,
     cpu_cores_physical: usize,
+    cpu_cores_performance: Option<usize>,
     model_size_mb: u64,
     params_b: f32,
     actual_block_count: Option<u32>,
     has_recurrent_state: bool,
     kv_meta: Option<&GgufKvMetadata>,
+    mmproj_size_mb: u64,
 ) -> ModelLaunchRecommendation {
-    let threads = (cpu_cores_physical.saturating_sub(1)).clamp(2, 16) as u32;
+    let threads = match validated_performance_cores(cpu_cores_physical, cpu_cores_performance) {
+        Some(p_cores) => p_cores.clamp(1, 16) as u32,
+        None => (cpu_cores_physical.saturating_sub(1)).clamp(2, 16) as u32,
+    };
     let total_vram = primary_gpu.map(|g| g.vram_total_mb).unwrap_or(0);
     // Keep ~1.25 GB VRAM headroom from total (Windows DWM + WebView2 + Vulkan allocator fragmentation),
     // and when live free VRAM is known from NVML, cap by `vram_free_mb - 640 MB` headroom.
@@ -770,6 +957,8 @@ pub fn recommend_for_model_detailed(
         estimate_kv_cache_mb(params_b, actual_block_count, kv_meta, tier_4k, "q8_0");
 
     // Compute graph scratchpad + output head + hybrid recurrent-state (`rs cache`, ~600-800 MB on 27B DeltaNet)
+    // + optional mmproj vision projector weights and vision encoder scratchpad.
+    let mmproj_overhead_mb = estimate_mmproj_vram_overhead_mb(mmproj_size_mb);
     let compute_and_rs_overhead_mb: u64 = {
         let base_compute = ((params_b.max(1.0) * 32.0) as u64).clamp(320, 1280);
         let rs_cache_mb = if has_recurrent_state {
@@ -780,7 +969,9 @@ pub fn recommend_for_model_detailed(
         } else {
             0
         };
-        base_compute.saturating_add(rs_cache_mb)
+        base_compute
+            .saturating_add(rs_cache_mb)
+            .saturating_add(mmproj_overhead_mb)
     };
     let runtime_overhead_4k = kv_4k_q8.saturating_add(compute_and_rs_overhead_mb);
 
@@ -1092,15 +1283,9 @@ pub fn derive_sidecar_performance_tuning(
     has_recurrent_state: bool,
 ) -> SidecarPerformanceTuning {
     let safe_ctx = ctx_size.max(512);
-    let decode_threads = hw.default_recommendation.threads.max(1);
-    let physical = hw.cpu_cores_physical.max(1);
-    let logical = hw.cpu_cores_logical.max(physical);
-    let base_tb = if logical > physical {
-        logical.saturating_sub(2).max(physical)
-    } else {
-        physical
-    };
-    let threads_batch = (base_tb as u32).clamp(decode_threads, 32);
+    let decode_threads = hw.default_recommendation.threads.clamp(1, 32);
+    let compute_cores = effective_compute_cores(hw.cpu_cores_physical, hw.cpu_cores_performance);
+    let threads_batch = (compute_cores as u32).clamp(decode_threads, 32);
 
     let cache_reuse_tokens = 256u32.min(safe_ctx);
 
@@ -1182,7 +1367,7 @@ mod tests {
             pci_vendor_id: Some(0x10DE),
             source: "nvml".to_string(),
         };
-        let rec = recommend_for_model(Some(&gpu), 32_768, 8, 4_600, 7.0);
+        let rec = recommend_for_model(Some(&gpu), 32_768, 8, None, 4_600, 7.0);
         assert_eq!(rec.fit_status, "full_gpu");
         assert_eq!(rec.n_gpu_layers, 999);
         assert!(rec.flash_attn);
@@ -1203,7 +1388,7 @@ mod tests {
             pci_vendor_id: Some(0x10DE),
             source: "nvml".to_string(),
         };
-        let rec = recommend_for_model(Some(&busy_gpu), 32_768, 8, 4_600, 7.0);
+        let rec = recommend_for_model(Some(&busy_gpu), 32_768, 8, None, 4_600, 7.0);
         assert_eq!(rec.fit_status, "partial_offload");
         assert!(rec.n_gpu_layers > 0 && rec.n_gpu_layers < 36);
     }
@@ -1221,7 +1406,7 @@ mod tests {
             pci_vendor_id: Some(0x10DE),
             source: "dxgi".to_string(),
         };
-        let rec = recommend_for_model(Some(&gpu), 16_384, 6, 4_600, 7.0);
+        let rec = recommend_for_model(Some(&gpu), 16_384, 6, None, 4_600, 7.0);
         assert_eq!(rec.fit_status, "partial_offload");
         assert!(rec.n_gpu_layers > 0 && rec.n_gpu_layers < 36);
         assert_eq!(rec.kv_cache_type, "q8_0");
@@ -1320,11 +1505,13 @@ mod tests {
             Some(&gpu_16gb),
             32_768,
             8,
+            None,
             16_900,
             27.0,
             Some(64),
             true,
             None,
+            0,
         );
         assert_eq!(rec.fit_status, "partial_offload");
         assert!(
@@ -1361,10 +1548,11 @@ mod tests {
             "metal"
         );
 
-        let rec = recommend_for_model(Some(&apple_gpu), ram_total_mb, 11, 4_600, 7.0);
+        let rec = recommend_for_model(Some(&apple_gpu), ram_total_mb, 11, Some(5), 4_600, 7.0);
         assert_eq!(rec.fit_status, "full_gpu");
         assert_eq!(rec.n_gpu_layers, 999);
         assert!(rec.flash_attn);
+        assert_eq!(rec.threads, 5);
         assert!(rec.summary_fa.contains("Apple Metal"));
     }
 
@@ -1542,7 +1730,7 @@ mod tests {
         let meta = GgufKvMetadata {
             context_length: Some(32_768),
             head_count: Some(28),
-            head_count_kv: Some(4),
+            head_count_kv: Some(4.0),
             key_length: Some(128),
             value_length: Some(128),
             embedding_length: Some(3_584),
@@ -1571,7 +1759,7 @@ mod tests {
         let derived_meta = GgufKvMetadata {
             context_length: Some(32_768),
             head_count: Some(28),
-            head_count_kv: Some(4),
+            head_count_kv: Some(4.0),
             key_length: None,
             value_length: None,
             embedding_length: Some(3_584),
@@ -1592,7 +1780,7 @@ mod tests {
         let gqa_7b = GgufKvMetadata {
             context_length: Some(32_768),
             head_count: Some(28),
-            head_count_kv: Some(4),
+            head_count_kv: Some(4.0),
             key_length: Some(128),
             value_length: Some(128),
             embedding_length: Some(3_584),
@@ -1612,18 +1800,20 @@ mod tests {
             pci_vendor_id: Some(0x10DE),
             source: "nvml".to_string(),
         };
-        let fallback_rec = recommend_for_model(Some(&borderline_gpu), 16_384, 8, 4_600, 7.0);
+        let fallback_rec = recommend_for_model(Some(&borderline_gpu), 16_384, 8, None, 4_600, 7.0);
         assert_eq!(fallback_rec.fit_status, "partial_offload");
 
         let exact_rec = recommend_for_model_detailed(
             Some(&borderline_gpu),
             16_384,
             8,
+            None,
             4_600,
             7.0,
             Some(28),
             false,
             Some(&gqa_7b),
+            0,
         );
         assert_eq!(exact_rec.fit_status, "full_gpu");
         assert_eq!(exact_rec.ctx_size, 4_096);
@@ -1639,11 +1829,13 @@ mod tests {
             Some(&gpu_8k),
             16_384,
             8,
+            None,
             4_600,
             7.0,
             Some(28),
             false,
             Some(&gqa_7b),
+            0,
         );
         assert_eq!(rec_8k_q8.fit_status, "full_gpu");
         assert_eq!(rec_8k_q8.ctx_size, 8_192);
@@ -1659,11 +1851,13 @@ mod tests {
             Some(&mid_gpu),
             16_384,
             8,
+            None,
             4_600,
             7.0,
             Some(28),
             false,
             Some(&gqa_7b),
+            0,
         );
         assert_eq!(rec_16k_q8.fit_status, "full_gpu");
         assert_eq!(rec_16k_q8.ctx_size, 16_384);
@@ -1679,11 +1873,13 @@ mod tests {
             Some(&roomy_gpu),
             16_384,
             8,
+            None,
             4_600,
             7.0,
             Some(28),
             false,
             Some(&gqa_7b),
+            0,
         );
         assert_eq!(rec_16k_f16.fit_status, "full_gpu");
         assert_eq!(rec_16k_f16.ctx_size, 16_384);
@@ -1708,7 +1904,7 @@ mod tests {
         let gqa_14b = GgufKvMetadata {
             context_length: Some(32_768),
             head_count: Some(40),
-            head_count_kv: Some(8),
+            head_count_kv: Some(8.0),
             key_length: Some(128),
             value_length: Some(128),
             embedding_length: Some(5_120),
@@ -1719,11 +1915,13 @@ mod tests {
             Some(&gpu_10gb),
             32_768,
             8,
+            None,
             8_800,
             14.0,
             Some(48),
             false,
             Some(&gqa_14b),
+            0,
         );
         assert_eq!(rec.fit_status, "partial_offload");
         assert!(
@@ -1748,11 +1946,13 @@ mod tests {
             Some(&gpu_10gb),
             32_768,
             8,
+            None,
             8_800,
             14.0,
             Some(48),
             false,
             Some(&short_ctx_meta),
+            0,
         );
         assert_eq!(rec_clamped.ctx_size, 4_096);
 
@@ -1771,7 +1971,7 @@ mod tests {
         let hybrid_27b_meta = GgufKvMetadata {
             context_length: Some(131_072),
             head_count: Some(32),
-            head_count_kv: Some(4),
+            head_count_kv: Some(4.0),
             key_length: Some(128),
             value_length: Some(128),
             embedding_length: Some(4_096),
@@ -1780,11 +1980,13 @@ mod tests {
             Some(&gpu_16gb),
             32_768,
             8,
+            None,
             16_900,
             27.0,
             Some(64),
             true,
             Some(&hybrid_27b_meta),
+            0,
         );
         assert_eq!(rec_27b.fit_status, "partial_offload");
         assert!(
@@ -1800,11 +2002,13 @@ mod tests {
             Some(&gpu_10gb),
             8_192,
             8,
+            None,
             14_500,
             24.0,
             Some(40),
             false,
             Some(&gqa_14b),
+            0,
         );
         assert_eq!(rec_tight_ram.fit_status, "partial_offload");
         assert!(
@@ -1833,7 +2037,7 @@ mod tests {
         let gqa_32b = GgufKvMetadata {
             context_length: Some(32_768),
             head_count: Some(40),
-            head_count_kv: Some(8),
+            head_count_kv: Some(8.0),
             key_length: Some(128),
             value_length: Some(128),
             embedding_length: Some(5_120),
@@ -1844,13 +2048,16 @@ mod tests {
             Some(&apple_24gb),
             ram_total_mb,
             12,
+            Some(6),
             22_528,
             32.0,
             Some(64),
             false,
             Some(&gqa_32b),
+            0,
         );
         assert_eq!(rec.fit_status, "partial_offload");
+        assert_eq!(rec.threads, 6);
         assert!(
             rec.ctx_size <= 2_048,
             "24 GB Apple Silicon must not allow 16K/8K/4K for a 22 GB model in unified memory, got ctx_size={}",
@@ -1863,12 +2070,14 @@ mod tests {
         ram_total_mb: u64,
         cpu_cores_physical: usize,
         cpu_cores_logical: usize,
+        cpu_cores_performance: Option<usize>,
         recommended_backend: &str,
     ) -> HardwareProfile {
         let rec = recommend_for_model(
             primary_gpu.as_ref(),
             ram_total_mb,
             cpu_cores_physical,
+            cpu_cores_performance,
             4_600,
             7.0,
         );
@@ -1878,6 +2087,7 @@ mod tests {
             cpu_name: "Test CPU".to_string(),
             cpu_cores_physical,
             cpu_cores_logical,
+            cpu_cores_performance,
             ram_total_mb,
             ram_available_mb: ram_total_mb / 2,
             gpus: primary_gpu.iter().cloned().collect(),
@@ -1903,9 +2113,9 @@ mod tests {
             pci_vendor_id: Some(0x10DE),
             source: "nvml".to_string(),
         };
-        let gpu_hw = sample_hardware_profile(Some(rtx_4070), 32_768, 8, 16, "cuda");
+        let gpu_hw = sample_hardware_profile(Some(rtx_4070), 32_768, 8, 16, None, "cuda");
         let gpu_tuning = derive_sidecar_performance_tuning(&gpu_hw, "cuda", 8192, false, false);
-        assert_eq!(gpu_tuning.threads_batch, 14);
+        assert_eq!(gpu_tuning.threads_batch, 8);
         assert_eq!(gpu_tuning.batch_size, 2048);
         assert_eq!(gpu_tuning.ubatch_size, 512);
         assert_eq!(gpu_tuning.parallel_slots, 2);
@@ -1944,17 +2154,18 @@ mod tests {
             pci_vendor_id: Some(0x10DE),
             source: "dxgi".to_string(),
         };
-        let low_vram_hw = sample_hardware_profile(Some(gtx_1650), 16_384, 6, 12, "vulkan");
+        let low_vram_hw = sample_hardware_profile(Some(gtx_1650), 16_384, 6, 12, None, "vulkan");
         let low_vram_tuning =
             derive_sidecar_performance_tuning(&low_vram_hw, "vulkan", 4096, false, false);
+        assert_eq!(low_vram_tuning.threads_batch, 6);
         assert_eq!(low_vram_tuning.batch_size, 1024);
         assert_eq!(low_vram_tuning.ubatch_size, 256);
         assert_eq!(low_vram_tuning.parallel_slots, 1);
 
         // CPU-only host steps down ubatch and keeps parallel_slots = 1
-        let cpu_hw = sample_hardware_profile(None, 8_192, 4, 8, "cpu");
+        let cpu_hw = sample_hardware_profile(None, 8_192, 4, 8, None, "cpu");
         let cpu_tuning = derive_sidecar_performance_tuning(&cpu_hw, "cpu", 2048, false, false);
-        assert_eq!(cpu_tuning.threads_batch, 6);
+        assert_eq!(cpu_tuning.threads_batch, 4);
         assert_eq!(cpu_tuning.batch_size, 512);
         assert_eq!(cpu_tuning.ubatch_size, 256);
         assert_eq!(cpu_tuning.parallel_slots, 1);
@@ -1965,5 +2176,337 @@ mod tests {
         assert_eq!(small_ctx_tuning.batch_size, 512);
         assert_eq!(small_ctx_tuning.ubatch_size, 512);
         assert_eq!(small_ctx_tuning.parallel_slots, 1);
+    }
+
+    #[test]
+    fn caps_threads_to_apple_silicon_p_cores_and_validates_probe_outputs() {
+        // Probe parser & validator guards
+        assert_eq!(parse_performance_core_count("4\n", 8), Some(4));
+        assert_eq!(parse_performance_core_count("0\n", 8), None);
+        assert_eq!(parse_performance_core_count("12\n", 8), None);
+        assert_eq!(parse_performance_core_count("not-a-number", 8), None);
+        assert_eq!(effective_compute_cores(8, Some(4)), 4);
+        assert_eq!(effective_compute_cores(8, Some(0)), 8);
+        assert_eq!(effective_compute_cores(8, Some(16)), 8);
+        assert_eq!(effective_compute_cores(8, None), 8);
+        assert_eq!(effective_compute_cores(0, None), 1);
+
+        // 8-core M1/M2/M3 (4P+4E): decode threads == 4, threads_batch == 4
+        let apple_m2 = GpuAdapterInfo {
+            name: "Apple M2".to_string(),
+            vendor: GpuVendor::Apple,
+            vram_total_mb: 12_288,
+            vram_free_mb: None,
+            driver_version: None,
+            cuda_capable: false,
+            compute_capability: None,
+            pci_vendor_id: None,
+            source: "metal".to_string(),
+        };
+        let m2_hw = sample_hardware_profile(Some(apple_m2.clone()), 16_384, 8, 8, Some(4), "metal");
+        assert_eq!(m2_hw.default_recommendation.threads, 4);
+        let m2_tuning = derive_sidecar_performance_tuning(&m2_hw, "metal", 8192, false, false);
+        assert_eq!(m2_tuning.threads_batch, 4);
+
+        // 10-core M4 (4P+6E): decode threads == 4, threads_batch == 4
+        let m4_hw =
+            sample_hardware_profile(Some(apple_m2.clone()), 16_384, 10, 10, Some(4), "metal");
+        assert_eq!(m4_hw.default_recommendation.threads, 4);
+        let m4_tuning = derive_sidecar_performance_tuning(&m4_hw, "metal", 8192, false, false);
+        assert_eq!(m4_tuning.threads_batch, 4);
+
+        // 12-core M2 Pro (8P+4E): decode threads == 8, threads_batch == 8
+        let m2_pro_hw =
+            sample_hardware_profile(Some(apple_m2.clone()), 32_768, 12, 12, Some(8), "metal");
+        assert_eq!(m2_pro_hw.default_recommendation.threads, 8);
+        let m2_pro_tuning =
+            derive_sidecar_performance_tuning(&m2_pro_hw, "metal", 8192, false, false);
+        assert_eq!(m2_pro_tuning.threads_batch, 8);
+
+        // 1P-core virtualized environment never produces 0 threads
+        let one_p_hw = sample_hardware_profile(None, 8_192, 2, 2, Some(1), "cpu");
+        assert_eq!(one_p_hw.default_recommendation.threads, 1);
+        let one_p_tuning = derive_sidecar_performance_tuning(&one_p_hw, "cpu", 2048, false, false);
+        assert_eq!(one_p_tuning.threads_batch, 1);
+
+        // 16C/32T x86 host: decode threads == 15, threads_batch == 16 (no SMT oversubscription)
+        let x86_16c_hw = sample_hardware_profile(None, 32_768, 16, 32, None, "cpu");
+        assert_eq!(x86_16c_hw.default_recommendation.threads, 15);
+        let x86_16c_tuning =
+            derive_sidecar_performance_tuning(&x86_16c_hw, "cpu", 4096, false, false);
+        assert_eq!(x86_16c_tuning.threads_batch, 16);
+    }
+
+    #[test]
+    fn deserializes_legacy_hardware_profile_without_performance_cores() {
+        let legacy_json = r#"{
+            "os": "linux",
+            "arch": "x86_64",
+            "cpuName": "AMD Ryzen 7",
+            "cpuCoresPhysical": 8,
+            "cpuCoresLogical": 16,
+            "ramTotalMb": 32768,
+            "ramAvailableMb": 16384,
+            "gpus": [],
+            "primaryGpu": null,
+            "recommendedBackend": "cpu",
+            "nvidiaDetected": false,
+            "cudaPackInstalled": false,
+            "cudaPackDir": "",
+            "defaultRecommendation": {
+                "recommendedQuant": "Q4_K_M",
+                "nGpuLayers": 0,
+                "ctxSize": 4096,
+                "flashAttn": false,
+                "kvCacheType": "q8_0",
+                "threads": 7,
+                "estimatedVramMb": 0,
+                "fitStatus": "cpu_only",
+                "summaryFa": ""
+            }
+        }"#;
+        let parsed: HardwareProfile = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.cpu_cores_performance, None);
+        assert_eq!(
+            effective_compute_cores(parsed.cpu_cores_physical, parsed.cpu_cores_performance),
+            8
+        );
+    }
+
+    #[test]
+    fn mmproj_overhead_reduces_ngl_or_ctx_and_keeps_text_only_unchanged() {
+        let gqa_7b = GgufKvMetadata {
+            context_length: Some(32_768),
+            head_count: Some(28),
+            head_count_kv: Some(4.0),
+            key_length: Some(128),
+            value_length: Some(128),
+            embedding_length: Some(3_584),
+        };
+        let gpu_8gb = GpuAdapterInfo {
+            name: "NVIDIA RTX 4060 8GB".to_string(),
+            vendor: GpuVendor::Nvidia,
+            vram_total_mb: 8_192,
+            vram_free_mb: Some(7_400), // usable = min(6942, 6760) = 6760 MiB
+            driver_version: Some("566.14".to_string()),
+            cuda_capable: true,
+            compute_capability: Some("8.9".to_string()),
+            pci_vendor_id: Some(0x10DE),
+            source: "nvml".to_string(),
+        };
+
+        // Text-only (mmproj_size_mb == 0): 4600 + 320 + 896 = 5816 <= 6760 => full_gpu @ 16K f16
+        let text_only = recommend_for_model_detailed(
+            Some(&gpu_8gb),
+            16_384,
+            8,
+            None,
+            4_600,
+            7.0,
+            Some(28),
+            false,
+            Some(&gqa_7b),
+            0,
+        );
+        assert_eq!(text_only.fit_status, "full_gpu");
+        assert_eq!(text_only.n_gpu_layers, 999);
+        assert_eq!(text_only.ctx_size, 16_384);
+        assert_eq!(text_only.kv_cache_type, "f16");
+        assert_eq!(text_only.estimated_vram_mb, 4_600 + 320 + 896);
+
+        // Moderate mmproj (800 MiB + 512 MiB scratchpad = 1312 MiB):
+        // base_vram = 4600 + 320 + 1312 = 6232; 16K q8 (476) => 6708 <= 6760, 16K f16 (896) => 7128 > 6760
+        // With 1000 MiB mmproj (+ 512 = 1512 MiB): base_vram = 6432; 8K q8 (238) => 6670 <= 6760 -> steps down ctx_size to 8K
+        let mmproj_ctx_stepdown = recommend_for_model_detailed(
+            Some(&gpu_8gb),
+            16_384,
+            8,
+            None,
+            4_600,
+            7.0,
+            Some(28),
+            false,
+            Some(&gqa_7b),
+            1_000,
+        );
+        assert_eq!(mmproj_ctx_stepdown.fit_status, "full_gpu");
+        assert!(
+            mmproj_ctx_stepdown.ctx_size < text_only.ctx_size,
+            "expected mmproj to reduce ctx_size from {}, got {}",
+            text_only.ctx_size,
+            mmproj_ctx_stepdown.ctx_size
+        );
+
+        // Larger mmproj (1500 MiB + 512 MiB scratchpad = 2012 MiB):
+        // 4600 + 320 + 2012 + 119 = 7051 > 6760 => drops from full_gpu to partial_offload
+        let mmproj_partial = recommend_for_model_detailed(
+            Some(&gpu_8gb),
+            16_384,
+            8,
+            None,
+            4_600,
+            7.0,
+            Some(28),
+            false,
+            Some(&gqa_7b),
+            1_500,
+        );
+        assert_eq!(mmproj_partial.fit_status, "partial_offload");
+        assert!(mmproj_partial.n_gpu_layers < 28);
+    }
+
+    #[test]
+    fn fractional_head_count_kv_scales_kv_cache_linearly_without_ceiling_inflation() {
+        let make_meta = |kv_heads: f64| GgufKvMetadata {
+            context_length: Some(131_072),
+            head_count: Some(32),
+            head_count_kv: Some(kv_heads),
+            key_length: Some(128),
+            value_length: Some(128),
+            embedding_length: Some(4_096),
+        };
+
+        let (kv_1, exact_1) =
+            estimate_kv_cache_mb(27.0, Some(64), Some(&make_meta(1.0)), 8_192, "f16");
+        let (kv_half, exact_half) =
+            estimate_kv_cache_mb(27.0, Some(64), Some(&make_meta(0.5)), 8_192, "f16");
+        let (kv_quarter, exact_quarter) =
+            estimate_kv_cache_mb(27.0, Some(64), Some(&make_meta(0.25)), 8_192, "f16");
+
+        assert!(exact_1 && exact_half && exact_quarter);
+        // 64 layers * 1.0 kv_head * 256 (K+V) * 2 bytes * 8192 tokens / 1_048_576 = 256 MiB
+        assert_eq!(kv_1, 256);
+        assert_eq!(kv_half, 128);
+        assert_eq!(kv_quarter, 64);
+    }
+
+    #[test]
+    fn apple_silicon_build_hardware_profile_sets_live_vram_free_and_scales_tuning() {
+        let ram_total_mb = 16_384;
+        let metal_limit_mb = (ram_total_mb * 3) / 4; // 12_288 MiB
+        let apple_gpu = GpuAdapterInfo {
+            name: "Apple M3 Pro".to_string(),
+            vendor: GpuVendor::Apple,
+            vram_total_mb: metal_limit_mb,
+            vram_free_mb: None,
+            driver_version: None,
+            cuda_capable: false,
+            compute_capability: None,
+            pci_vendor_id: None,
+            source: "metal".to_string(),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf()).unwrap();
+        let no_cuda = cuda_pack::inspect_cuda_pack(&paths);
+
+        // 1. High available RAM (14 GB > 12 GB Metal working-set limit) clamps vram_free_mb to vram_total_mb
+        let roomy_hw = build_hardware_profile_from_parts(
+            "Apple M3 Pro".to_string(),
+            11,
+            11,
+            Some(5),
+            ram_total_mb,
+            14_000,
+            vec![apple_gpu.clone()],
+            no_cuda.clone(),
+        );
+        assert_eq!(
+            roomy_hw.primary_gpu.as_ref().unwrap().vram_free_mb,
+            Some(metal_limit_mb)
+        );
+        assert_eq!(roomy_hw.gpus[0].vram_free_mb, Some(metal_limit_mb));
+        let roomy_tuning =
+            derive_sidecar_performance_tuning(&roomy_hw, "metal", 8_192, false, false);
+        assert_eq!(roomy_tuning.batch_size, 2048);
+        assert_eq!(roomy_tuning.ubatch_size, 512);
+        assert_eq!(roomy_tuning.parallel_slots, 2);
+
+        // 2. Low available RAM (4.5 GB < 12 GB Metal limit) clamps vram_free_mb to 4500 MiB,
+        //    downgrading offload recommendation and scaling down batch size + parallel slots.
+        let tight_hw = build_hardware_profile_from_parts(
+            "Apple M3 Pro".to_string(),
+            11,
+            11,
+            Some(5),
+            ram_total_mb,
+            4_500,
+            vec![apple_gpu],
+            no_cuda,
+        );
+        assert_eq!(
+            tight_hw.primary_gpu.as_ref().unwrap().vram_free_mb,
+            Some(4_500)
+        );
+        assert_eq!(
+            tight_hw.default_recommendation.fit_status,
+            "partial_offload"
+        );
+        let tight_tuning =
+            derive_sidecar_performance_tuning(&tight_hw, "metal", 8_192, false, false);
+        assert_eq!(tight_tuning.batch_size, 1024);
+        assert_eq!(tight_tuning.ubatch_size, 256);
+        assert_eq!(tight_tuning.parallel_slots, 1);
+    }
+
+    #[test]
+    fn parses_macos_vm_stat_available_memory_for_arm64_16kb_and_x64_4kb_without_compressor_bug() {
+        // Real macOS arm64 (Apple Silicon, 16 KiB pages) with heavy compressor usage:
+        // (15000 - 2000 + 310000 + 25000) * 16384 / 1_048_576 = 348_000 / 64 = 5437 MiB.
+        // Note: sysinfo 0.33.1 would wrongly subtract 240_000 compressor pages (~3750 MiB).
+        let vm_stat_arm64 = "\
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                15000.
+Pages active:                             320000.
+Pages inactive:                           310000.
+Pages speculative:                          2000.
+Pages throttled:                               0.
+Pages wired down:                         140000.
+Pages purgeable:                           25000.
+\"Translation faults\":                   18423109.
+Pages occupied by compressor:             240000.
+";
+        assert_eq!(parse_macos_vm_stat_available_mb(vm_stat_arm64), Some(5_437));
+
+        // Real macOS x86_64 (Intel, 4 KiB pages):
+        // (180000 - 10000 + 820000 + 90000) * 4096 / 1_048_576 = 1_080_000 / 256 = 4218 MiB.
+        let vm_stat_x64 = "\
+Mach Virtual Memory Statistics: (page size of 4096 bytes)
+Pages free:                               180000.
+Pages active:                             950000.
+Pages inactive:                           820000.
+Pages speculative:                         10000.
+Pages wired down:                         450000.
+Pages purgeable:                           90000.
+Pages occupied by compressor:             600000.
+";
+        assert_eq!(parse_macos_vm_stat_available_mb(vm_stat_x64), Some(4_218));
+
+        // Speculative > free clamps safely at 0 without underflow.
+        let vm_stat_spec_clamp = "\
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                  100.
+Pages inactive:                            64000.
+Pages speculative:                           500.
+Pages purgeable:                               0.
+";
+        assert_eq!(
+            parse_macos_vm_stat_available_mb(vm_stat_spec_clamp),
+            Some(1_000)
+        );
+
+        // Missing header, zero page size, or missing required counters return None (triggers fallback).
+        assert_eq!(parse_macos_vm_stat_available_mb(""), None);
+        assert_eq!(
+            parse_macos_vm_stat_available_mb(
+                "Mach Virtual Memory Statistics: (page size of 0 bytes)\nPages free: 100.\nPages inactive: 100.\n"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_macos_vm_stat_available_mb(
+                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100.\n"
+            ),
+            None
+        );
     }
 }

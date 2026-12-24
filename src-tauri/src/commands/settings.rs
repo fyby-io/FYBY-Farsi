@@ -241,18 +241,25 @@ pub fn resolve_whitelisted_data_dir(
 }
 
 #[tauri::command]
-pub fn get_all_settings(state: State<'_, AppState>) -> Result<Map<String, Value>, AppError> {
-    state.db.get_all_settings()
+pub async fn get_all_settings(state: State<'_, AppState>) -> Result<Map<String, Value>, AppError> {
+    state.db.run_blocking(|db| db.get_all_settings()).await
 }
 
 #[tauri::command]
-pub fn set_setting(state: State<'_, AppState>, key: String, value: Value) -> Result<(), AppError> {
-    state.db.set_setting(&key, &value)
+pub async fn set_setting(
+    state: State<'_, AppState>,
+    key: String,
+    value: Value,
+) -> Result<(), AppError> {
+    state
+        .db
+        .run_blocking(move |db| db.set_setting(&key, &value))
+        .await
 }
 
 #[tauri::command]
-pub fn reset_all_settings(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.db.reset_all_settings()
+pub async fn reset_all_settings(state: State<'_, AppState>) -> Result<(), AppError> {
+    state.db.run_blocking(|db| db.reset_all_settings()).await
 }
 
 #[tauri::command]
@@ -270,29 +277,34 @@ pub async fn get_storage_stats(state: State<'_, AppState>) -> Result<StorageStat
 }
 
 #[tauri::command]
-pub fn open_data_dir(
+pub async fn open_data_dir(
     state: State<'_, AppState>,
     subdir: Option<String>,
 ) -> Result<String, AppError> {
-    let target = resolve_whitelisted_data_dir(&state.paths, subdir.as_deref())?;
-    std::fs::create_dir_all(&target)?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let target = resolve_whitelisted_data_dir(&paths, subdir.as_deref())?;
+        std::fs::create_dir_all(&target)?;
 
-    #[cfg(target_os = "windows")]
-    {
-        Command::new("explorer").arg(&target).spawn()?;
-    }
+        #[cfg(target_os = "windows")]
+        {
+            Command::new("explorer").arg(&target).spawn()?;
+        }
 
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open").arg(&target).spawn()?;
-    }
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open").arg(&target).spawn()?;
+        }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        Command::new("xdg-open").arg(&target).spawn()?;
-    }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            Command::new("xdg-open").arg(&target).spawn()?;
+        }
 
-    Ok(target.to_string_lossy().to_string())
+        Ok(target.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| AppError::Io(format!("Open data directory task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -396,14 +408,14 @@ impl std::fmt::Debug for SaveRemoteProviderRequest {
 }
 
 #[tauri::command]
-pub fn list_remote_providers(
+pub async fn list_remote_providers(
     state: State<'_, AppState>,
 ) -> Result<Vec<RemoteProviderProfile>, AppError> {
-    state.db.list_remote_providers()
+    state.db.run_blocking(|db| db.list_remote_providers()).await
 }
 
 #[tauri::command]
-pub fn save_remote_provider(
+pub async fn save_remote_provider(
     state: State<'_, AppState>,
     request: SaveRemoteProviderRequest,
 ) -> Result<RemoteProviderProfile, AppError> {
@@ -447,19 +459,30 @@ pub fn save_remote_provider(
         created_at: now.clone(),
         updated_at: now,
     };
-    state.db.upsert_remote_provider(&profile)
+    state
+        .db
+        .run_blocking(move |db| db.upsert_remote_provider(&profile))
+        .await
 }
 
 #[tauri::command]
-pub fn delete_remote_provider(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
-    let trimmed = id.trim();
+pub async fn delete_remote_provider(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), AppError> {
+    let trimmed = id.trim().to_string();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput(
             "شناسه پروفایل ارائه‌دهنده نمی‌تواند خالی باشد.".into(),
         ));
     }
-    state.db.delete_remote_provider(trimmed)?;
-    Ok(())
+    state
+        .db
+        .run_blocking(move |db| {
+            db.delete_remote_provider(&trimmed)?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]

@@ -1,6 +1,12 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tauri-apps/api/core')>();
+  return { ...actual, isTauri: vi.fn(() => false) };
+});
 
 import { ImageStudioModal } from '@/components/imagegen/ImageStudioModal';
 import { api } from '@/lib/tauri';
@@ -154,9 +160,9 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
     host.remove();
     HTMLDialogElement.prototype.showModal = origShowModal;
     HTMLDialogElement.prototype.close = origClose;
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     useSettingsStore.setState({ activeModal: null, theme: 'dark', locale: 'fa' });
     vi.restoreAllMocks();
+    vi.mocked(isTauri).mockReturnValue(false);
     vi.unstubAllGlobals();
   });
 
@@ -241,7 +247,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
       enginePack: null,
     };
 
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.spyOn(api, 'getImageGenStatus').mockResolvedValue(manualStatus);
     vi.spyOn(api, 'listGeneratedImages').mockResolvedValue([]);
     const openSettingsSpy = vi.spyOn(useSettingsStore.getState(), 'openSettingsTab');
@@ -298,7 +304,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('gates 120-item gallery thumbnail IPC calls to visible cards and caps retained cache entries', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
 
     const records = makeGalleryRecords(120);
@@ -373,7 +379,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('falls back to eager GalleryThumb loading when IntersectionObserver is unavailable', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.stubGlobal('IntersectionObserver', undefined);
 
     const records = makeGalleryRecords(3);
@@ -408,7 +414,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('bounds concurrent ensureImageDataUrl IPC calls and deduplicates duplicate requests', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const deferreds = new Map<string, Deferred<string>>();
     let inFlight = 0;
@@ -458,7 +464,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('evicts oldest unpinned LRU entries while keeping selectedImageId and lightboxImageId pinned', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.spyOn(api, 'readGeneratedImageDataUrl').mockImplementation(
       async (id) => `data:image/png;base64,${id}`,
     );
@@ -491,7 +497,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('reloads an evicted thumbnail when opened in lightbox and cleans up deleted in-flight loads', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
 
     const records = makeGalleryRecords(6);
@@ -561,7 +567,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('does not enter an LRU eviction/reload loop when >36 thumbs are visible without IntersectionObserver', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.stubGlobal('IntersectionObserver', undefined);
 
     const records = makeGalleryRecords(50);
@@ -599,7 +605,7 @@ describe('FYBY Image Studio (Z-Image-Turbo)', () => {
   });
 
   it('does not retry a broken selectedImageId when unrelated thumbnails update imageDataUrls', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(isTauri).mockReturnValue(true);
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
 
     const records = makeGalleryRecords(5);

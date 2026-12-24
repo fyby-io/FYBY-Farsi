@@ -11,14 +11,17 @@ use tokio_util::sync::CancellationToken;
 use crate::api_server::LocalApiServer;
 use crate::db::Database;
 use crate::error::AppError;
+use crate::imagegen::ImageSidecarManager;
 use crate::mcp::McpManager;
 use crate::models::downloader::lock_download_slot;
 use crate::paths::AppPaths;
 use crate::sidecar::SidecarManager;
+use crate::stt::SttWorkerManager;
 use crate::tts::TtsWorkerManager;
 
 static NEXT_DOWNLOAD_TOKEN_ID: AtomicU64 = AtomicU64::new(1);
 const MAX_TRIM_ANCHORS: usize = 256;
+pub const MAX_IMAGE_BASE64_CACHE_BYTES: usize = 48 * 1024 * 1024;
 
 /// Pinned hysteresis trim boundary for a conversation's active branch so consecutive
 /// turns reuse the exact post-system prompt prefix in `llama-server`'s KV cache.
@@ -116,6 +119,157 @@ impl TrimAnchorStore {
     }
 }
 
+/// Cached Base64 payload for a persisted multimodal chat attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedImageBase64 {
+    pub mime_type: String,
+    pub base64_data: String,
+}
+
+impl CachedImageBase64 {
+    #[inline]
+    pub fn byte_size(&self) -> usize {
+        self.mime_type.len().saturating_add(self.base64_data.len())
+    }
+}
+
+#[derive(Debug, Default)]
+struct ImageBase64CacheInner {
+    seq: u64,
+    total_bytes: usize,
+    entries: HashMap<String, (u64, CachedImageBase64)>,
+}
+
+/// Bounded in-memory LRU cache of Base64-encoded image attachments keyed by `file_path`.
+/// Enforces a strict total byte ceiling (default 48 MiB) so multi-turn multimodal chats
+/// avoid re-reading and re-encoding historical images from disk without unbounded RAM growth.
+#[derive(Debug)]
+pub struct ImageBase64Cache {
+    inner: StdMutex<ImageBase64CacheInner>,
+    max_bytes: usize,
+}
+
+impl Default for ImageBase64Cache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ImageBase64Cache {
+    pub fn new() -> Self {
+        Self::with_max_bytes(MAX_IMAGE_BASE64_CACHE_BYTES)
+    }
+
+    pub fn with_max_bytes(max_bytes: usize) -> Self {
+        Self {
+            inner: StdMutex::new(ImageBase64CacheInner::default()),
+            max_bytes,
+        }
+    }
+
+    #[inline]
+    fn entry_byte_size(key: &str, value: &CachedImageBase64) -> usize {
+        key.len().saturating_add(value.byte_size())
+    }
+
+    pub fn get(&self, file_path: &str) -> Option<CachedImageBase64> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.seq = guard.seq.wrapping_add(1);
+        let seq = guard.seq;
+        if let Some((last_used, cached)) = guard.entries.get_mut(file_path) {
+            *last_used = seq;
+            Some(cached.clone())
+        } else {
+            None
+        }
+    }
+
+    /// Inserts or replaces an entry, evicting least-recently-used entries until the
+    /// total cached byte size fits within `max_bytes`. Returns `false` if the single
+    /// entry alone exceeds `max_bytes` (in which case it is not cached).
+    pub fn insert(&self, file_path: String, mime_type: String, base64_data: String) -> bool {
+        let value = CachedImageBase64 {
+            mime_type,
+            base64_data,
+        };
+        let new_bytes = Self::entry_byte_size(&file_path, &value);
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+
+        if let Some((_, old)) = guard.entries.remove(&file_path) {
+            let old_bytes = Self::entry_byte_size(&file_path, &old);
+            guard.total_bytes = guard.total_bytes.saturating_sub(old_bytes);
+        }
+
+        if new_bytes > self.max_bytes {
+            return false;
+        }
+
+        while guard.total_bytes.saturating_add(new_bytes) > self.max_bytes
+            && !guard.entries.is_empty()
+        {
+            if let Some(oldest_key) = guard
+                .entries
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone())
+            {
+                if let Some((_, evicted)) = guard.entries.remove(&oldest_key) {
+                    let evicted_bytes = Self::entry_byte_size(&oldest_key, &evicted);
+                    guard.total_bytes = guard.total_bytes.saturating_sub(evicted_bytes);
+                }
+            } else {
+                break;
+            }
+        }
+
+        guard.seq = guard.seq.wrapping_add(1);
+        let seq = guard.seq;
+        guard.total_bytes = guard.total_bytes.saturating_add(new_bytes);
+        guard.entries.insert(file_path, (seq, value));
+        true
+    }
+
+    pub fn remove(&self, file_path: &str) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, removed)) = guard.entries.remove(file_path) {
+            let removed_bytes = Self::entry_byte_size(file_path, &removed);
+            guard.total_bytes = guard.total_bytes.saturating_sub(removed_bytes);
+        }
+    }
+
+    pub fn remove_many(&self, file_paths: &[String]) {
+        if file_paths.is_empty() {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for path in file_paths {
+            if let Some((_, removed)) = guard.entries.remove(path.as_str()) {
+                let removed_bytes = Self::entry_byte_size(path, &removed);
+                guard.total_bytes = guard.total_bytes.saturating_sub(removed_bytes);
+            }
+        }
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 fn remove_if_matching(
     active: &mut HashMap<String, (u64, CancellationToken)>,
     download_id: &str,
@@ -174,8 +328,12 @@ pub struct AppState {
     /// system VPN/Clash/v2ray proxies never hijack `127.0.0.1` traffic to local engines.
     pub local_http: Client,
     pub sidecar: Arc<SidecarManager>,
+    /// Managed persistent loopback `sd-server` daemon for fast multi-image sessions with idle VRAM eviction.
+    pub image_sidecar: Arc<ImageSidecarManager>,
     /// Shared persistent warm Piper TTS worker manager (CPU-only, `--json-input`).
     pub tts_worker: Arc<TtsWorkerManager>,
+    /// Shared persistent warm `whisper-server` STT worker manager (loopback HTTP, idle timeout).
+    pub stt_worker: Arc<SttWorkerManager>,
     /// Model Context Protocol (MCP) tool server manager (`stdio` + Streamable HTTP).
     pub mcp: Arc<McpManager>,
     /// Explicit per-tool user approval channels keyed by `call_id`.
@@ -188,6 +346,8 @@ pub struct AppState {
     pub active_generations: Arc<Mutex<HashMap<String, (String, CancellationToken)>>>,
     /// Bounded in-memory hysteresis trim anchors keyed by `conversation_id` for KV-cache reuse.
     pub trim_anchors: Arc<TrimAnchorStore>,
+    /// Bounded in-memory Base64 LRU cache keyed by attachment `file_path` (48 MiB ceiling).
+    pub image_base64_cache: Arc<ImageBase64Cache>,
     /// Active resumable file downloads (models, CUDA pack, TTS voices, STT engine/models)
     /// keyed by `download_id -> (monotonic_token_id, token)` so finishing/aborting an older run
     /// can never evict a newer run's entry even if both tokens are cancelled.
@@ -216,7 +376,21 @@ impl AppState {
                 AppError::Provider(format!("Failed to initialize local HTTP client: {e}"))
             })?;
         let sidecar = Arc::new(SidecarManager::new(paths.clone(), local_http.clone()));
+        let image_sidecar = Arc::new(ImageSidecarManager::new(paths.clone(), local_http.clone()));
+        image_sidecar.attach_llm_sidecar(Arc::downgrade(&sidecar));
+        {
+            let weak_img = Arc::downgrade(&image_sidecar);
+            sidecar.set_before_start_hook(Arc::new(move || {
+                let weak_img = weak_img.clone();
+                Box::pin(async move {
+                    if let Some(img) = weak_img.upgrade() {
+                        let _ = img.stop().await;
+                    }
+                })
+            }));
+        }
         let tts_worker = Arc::new(TtsWorkerManager::new(paths.clone()));
+        let stt_worker = Arc::new(SttWorkerManager::new(paths.clone(), local_http.clone()));
         let mcp = Arc::new(McpManager::new(http.clone()));
         let api_server = Arc::new(LocalApiServer::new(
             Arc::clone(&sidecar),
@@ -229,12 +403,15 @@ impl AppState {
             http,
             local_http,
             sidecar,
+            image_sidecar,
             tts_worker,
+            stt_worker,
             mcp,
             pending_tool_approvals: Arc::new(Mutex::new(HashMap::new())),
             api_server,
             active_generations: Arc::new(Mutex::new(HashMap::new())),
             trim_anchors: Arc::new(TrimAnchorStore::new()),
+            image_base64_cache: Arc::new(ImageBase64Cache::new()),
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
             active_tts: Arc::new(Mutex::new(HashMap::new())),
             active_image_generations: Arc::new(Mutex::new(HashMap::new())),
@@ -297,7 +474,10 @@ mod tests {
         let http = Client::new();
         let local_http = Client::new();
         let sidecar = Arc::new(SidecarManager::new(paths.clone(), local_http.clone()));
+        let image_sidecar = Arc::new(ImageSidecarManager::new(paths.clone(), local_http.clone()));
+        image_sidecar.attach_llm_sidecar(Arc::downgrade(&sidecar));
         let tts_worker = Arc::new(TtsWorkerManager::new(paths.clone()));
+        let stt_worker = Arc::new(SttWorkerManager::new(paths.clone(), local_http.clone()));
         let mcp = Arc::new(McpManager::new(http.clone()));
         let api_server = Arc::new(LocalApiServer::new(
             Arc::clone(&sidecar),
@@ -309,12 +489,15 @@ mod tests {
             http,
             local_http,
             sidecar,
+            image_sidecar,
             tts_worker,
+            stt_worker,
             mcp,
             pending_tool_approvals: Arc::new(Mutex::new(HashMap::new())),
             api_server,
             active_generations: Arc::new(Mutex::new(HashMap::new())),
             trim_anchors: Arc::new(TrimAnchorStore::new()),
+            image_base64_cache: Arc::new(ImageBase64Cache::new()),
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
             active_tts: Arc::new(Mutex::new(HashMap::new())),
             active_image_generations: Arc::new(Mutex::new(HashMap::new())),
@@ -547,5 +730,41 @@ mod tests {
         allow_second_exit.notify_one();
         assert!(matches!(second.await.unwrap(), Err(AppError::Cancelled)));
         assert!(!state.active_downloads.lock().await.contains_key(id));
+    }
+
+    #[test]
+    fn image_base64_cache_enforces_byte_ceiling_lru_and_explicit_eviction() {
+        // Each entry: path (2 bytes) + mime (9 bytes) + data (16 bytes) = 27 bytes.
+        // Max 60 bytes holds at most 2 entries (54 bytes <= 60; 3 entries = 81 > 60).
+        let cache = ImageBase64Cache::with_max_bytes(60);
+        assert!(cache.is_empty());
+
+        assert!(cache.insert("p1".into(), "image/png".into(), "a".repeat(16)));
+        assert!(cache.insert("p2".into(), "image/png".into(), "b".repeat(16)));
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.total_bytes(), 54);
+
+        // Touch p1 so p2 becomes least-recently-used.
+        let hit = cache.get("p1").expect("p1 should be cached");
+        assert_eq!(hit.mime_type, "image/png");
+        assert_eq!(hit.base64_data, "a".repeat(16));
+
+        // Inserting p3 must evict p2 (LRU) while keeping p1.
+        assert!(cache.insert("p3".into(), "image/png".into(), "c".repeat(16)));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.total_bytes() <= 60);
+        assert!(cache.get("p2").is_none());
+        assert!(cache.get("p1").is_some());
+        assert!(cache.get("p3").is_some());
+
+        // Single entry exceeding max_bytes is rejected without corrupting total_bytes.
+        assert!(!cache.insert("p4".into(), "image/png".into(), "x".repeat(100)));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.total_bytes() <= 60);
+
+        // remove_many evicts specified paths and resets byte accounting.
+        cache.remove_many(&["p1".into(), "p3".into()]);
+        assert!(cache.is_empty());
+        assert_eq!(cache.total_bytes(), 0);
     }
 }

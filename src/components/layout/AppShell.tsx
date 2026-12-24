@@ -163,6 +163,16 @@ export function AppShell() {
           const unlisten = await appWindow.onCloseRequested(async (event) => {
             if (allowWindowCloseRef.current) return;
 
+            const flushPendingSettingsBeforeClose = async () => {
+              await Promise.race([
+                useSettingsStore
+                  .getState()
+                  .flushRemoteProviderSave()
+                  .catch(() => {}),
+                new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+              ]);
+            };
+
             const fe = getFrontendActiveWorkCounts();
             const be = await Promise.race([
               api.getActiveBackgroundWork().catch(() => null),
@@ -175,6 +185,7 @@ export function AppShell() {
             const totalDownloads = Math.max(fe.downloads, be?.activeDownloads ?? 0);
 
             if (totalStreams === 0 && totalDownloads === 0) {
+              await flushPendingSettingsBeforeClose();
               allowWindowCloseRef.current = true;
               return;
             }
@@ -205,6 +216,7 @@ export function AppShell() {
               cancelLabel: isEn ? 'Keep running' : 'ادامه کار',
               tone: 'danger',
               onConfirm: async () => {
+                await flushPendingSettingsBeforeClose();
                 allowWindowCloseRef.current = true;
                 try {
                   await appWindow.destroy();

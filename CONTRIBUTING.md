@@ -13,7 +13,7 @@ Thank you for your interest in contributing to **FYBY Farsi**! Community bug rep
 - **Node.js** 22+ and **pnpm** 10+
 - **Rust** 1.83+ (`rustup`) with the `rustfmt` and `clippy` components (`rustup component add rustfmt clippy`)
 - **Windows:** Visual Studio C++ Build Tools (MSVC) + Microsoft Edge WebView2 Runtime
-- **macOS:** macOS 13.3+ (Ventura) + Xcode Command Line Tools (`xcode-select --install`) + `cmake` (for native `arm64` Piper, `whisper-cli` & `sd-cli` builds)
+- **macOS:** macOS 13.3+ (Ventura) + Xcode Command Line Tools (`xcode-select --install`) + `cmake` (builds `whisper-server` / `whisper-cli` on both Macs, plus Piper and `sd-server` / `sd-cli` on Apple Silicon)
 
 ### Getting Started
 
@@ -21,7 +21,7 @@ Thank you for your interest in contributing to **FYBY Farsi**! Community bug rep
 # 1. Install frontend dependencies (also installs Lefthook pre-commit hooks)
 pnpm install
 
-# 2. Fetch local runtime sidecars (llama-server, piper, whisper-cli, sd-cli),
+# 2. Fetch local runtime sidecars (llama-server, piper, whisper-server/cli, sd-server/cli),
 #    each archive SHA-256-verified against scripts/sidecars.lock.json
 # Windows (PowerShell):
 .\scripts\fetch-sidecars.ps1

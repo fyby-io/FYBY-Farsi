@@ -1,3 +1,7 @@
+pub mod worker;
+
+pub use worker::SttWorkerManager;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -14,6 +18,8 @@ use crate::sidecar::job_object::{configure_hidden_command, JobGuard};
 
 pub const MAX_STT_WAV_BYTES: usize = 25 * 1024 * 1024; // 25 MiB (~13 min 16kHz PCM16 mono)
 pub const WHISPER_RELEASE_TAG: &str = "b5907";
+/// Prebuilt Windows x64 archive for in-app one-click installation when bundled
+/// binaries (`bin/whisper/whisper-server.exe` & `whisper-cli.exe`) are absent.
 pub const WHISPER_WIN_X64_ZIP_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
 
@@ -54,7 +60,18 @@ pub struct SttTranscriptionResult {
     pub elapsed_ms: u64,
 }
 
-pub fn whisper_binary_names() -> &'static [&'static str] {
+pub fn whisper_server_binary_names() -> &'static [&'static str] {
+    #[cfg(target_os = "windows")]
+    {
+        &["whisper-server.exe"]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        &["whisper-server"]
+    }
+}
+
+pub fn whisper_cli_binary_names() -> &'static [&'static str] {
     #[cfg(target_os = "windows")]
     {
         &["whisper-cli.exe", "whisper.exe", "main.exe"]
@@ -63,6 +80,88 @@ pub fn whisper_binary_names() -> &'static [&'static str] {
     {
         &["whisper-cli", "whisper"]
     }
+}
+
+pub fn whisper_binary_names() -> &'static [&'static str] {
+    #[cfg(target_os = "windows")]
+    {
+        &[
+            "whisper-server.exe",
+            "whisper-cli.exe",
+            "whisper.exe",
+            "main.exe",
+        ]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        &["whisper-server", "whisper-cli", "whisper"]
+    }
+}
+
+/// Returns `true` when `path` appears to be a `whisper-server` executable.
+pub fn is_whisper_server_binary(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase().contains("whisper-server"))
+        .unwrap_or(false)
+}
+
+pub(crate) fn normalize_whisper_language(language: &str) -> &'static str {
+    match language.trim().to_ascii_lowercase().as_str() {
+        "fa" | "persian" | "farsi" => "fa",
+        "en" | "english" => "en",
+        _ => "auto",
+    }
+}
+
+pub(crate) fn default_whisper_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 8))
+        .unwrap_or(4)
+}
+
+/// Detects stderr output indicating a user-supplied whisper binary rejected the `-fa` flag.
+pub fn is_flash_attn_unsupported_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    let mentions_fa =
+        lower.contains("-fa") || lower.contains("flash-attn") || lower.contains("flash_attn");
+    let mentions_unknown_arg = lower.contains("unknown argument")
+        || lower.contains("unrecognized option")
+        || lower.contains("unrecognized argument")
+        || lower.contains("unknown option")
+        || lower.contains("invalid option")
+        || lower.contains("unexpected argument")
+        || lower.contains("error: unknown");
+    mentions_fa && mentions_unknown_arg
+}
+
+/// Detects stderr output indicating GPU (Vulkan/CUDA/Metal/driver) initialization failed and
+/// Whisper should automatically fall back to CPU execution with `-ng`.
+/// Deliberately excludes non-GPU errors (e.g. corrupt or missing model files) so they never
+/// poison GPU acceleration for subsequent valid transcriptions.
+pub fn is_gpu_init_failure(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("ggml_vulkan")
+        || lower.contains("vulkan")
+        || lower.contains("vk::")
+        || lower.contains("vkresult")
+        || lower.contains("vkcreateinstance")
+        || lower.contains("vkcreatedevice")
+        || lower.contains("cuda error")
+        || lower.contains("ggml_cuda")
+        || lower.contains("cublas")
+        || lower.contains("ggml_metal")
+        || lower.contains("metal:")
+        || lower.contains("mtlcommand")
+        || lower.contains("mtldevice")
+        || lower.contains("opencl")
+        || lower.contains("directml")
+        || lower.contains("gpu driver")
+        || lower.contains("failed to initialize gpu")
+        || lower.contains("failed to init gpu")
+        || lower.contains("no gpu device")
+        || lower.contains("device lost")
+        || lower.contains("out of device memory")
 }
 
 pub fn whisper_model_catalog(paths: &AppPaths) -> Vec<SttModelSpec> {
@@ -201,8 +300,9 @@ pub fn clean_whisper_transcript(raw: &str) -> String {
     normalize_persian_preserve_zwnj(&collapsed)
 }
 
-/// Builds a sanitized `whisper-cli` command with isolated DLL/dylib library resolution
-/// and UTF-8 `-otxt -of` file output (immune to Windows console codepage corruption on Persian).
+/// Builds a sanitized `whisper-cli` command with isolated DLL/dylib library resolution,
+/// flash attention (`-fa`) enabled by default, and UTF-8 `-otxt -of` file output
+/// (immune to Windows console codepage corruption on Persian).
 pub fn build_whisper_command(
     bin_path: &Path,
     model_path: &Path,
@@ -211,28 +311,49 @@ pub fn build_whisper_command(
     language: &str,
     threads: usize,
 ) -> Command {
+    build_whisper_command_with_options(
+        bin_path,
+        model_path,
+        wav_path,
+        output_prefix,
+        language,
+        threads,
+        true,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_whisper_command_with_options(
+    bin_path: &Path,
+    model_path: &Path,
+    wav_path: &Path,
+    output_prefix: Option<&Path>,
+    language: &str,
+    threads: usize,
+    flash_attn: bool,
+    use_gpu: bool,
+) -> Command {
     let mut cmd = Command::new(bin_path);
     if let Some(bin_dir) = bin_path.parent() {
-        cmd.current_dir(bin_dir);
-        #[cfg(target_os = "macos")]
-        {
-            let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
-            let joined = if existing.is_empty() {
-                bin_dir.to_string_lossy().to_string()
-            } else {
-                format!("{}:{existing}", bin_dir.to_string_lossy())
-            };
-            cmd.env("DYLD_LIBRARY_PATH", joined);
+        if !bin_dir.as_os_str().is_empty() {
+            cmd.current_dir(bin_dir);
+            #[cfg(target_os = "macos")]
+            {
+                let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+                let joined = if existing.is_empty() {
+                    bin_dir.to_string_lossy().to_string()
+                } else {
+                    format!("{}:{existing}", bin_dir.to_string_lossy())
+                };
+                cmd.env("DYLD_LIBRARY_PATH", joined);
+            }
         }
     }
 
     let safe_model = to_short_path_if_non_ascii(model_path);
     let safe_wav = to_short_path_if_non_ascii(wav_path);
-    let lang = match language.trim().to_ascii_lowercase().as_str() {
-        "fa" | "persian" | "farsi" => "fa",
-        "en" | "english" => "en",
-        _ => "auto",
-    };
+    let lang = normalize_whisper_language(language);
 
     cmd.arg("-m")
         .arg(safe_model)
@@ -247,6 +368,13 @@ pub fn build_whisper_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+
+    if flash_attn {
+        cmd.arg("-fa");
+    }
+    if !use_gpu {
+        cmd.arg("-ng");
+    }
 
     if let Some(prefix) = output_prefix {
         cmd.arg("-otxt")
@@ -266,7 +394,8 @@ impl Drop for TempFileGuard {
     }
 }
 
-/// Runs isolated `whisper-cli` offline on a decoded PCM16 WAV buffer with Job Object cleanup
+/// Runs isolated `whisper-cli` offline on a decoded PCM16 WAV buffer with Job Object cleanup,
+/// flash attention (`-fa`) with automatic flag fallback, GPU->CPU (`-ng`) fallback,
 /// and UTF-8 `.txt` output so Persian transcription is never mangled by Windows console codepages.
 pub async fn run_whisper_transcription(
     bin_path: &Path,
@@ -285,39 +414,62 @@ pub async fn run_whisper_transcription(
     let _wav_guard = TempFileGuard(tmp_wav.clone());
     let _txt_guard = TempFileGuard(out_txt.clone());
 
-    let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(2, 8))
-        .unwrap_or(4);
+    let threads = default_whisper_threads();
+    let mut flash_attn = true;
+    let mut use_gpu = true;
 
-    let mut cmd = build_whisper_command(
-        bin_path,
-        model_path,
-        &tmp_wav,
-        Some(&out_prefix),
-        language,
-        threads,
-    );
-    let child = cmd
-        .spawn()
-        .map_err(|e| AppError::Io(format!("اجرای موتور whisper-cli ناموفق بود: {e}")))?;
-    let _job = JobGuard::new()
-        .ok()
-        .and_then(|guard| guard.assign_child(&child).ok().map(|()| guard));
+    let output = loop {
+        let mut cmd = build_whisper_command_with_options(
+            bin_path,
+            model_path,
+            &tmp_wav,
+            Some(&out_prefix),
+            language,
+            threads,
+            flash_attn,
+            use_gpu,
+        );
+        let child = cmd
+            .spawn()
+            .map_err(|e| AppError::Io(format!("اجرای موتور whisper-cli ناموفق بود: {e}")))?;
+        let _job = JobGuard::new()
+            .ok()
+            .and_then(|guard| guard.assign_child(&child).ok().map(|()| guard));
 
-    let output = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output())
-        .await
-        .map_err(|_| {
-            AppError::Provider("تبدیل گفتار به متن بیش از ۹۰ ثانیه طول کشید و متوقف شد.".into())
-        })?
-        .map_err(|e| AppError::Io(format!("اجرای موتور whisper-cli ناموفق بود: {e}")))?;
+        let output = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output())
+            .await
+            .map_err(|_| {
+                AppError::Provider("تبدیل گفتار به متن بیش از ۹۰ ثانیه طول کشید و متوقف شد.".into())
+            })?
+            .map_err(|e| AppError::Io(format!("اجرای موتور whisper-cli ناموفق بود: {e}")))?;
 
-    if !output.status.success() {
+        if output.status.success() {
+            break output;
+        }
+
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if flash_attn && is_flash_attn_unsupported_error(&stderr) {
+            tracing::warn!(
+                bin = %bin_path.display(),
+                "whisper-cli rejected -fa; retrying without flash attention"
+            );
+            flash_attn = false;
+            continue;
+        }
+        if use_gpu && is_gpu_init_failure(&stderr) {
+            tracing::warn!(
+                bin = %bin_path.display(),
+                "whisper-cli GPU execution failed; retrying on CPU (-ng)"
+            );
+            use_gpu = false;
+            continue;
+        }
+
         let snippet: String = stderr.trim().chars().take(240).collect();
         return Err(AppError::Provider(format!(
             "موتور whisper.cpp با خطا متوقف شد: {snippet}"
         )));
-    }
+    };
 
     // Prefer pure UTF-8 `-otxt` output file; fallback to stdout if absent
     let raw_text = match tokio::fs::read_to_string(&out_txt).await {
@@ -356,11 +508,13 @@ pub fn extract_whisper_zip_to_dir(zip_path: &Path, target_dir: &Path) -> Result<
             continue;
         };
         let lower = file_name.to_ascii_lowercase();
-        let is_runtime_file = lower == "whisper-cli.exe"
+        let is_runtime_file = lower == "whisper-server.exe"
+            || lower == "whisper-cli.exe"
             || lower == "whisper.dll"
             || (lower.starts_with("ggml") && lower.ends_with(".dll"))
             || lower.ends_with(".dylib")
             || lower.ends_with(".so")
+            || lower == "whisper-server"
             || lower == "whisper-cli"
             || lower == "whisper";
         if !is_runtime_file {
@@ -375,7 +529,7 @@ pub fn extract_whisper_zip_to_dir(zip_path: &Path, target_dir: &Path) -> Result<
 
     if extracted == 0 {
         return Err(AppError::Io(
-            "فایل اجرایی whisper-cli در بسته دانلودشده یافت نشد.".into(),
+            "فایل اجرایی whisper-server یا whisper-cli در بسته دانلودشده یافت نشد.".into(),
         ));
     }
     Ok(extracted)
@@ -426,7 +580,50 @@ mod tests {
         assert!(args.contains(&"fa".to_string()));
         assert!(args.contains(&"-nt".to_string()));
         assert!(args.contains(&"-np".to_string()));
+        assert!(args.contains(&"-fa".to_string()));
         assert!(args.contains(&"-otxt".to_string()));
         assert!(args.contains(&"-of".to_string()));
+    }
+
+    #[test]
+    fn whisper_binary_names_include_both_server_and_cli() {
+        let names = whisper_binary_names();
+        #[cfg(target_os = "windows")]
+        {
+            assert!(names.contains(&"whisper-server.exe"));
+            assert!(names.contains(&"whisper-cli.exe"));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert!(names.contains(&"whisper-server"));
+            assert!(names.contains(&"whisper-cli"));
+        }
+        assert!(is_whisper_server_binary(Path::new("/bin/whisper-server")));
+        assert!(is_whisper_server_binary(Path::new("whisper-server.exe")));
+        assert!(!is_whisper_server_binary(Path::new("/bin/whisper-cli")));
+    }
+
+    #[test]
+    fn detects_flash_attn_and_gpu_fallback_errors() {
+        assert!(is_flash_attn_unsupported_error(
+            "error: unknown argument: -fa"
+        ));
+        assert!(!is_flash_attn_unsupported_error("failed to load model"));
+        assert!(is_gpu_init_failure(
+            "ggml_vulkan: failed to initialize Vulkan device"
+        ));
+        assert!(is_gpu_init_failure(
+            "ggml_metal_init: error: failed to allocate Metal buffer"
+        ));
+        assert!(is_gpu_init_failure(
+            "CUDA error: no CUDA-capable device is detected"
+        ));
+        assert!(!is_gpu_init_failure("invalid wav header"));
+        assert!(!is_gpu_init_failure(
+            "whisper_init_from_file_with_params_no_state: failed to open '/tmp/bad.bin'"
+        ));
+        assert!(!is_gpu_init_failure(
+            "error: invalid model file (bad magic)"
+        ));
     }
 }

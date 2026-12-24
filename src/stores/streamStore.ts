@@ -22,6 +22,7 @@ interface PendingDelta {
 
 export interface StreamStore {
   streams: Record<string, ActiveStreamState>;
+  streamingIds: ReadonlySet<string>;
   startStream: (conversationId: string, messageId: string) => void;
   appendDelta: (conversationId: string, messageId: string, delta: string) => void;
   flushStream: (conversationId?: string) => void;
@@ -29,6 +30,8 @@ export interface StreamStore {
   getBufferedText: (conversationId: string) => string;
   isStreaming: (conversationId: string | null) => boolean;
 }
+
+const EMPTY_STREAMING_IDS: ReadonlySet<string> = new Set();
 
 function countPersianChars(text: string): number {
   let persianChars = 0;
@@ -61,6 +64,31 @@ function estimateTokensFromCounts(charCount: number, persianChars: number): numb
 export function estimateTokenCount(text: string): number {
   if (!text) return 0;
   return estimateTokensFromCounts(text.length, countPersianChars(text));
+}
+
+export const VISION_PATCH_SIZE = 28;
+export const VISION_IMAGE_FRAMING_TOKENS = 16;
+export const DEFAULT_VISION_TOKENS_PER_IMAGE = 512;
+
+/**
+ * Dimension-aware vision token estimator matching the Rust backend's 28px patch grid:
+ * `ceil(width / 28) * ceil(height / 28) + framingOverhead`, falling back to a
+ * conservative default when dimensions are absent or non-positive.
+ */
+export function estimateVisionImageTokens(width?: number | null, height?: number | null): number {
+  if (
+    typeof width === 'number' &&
+    typeof height === 'number' &&
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0
+  ) {
+    const patchesW = Math.ceil(Math.trunc(width) / VISION_PATCH_SIZE);
+    const patchesH = Math.ceil(Math.trunc(height) / VISION_PATCH_SIZE);
+    return patchesW * patchesH + VISION_IMAGE_FRAMING_TOKENS;
+  }
+  return DEFAULT_VISION_TOKENS_PER_IMAGE;
 }
 
 function computeEstTokensPerSec(
@@ -166,12 +194,20 @@ export const useStreamStore = create<StreamStore>((set, get) => {
     set((state) => {
       let changed = false;
       const nextStreams = { ...state.streams };
+      let nextStreamingIds: Set<string> | null = null;
 
       for (const [convId, pending] of batch) {
         if (!pending.delta) continue;
         changed = true;
         const existing = nextStreams[convId];
         const deltaPersianChars = countPersianChars(pending.delta);
+
+        if (!state.streamingIds.has(convId)) {
+          if (!nextStreamingIds) {
+            nextStreamingIds = new Set(Object.keys(state.streams));
+          }
+          nextStreamingIds.add(convId);
+        }
 
         if (!existing || existing.messageId !== pending.messageId) {
           const startedAt = pending.firstArrivalAt;
@@ -216,7 +252,10 @@ export const useStreamStore = create<StreamStore>((set, get) => {
         }
       }
 
-      return changed ? { streams: nextStreams } : state;
+      if (!changed) return state;
+      return nextStreamingIds
+        ? { streams: nextStreams, streamingIds: nextStreamingIds }
+        : { streams: nextStreams };
     });
   };
 
@@ -230,14 +269,15 @@ export const useStreamStore = create<StreamStore>((set, get) => {
 
   return {
     streams: {},
+    streamingIds: EMPTY_STREAMING_IDS,
 
     startStream: (conversationId, messageId) => {
       pendingDeltas.delete(conversationId);
       if (pendingDeltas.size === 0) {
         cancelScheduledRaf();
       }
-      set((state) => ({
-        streams: {
+      set((state) => {
+        const nextStreams = {
           ...state.streams,
           [conversationId]: {
             messageId,
@@ -249,8 +289,16 @@ export const useStreamStore = create<StreamStore>((set, get) => {
             persianChars: 0,
             estTokensPerSec: 0,
           },
-        },
-      }));
+        };
+        const alreadyTracked =
+          state.streamingIds.has(conversationId) &&
+          state.streamingIds.size === Object.keys(nextStreams).length;
+        if (alreadyTracked) {
+          return { streams: nextStreams };
+        }
+        const nextStreamingIds = new Set(Object.keys(nextStreams));
+        return { streams: nextStreams, streamingIds: nextStreamingIds };
+      });
     },
 
     appendDelta: (conversationId, messageId, delta) => {
@@ -298,7 +346,10 @@ export const useStreamStore = create<StreamStore>((set, get) => {
         if (!(conversationId in state.streams)) return state;
         const next = { ...state.streams };
         delete next[conversationId];
-        return { streams: next };
+        const remainingKeys = Object.keys(next);
+        const nextStreamingIds =
+          remainingKeys.length === 0 ? EMPTY_STREAMING_IDS : new Set(remainingKeys);
+        return { streams: next, streamingIds: nextStreamingIds };
       });
 
       return finalSnapshot;
@@ -324,6 +375,17 @@ export const selectIsConversationStreaming =
   (conversationId: string | null) =>
   (state: StreamStore): boolean =>
     conversationId != null && conversationId in state.streams;
+
+/**
+ * Returns a stable ReadonlySet of actively streaming conversation IDs.
+ * The reference changes ONLY when a stream starts or stops, never on token flushes.
+ */
+export const selectStreamingConversationIds = (state: StreamStore): ReadonlySet<string> => {
+  if (state.streamingIds.size > 0 && Object.keys(state.streams).length === 0) {
+    return EMPTY_STREAMING_IDS;
+  }
+  return state.streamingIds;
+};
 
 /** Returns the streaming messageId for a conversation (stable across tokens). */
 export const selectActiveStreamMessageId =

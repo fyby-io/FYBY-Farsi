@@ -742,6 +742,8 @@ mod tests {
         let img = ChatImagePart {
             mime_type: "image/png".into(),
             base64_data: "iVBORw0KGgo=".into(),
+            width: None,
+            height: None,
         };
         let msgs = vec![ChatMessagePayload {
             role: "user".into(),

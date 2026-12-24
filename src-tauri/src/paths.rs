@@ -127,60 +127,7 @@ impl AppPaths {
         names: &[&str],
         explicit_override: Option<&Path>,
     ) -> Option<PathBuf> {
-        if let Some(path) = explicit_override {
-            if path.is_file() {
-                return Some(path.to_path_buf());
-            }
-        }
-
-        let mut search_dirs: Vec<PathBuf> = vec![self.sd_dir()];
-
-        if let Some(res) = &self.resource_dir {
-            search_dirs.push(res.join("sd"));
-            search_dirs.push(res.join("bin").join("sd"));
-            search_dirs.push(res.join("resources").join("bin").join("sd"));
-            search_dirs.push(res.join("bin"));
-            search_dirs.push(res.clone());
-        }
-
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(exe_dir) = exe.parent() {
-                search_dirs.push(exe_dir.join("sd"));
-                search_dirs.push(exe_dir.join("bin").join("sd"));
-                // Also resolve workspace `src-tauri/resources/bin/sd` during `cargo run` / `tauri dev`
-                if let Some(target_dir) = exe_dir.parent() {
-                    if let Some(src_tauri_dir) = target_dir.parent() {
-                        search_dirs.push(src_tauri_dir.join("resources").join("bin").join("sd"));
-                    }
-                }
-                search_dirs.push(exe_dir.join("bin"));
-                search_dirs.push(exe_dir.to_path_buf());
-            }
-        }
-
-        search_dirs.push(self.bin_dir());
-
-        for dir in &search_dirs {
-            for name in names {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-
-        if let Some(path_env) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&path_env) {
-                for name in names {
-                    let candidate = dir.join(name);
-                    if candidate.is_file() {
-                        return Some(candidate);
-                    }
-                }
-            }
-        }
-
-        None
+        self.find_sidecar_binary(names, explicit_override, Some("sd"), false)
     }
 
     /// Searches isolated whisper.cpp locations (`backends/whisper/`, bundled `resources/whisper`,
@@ -190,61 +137,7 @@ impl AppPaths {
         names: &[&str],
         explicit_override: Option<&Path>,
     ) -> Option<PathBuf> {
-        if let Some(path) = explicit_override {
-            if path.is_file() {
-                return Some(path.to_path_buf());
-            }
-        }
-
-        let mut search_dirs: Vec<PathBuf> = vec![self.whisper_dir()];
-
-        if let Some(res) = &self.resource_dir {
-            search_dirs.push(res.join("whisper"));
-            search_dirs.push(res.join("bin").join("whisper"));
-            search_dirs.push(res.join("resources").join("bin").join("whisper"));
-            search_dirs.push(res.join("bin"));
-            search_dirs.push(res.clone());
-        }
-
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(exe_dir) = exe.parent() {
-                search_dirs.push(exe_dir.join("whisper"));
-                search_dirs.push(exe_dir.join("bin").join("whisper"));
-                // Also resolve workspace `src-tauri/resources/bin/whisper` during `cargo run` / `tauri dev`
-                if let Some(target_dir) = exe_dir.parent() {
-                    if let Some(src_tauri_dir) = target_dir.parent() {
-                        search_dirs
-                            .push(src_tauri_dir.join("resources").join("bin").join("whisper"));
-                    }
-                }
-                search_dirs.push(exe_dir.join("bin"));
-                search_dirs.push(exe_dir.to_path_buf());
-            }
-        }
-
-        search_dirs.push(self.bin_dir());
-
-        for dir in &search_dirs {
-            for name in names {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-
-        if let Some(path_env) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&path_env) {
-                for name in names {
-                    let candidate = dir.join(name);
-                    if candidate.is_file() {
-                        return Some(candidate);
-                    }
-                }
-            }
-        }
-
-        None
+        self.find_sidecar_binary(names, explicit_override, Some("whisper"), false)
     }
 
     /// Searches candidate locations for a general sidecar binary (`piper`, Vulkan/CPU `llama-server`, etc.).
@@ -263,6 +156,21 @@ impl AppPaths {
         backend: &str,
         explicit_override: Option<&Path>,
     ) -> Option<PathBuf> {
+        self.find_sidecar_binary(
+            names,
+            explicit_override,
+            None,
+            backend.eq_ignore_ascii_case("cuda"),
+        )
+    }
+
+    fn find_sidecar_binary(
+        &self,
+        names: &[&str],
+        explicit_override: Option<&Path>,
+        isolated_subdir: Option<&str>,
+        include_cuda_dir: bool,
+    ) -> Option<PathBuf> {
         if let Some(path) = explicit_override {
             if path.is_file() {
                 return Some(path.to_path_buf());
@@ -270,21 +178,45 @@ impl AppPaths {
         }
 
         let mut search_dirs: Vec<PathBuf> = Vec::new();
-        if backend.eq_ignore_ascii_case("cuda") {
-            search_dirs.push(self.cuda_dir());
+        if let Some(subdir) = isolated_subdir {
+            search_dirs.push(self.backends_dir().join(subdir));
+        } else {
+            if include_cuda_dir {
+                search_dirs.push(self.cuda_dir());
+            }
+            search_dirs.push(self.bin_dir());
         }
-        search_dirs.push(self.bin_dir());
 
         if let Some(res) = &self.resource_dir {
+            if let Some(subdir) = isolated_subdir {
+                search_dirs.push(res.join(subdir));
+                search_dirs.push(res.join("bin").join(subdir));
+                search_dirs.push(res.join("resources").join("bin").join(subdir));
+            }
             search_dirs.push(res.join("bin"));
             search_dirs.push(res.clone());
         }
 
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
+                if let Some(subdir) = isolated_subdir {
+                    search_dirs.push(exe_dir.join(subdir));
+                    search_dirs.push(exe_dir.join("bin").join(subdir));
+                    // Also resolve workspace `src-tauri/resources/bin/<subdir>` during `cargo run` / `tauri dev`
+                    if let Some(target_dir) = exe_dir.parent() {
+                        if let Some(src_tauri_dir) = target_dir.parent() {
+                            search_dirs
+                                .push(src_tauri_dir.join("resources").join("bin").join(subdir));
+                        }
+                    }
+                }
                 search_dirs.push(exe_dir.join("bin"));
                 search_dirs.push(exe_dir.to_path_buf());
             }
+        }
+
+        if isolated_subdir.is_some() {
+            search_dirs.push(self.bin_dir());
         }
 
         for dir in &search_dirs {
@@ -537,5 +469,126 @@ mod tests {
         let free = available_disk_bytes(&target);
         assert!(free.is_some());
         assert!(free.unwrap() > 0);
+    }
+
+    fn assert_isolated_binary_precedence<F>(subdir: &str, bin_name: &str, finder: F)
+    where
+        F: Fn(&AppPaths, &[&str], Option<&Path>) -> Option<PathBuf>,
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_root = tmp.path().join("data");
+        let resource_dir = tmp.path().join("resources");
+        std::fs::create_dir_all(&resource_dir).unwrap();
+
+        let mut paths = AppPaths::from_root(data_root).unwrap();
+        paths.resource_dir = Some(resource_dir.clone());
+
+        let override_bin = tmp.path().join("custom-override-bin");
+        let missing_override = tmp.path().join("does-not-exist-bin");
+        let isolated_bin = paths.backends_dir().join(subdir).join(bin_name);
+        let res_subdir_bin = resource_dir.join(subdir).join(bin_name);
+        let res_bin_subdir_bin = resource_dir.join("bin").join(subdir).join(bin_name);
+        let res_nested_subdir_bin = resource_dir
+            .join("resources")
+            .join("bin")
+            .join(subdir)
+            .join(bin_name);
+        let res_bin_dir_bin = resource_dir.join("bin").join(bin_name);
+        let res_root_bin = resource_dir.join(bin_name);
+        let bin_dir_fallback = paths.bin_dir().join(bin_name);
+
+        for file in [
+            &override_bin,
+            &isolated_bin,
+            &res_subdir_bin,
+            &res_bin_subdir_bin,
+            &res_nested_subdir_bin,
+            &res_bin_dir_bin,
+            &res_root_bin,
+            &bin_dir_fallback,
+        ] {
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(file, b"stub").unwrap();
+        }
+
+        // 1. Existing explicit_override wins over everything.
+        assert_eq!(
+            finder(&paths, &[bin_name], Some(&override_bin)),
+            Some(override_bin)
+        );
+
+        // 2. Non-existent explicit_override falls through to isolated backend dir.
+        assert_eq!(
+            finder(&paths, &[bin_name], Some(&missing_override)),
+            Some(isolated_bin.clone())
+        );
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(isolated_bin.clone())
+        );
+
+        // 3. Removing isolated dir falls through to resource_dir candidates before bin_dir().
+        std::fs::remove_file(&isolated_bin).unwrap();
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(res_subdir_bin.clone())
+        );
+
+        std::fs::remove_file(&res_subdir_bin).unwrap();
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(res_bin_subdir_bin.clone())
+        );
+
+        std::fs::remove_file(&res_bin_subdir_bin).unwrap();
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(res_nested_subdir_bin.clone())
+        );
+
+        std::fs::remove_file(&res_nested_subdir_bin).unwrap();
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(res_bin_dir_bin.clone())
+        );
+
+        std::fs::remove_file(&res_bin_dir_bin).unwrap();
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(res_root_bin.clone())
+        );
+
+        // 4. Removing all resource_dir candidates falls back to bin_dir().
+        std::fs::remove_file(&res_root_bin).unwrap();
+        assert_eq!(
+            finder(&paths, &[bin_name], None),
+            Some(bin_dir_fallback.clone())
+        );
+
+        // 5. Non-existent override still falls through to bin_dir() fallback.
+        assert_eq!(
+            finder(&paths, &[bin_name], Some(&missing_override)),
+            Some(bin_dir_fallback)
+        );
+    }
+
+    #[test]
+    fn image_binary_resolution_respects_override_isolated_dir_resources_and_bin_fallback() {
+        assert_isolated_binary_precedence(
+            "sd",
+            "test-fyby-sd-cli",
+            |paths, names, override_path| paths.find_image_binary(names, override_path),
+        );
+    }
+
+    #[test]
+    fn whisper_binary_resolution_respects_override_isolated_dir_resources_and_bin_fallback() {
+        assert_isolated_binary_precedence(
+            "whisper",
+            "test-fyby-whisper-cli",
+            |paths, names, override_path| paths.find_whisper_binary(names, override_path),
+        );
     }
 }

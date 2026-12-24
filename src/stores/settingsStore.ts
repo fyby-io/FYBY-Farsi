@@ -550,6 +550,19 @@ applyTheme(initialTheme);
 let themeRevision = 0;
 let pendingAppearanceWrite = Promise.resolve();
 let pendingRemoteProfileWrite = Promise.resolve();
+const REMOTE_PROVIDER_SAVE_DEBOUNCE_MS = 300;
+let pendingRemoteProviderSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let dirtyRemoteProviderId: string | null = null;
+let dirtyRemoteProviderActiveIdChanged = false;
+
+function cancelPendingRemoteProviderSave() {
+  if (pendingRemoteProviderSaveTimer !== null) {
+    clearTimeout(pendingRemoteProviderSaveTimer);
+    pendingRemoteProviderSaveTimer = null;
+  }
+  dirtyRemoteProviderId = null;
+  dirtyRemoteProviderActiveIdChanged = false;
+}
 
 function persistRemoteProfilesLocal(profiles: readonly RemoteProviderProfile[]) {
   if (typeof localStorage === 'undefined') return;
@@ -918,6 +931,7 @@ export interface SettingsStore extends PersistedSettingsSnapshot {
   setSdBinaryOverride: (path: string) => void;
   setUseRemoteProvider: (enabled: boolean) => void;
   setRemoteProvider: (cfg: RemoteProviderConfig) => void;
+  flushRemoteProviderSave: () => Promise<void>;
   selectRemoteProviderProfile: (id: string) => void;
   saveRemoteProviderProfile: (
     input: SaveRemoteProviderInput,
@@ -982,6 +996,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   settingsHydrated: false,
 
   hydrate: async () => {
+    cancelPendingRemoteProviderSave();
     // 1. Restore localStorage preferences immediately (fast boot & browser preview)
     const revisionAtStart = themeRevision;
     const localMaterials = readLocalKey<unknown>('materials');
@@ -1270,25 +1285,123 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       state.remoteProviders.find((p) => p.id === state.activeRemoteProviderId) ??
       state.remoteProviders.find((p) => p.id === remoteProvider.id) ??
       null;
-    void state.saveRemoteProviderProfile(
-      {
-        id: existing?.id ?? remoteProvider.id,
-        label: remoteProvider.label,
-        presetId: existing?.presetId ?? null,
-        baseUrl: remoteProvider.baseUrl,
-        apiKey: remoteProvider.apiKey,
-        defaultModel: remoteProvider.defaultModel,
-        format: remoteProvider.format,
-      },
-      { activate: true },
-    );
+    const rawId = existing?.id ?? remoteProvider.id;
+    const id = rawId?.trim() ? rawId.trim() : generateRemoteProfileId();
+
+    if (dirtyRemoteProviderId !== null && dirtyRemoteProviderId !== id) {
+      void get().flushRemoteProviderSave();
+    }
+
+    const latestState = get();
+    const latestExisting = latestState.remoteProviders.find((p) => p.id === id) ?? null;
+    const now = new Date().toISOString();
+    const normalizedKey =
+      remoteProvider.apiKey && remoteProvider.apiKey.trim().length > 0
+        ? remoteProvider.apiKey
+        : null;
+    const nextProfile: RemoteProviderProfile = {
+      id,
+      label: remoteProvider.label,
+      presetId: latestExisting?.presetId ?? null,
+      baseUrl: remoteProvider.baseUrl,
+      apiKey: normalizedKey,
+      defaultModel: remoteProvider.defaultModel,
+      format: remoteProvider.format,
+      createdAt: latestExisting?.createdAt ?? now,
+      updatedAt: now,
+    };
+    const nextProfiles = latestExisting
+      ? latestState.remoteProviders.map((p) => (p.id === id ? nextProfile : p))
+      : [...latestState.remoteProviders, nextProfile];
+    const nextActiveId = id;
+    const nextRemoteProvider = toRemoteProviderConfig(nextProfile);
+    const activeIdChanged = nextActiveId !== latestState.activeRemoteProviderId;
+
+    set({
+      remoteProviders: nextProfiles,
+      activeRemoteProviderId: nextActiveId,
+      remoteProvider: nextRemoteProvider,
+    });
+
+    dirtyRemoteProviderId = id;
+    dirtyRemoteProviderActiveIdChanged = dirtyRemoteProviderActiveIdChanged || activeIdChanged;
+
+    if (pendingRemoteProviderSaveTimer !== null) {
+      clearTimeout(pendingRemoteProviderSaveTimer);
+    }
+    pendingRemoteProviderSaveTimer = setTimeout(() => {
+      pendingRemoteProviderSaveTimer = null;
+      void get().flushRemoteProviderSave();
+    }, REMOTE_PROVIDER_SAVE_DEBOUNCE_MS);
+  },
+
+  flushRemoteProviderSave: async () => {
+    if (pendingRemoteProviderSaveTimer !== null) {
+      clearTimeout(pendingRemoteProviderSaveTimer);
+      pendingRemoteProviderSaveTimer = null;
+    }
+    const targetId = dirtyRemoteProviderId;
+    const shouldPersistActiveId = dirtyRemoteProviderActiveIdChanged;
+    dirtyRemoteProviderId = null;
+    dirtyRemoteProviderActiveIdChanged = false;
+
+    if (!targetId) {
+      await pendingRemoteProfileWrite;
+      return;
+    }
+
+    const state = get();
+    const profile = state.remoteProviders.find((p) => p.id === targetId);
+    if (!profile) {
+      await pendingRemoteProfileWrite;
+      return;
+    }
+
+    persistRemoteProfilesLocal(state.remoteProviders);
+    if (state.activeRemoteProviderId === profile.id) {
+      if (shouldPersistActiveId) {
+        persistKey('activeRemoteProviderId', profile.id);
+      }
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(
+            'fyby:remoteProvider',
+            JSON.stringify({ ...toRemoteProviderConfig(profile), apiKey: null }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (isTauriRuntime()) {
+      const writeOp = pendingRemoteProfileWrite
+        .then(async () => {
+          await api.saveRemoteProvider({
+            id: profile.id,
+            label: profile.label,
+            presetId: profile.presetId ?? null,
+            baseUrl: profile.baseUrl,
+            apiKey: profile.apiKey,
+            defaultModel: profile.defaultModel,
+            format: profile.format,
+          });
+        })
+        .catch(() => {});
+      pendingRemoteProfileWrite = writeOp;
+      await writeOp;
+    }
   },
 
   selectRemoteProviderProfile: (id) => {
-    const profile = get().remoteProviders.find((p) => p.id === id);
+    void get().flushRemoteProviderSave();
+    const state = get();
+    const profile = state.remoteProviders.find((p) => p.id === id);
     if (!profile) return;
     const config = toRemoteProviderConfig(profile);
-    persistKey('activeRemoteProviderId', profile.id);
+    if (profile.id !== state.activeRemoteProviderId) {
+      persistKey('activeRemoteProviderId', profile.id);
+    }
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem('fyby:remoteProvider', JSON.stringify({ ...config, apiKey: null }));
@@ -1304,9 +1417,19 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
   saveRemoteProviderProfile: async (input, options = {}) => {
     const { activate = true } = options;
+    const id = input.id?.trim() ? input.id.trim() : generateRemoteProfileId();
+    let hadPendingActiveIdChange = false;
+    if (dirtyRemoteProviderId !== null) {
+      if (dirtyRemoteProviderId === id) {
+        hadPendingActiveIdChange = dirtyRemoteProviderActiveIdChanged;
+        cancelPendingRemoteProviderSave();
+      } else {
+        void get().flushRemoteProviderSave();
+      }
+    }
+
     const state = get();
     const now = new Date().toISOString();
-    const id = input.id?.trim() ? input.id.trim() : generateRemoteProfileId();
     const existing = state.remoteProviders.find((p) => p.id === id);
     const normalizedKey = input.apiKey && input.apiKey.trim().length > 0 ? input.apiKey : null;
     const nextProfile: RemoteProviderProfile = {
@@ -1333,7 +1456,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
     persistRemoteProfilesLocal(nextProfiles);
     if (shouldActivate) {
-      persistKey('activeRemoteProviderId', nextActiveId);
+      if (nextActiveId !== state.activeRemoteProviderId || hadPendingActiveIdChange) {
+        persistKey('activeRemoteProviderId', nextActiveId);
+      }
       if (typeof localStorage !== 'undefined') {
         try {
           localStorage.setItem(
@@ -1376,6 +1501,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   },
 
   deleteRemoteProviderProfile: async (id) => {
+    if (dirtyRemoteProviderId === id) {
+      cancelPendingRemoteProviderSave();
+    } else if (dirtyRemoteProviderId !== null) {
+      void get().flushRemoteProviderSave();
+    }
     const state = get();
     const remaining = state.remoteProviders.filter((p) => p.id !== id);
     const deletingActive = state.activeRemoteProviderId === id;
@@ -1841,6 +1971,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       };
     }
 
+    if (dirtyRemoteProviderId !== null) {
+      if (importedIds.has(dirtyRemoteProviderId)) {
+        cancelPendingRemoteProviderSave();
+      } else {
+        void get().flushRemoteProviderSave();
+      }
+    }
+
     let nextRemoteProfiles = current.remoteProviders;
     if (importedProfileCount > 0) {
       nextRemoteProfiles = Array.from(mergedById.values());
@@ -1940,6 +2078,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   },
 
   resetAllSettings: async () => {
+    cancelPendingRemoteProviderSave();
     if (isTauriRuntime()) {
       await api.resetAllSettings();
     }
@@ -1965,3 +2104,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     }
   },
 }));
+
+if (typeof window !== 'undefined') {
+  const flushRemoteProviderOnUnload = () => {
+    void useSettingsStore.getState().flushRemoteProviderSave();
+  };
+  window.addEventListener('pagehide', flushRemoteProviderOnUnload);
+  window.addEventListener('beforeunload', flushRemoteProviderOnUnload);
+}

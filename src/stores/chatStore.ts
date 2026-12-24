@@ -34,6 +34,8 @@ export const MAX_CACHED_CONVERSATIONS = 20;
 export const SEARCH_HIGHLIGHT_MS = 2600;
 
 export const MAX_PENDING_IMAGES = 4;
+export const MAX_CONCURRENT_ATTACHMENT_LOADS = 4;
+export const MAX_CACHED_ATTACHMENT_DATA_URLS = 48;
 
 export interface PendingImageAttachment {
   id: string;
@@ -442,15 +444,216 @@ function touchMessagesLru(convId: string): void {
   messagesLruOrder.push(convId);
 }
 
+interface QueuedAttachmentLoad {
+  attachmentId: string;
+  version: number;
+  start: () => void;
+  cancel: () => void;
+}
+
+const inFlightAttachmentLoads = new Map<string, Promise<string | null>>();
+const pendingAttachmentLoadQueue: QueuedAttachmentLoad[] = [];
+const attachmentLoadVersions = new Map<string, number>();
+let activeAttachmentLoadCount = 0;
+let attachmentDataUrlLruOrder: string[] = [];
+const pinnedLightboxAttachmentIds = new Set<string>();
+
+function syncAttachmentLruOrderWithCache(attachmentDataUrls: Record<string, string>): void {
+  const reconciled: string[] = [];
+  const seen = new Set<string>();
+  for (const id of attachmentDataUrlLruOrder) {
+    if (id in attachmentDataUrls && !seen.has(id)) {
+      reconciled.push(id);
+      seen.add(id);
+    }
+  }
+  for (const id of Object.keys(attachmentDataUrls)) {
+    if (!seen.has(id)) {
+      reconciled.push(id);
+      seen.add(id);
+    }
+  }
+  attachmentDataUrlLruOrder = reconciled;
+}
+
+function touchAttachmentLru(
+  attachmentId: string | null,
+  attachmentDataUrls: Record<string, string>,
+): void {
+  if (!attachmentId || !(attachmentId in attachmentDataUrls)) return;
+  syncAttachmentLruOrderWithCache(attachmentDataUrls);
+  const idx = attachmentDataUrlLruOrder.indexOf(attachmentId);
+  if (idx !== -1 && idx !== attachmentDataUrlLruOrder.length - 1) {
+    attachmentDataUrlLruOrder.splice(idx, 1);
+    attachmentDataUrlLruOrder.push(attachmentId);
+  }
+}
+
+function removeAttachmentFromLru(attachmentId: string): void {
+  const idx = attachmentDataUrlLruOrder.indexOf(attachmentId);
+  if (idx !== -1) {
+    attachmentDataUrlLruOrder.splice(idx, 1);
+  }
+}
+
+function collectAttachmentIdsFromMessages(messages: readonly Message[] | undefined): string[] {
+  if (!messages || messages.length === 0) return [];
+  const ids: string[] = [];
+  for (const msg of messages) {
+    if (!msg.attachments || msg.attachments.length === 0) continue;
+    for (const att of msg.attachments) {
+      ids.push(att.id);
+    }
+  }
+  return ids;
+}
+
+function collectActiveConversationAttachmentIds(state: {
+  activeConversationId: string | null;
+  messagesByConv: Record<string, Message[]>;
+}): Set<string> {
+  if (!state.activeConversationId) return new Set<string>();
+  return new Set(
+    collectAttachmentIdsFromMessages(state.messagesByConv[state.activeConversationId]),
+  );
+}
+
+function upsertAttachmentDataUrlsWithLru(
+  attachmentDataUrls: Record<string, string>,
+  entries: ReadonlyArray<readonly [string, string]>,
+  activePinnedIds: ReadonlySet<string>,
+  lightboxPinnedIds: ReadonlySet<string>,
+): Record<string, string> {
+  if (entries.length === 0) return attachmentDataUrls;
+  syncAttachmentLruOrderWithCache(attachmentDataUrls);
+  const nextUrls: Record<string, string> = { ...attachmentDataUrls };
+  const newlyInserted = new Set<string>();
+
+  for (const [attachmentId, dataUrl] of entries) {
+    nextUrls[attachmentId] = dataUrl;
+    newlyInserted.add(attachmentId);
+    const existingIdx = attachmentDataUrlLruOrder.indexOf(attachmentId);
+    if (existingIdx !== -1) {
+      attachmentDataUrlLruOrder.splice(existingIdx, 1);
+    }
+    attachmentDataUrlLruOrder.push(attachmentId);
+  }
+
+  while (attachmentDataUrlLruOrder.length > MAX_CACHED_ATTACHMENT_DATA_URLS) {
+    let evictIdx = attachmentDataUrlLruOrder.findIndex(
+      (id) => !newlyInserted.has(id) && !lightboxPinnedIds.has(id) && !activePinnedIds.has(id),
+    );
+    if (evictIdx === -1) {
+      evictIdx = attachmentDataUrlLruOrder.findIndex(
+        (id) => !newlyInserted.has(id) && !lightboxPinnedIds.has(id),
+      );
+    }
+    if (evictIdx === -1) break;
+    const [evictedId] = attachmentDataUrlLruOrder.splice(evictIdx, 1);
+    delete nextUrls[evictedId];
+  }
+
+  return nextUrls;
+}
+
+function upsertAttachmentDataUrlWithLru(
+  attachmentDataUrls: Record<string, string>,
+  attachmentId: string,
+  dataUrl: string,
+  activePinnedIds: ReadonlySet<string>,
+  lightboxPinnedIds: ReadonlySet<string>,
+): Record<string, string> {
+  return upsertAttachmentDataUrlsWithLru(
+    attachmentDataUrls,
+    [[attachmentId, dataUrl]],
+    activePinnedIds,
+    lightboxPinnedIds,
+  );
+}
+
+function drainAttachmentLoadQueue(): void {
+  while (
+    activeAttachmentLoadCount < MAX_CONCURRENT_ATTACHMENT_LOADS &&
+    pendingAttachmentLoadQueue.length > 0
+  ) {
+    const next = pendingAttachmentLoadQueue.shift();
+    if (!next) break;
+    if ((attachmentLoadVersions.get(next.attachmentId) ?? 0) !== next.version) {
+      next.cancel();
+      continue;
+    }
+    next.start();
+  }
+}
+
+function cancelPendingAttachmentLoads(attachmentIds: Iterable<string>): void {
+  const idSet = attachmentIds instanceof Set ? attachmentIds : new Set(attachmentIds);
+  if (idSet.size === 0) return;
+
+  for (const attachmentId of idSet) {
+    attachmentLoadVersions.set(attachmentId, (attachmentLoadVersions.get(attachmentId) ?? 0) + 1);
+    inFlightAttachmentLoads.delete(attachmentId);
+  }
+  for (let i = pendingAttachmentLoadQueue.length - 1; i >= 0; i -= 1) {
+    if (idSet.has(pendingAttachmentLoadQueue[i].attachmentId)) {
+      const [cancelled] = pendingAttachmentLoadQueue.splice(i, 1);
+      cancelled.cancel();
+    }
+  }
+}
+
+function pruneAttachmentDataUrls(
+  attachmentDataUrls: Record<string, string>,
+  removedAttachmentIds: Iterable<string>,
+): Record<string, string> {
+  const idSet =
+    removedAttachmentIds instanceof Set ? removedAttachmentIds : new Set(removedAttachmentIds);
+  if (idSet.size === 0) return attachmentDataUrls;
+
+  cancelPendingAttachmentLoads(idSet);
+
+  let changed = false;
+  for (const id of idSet) {
+    removeAttachmentFromLru(id);
+    pinnedLightboxAttachmentIds.delete(id);
+    if (id in attachmentDataUrls) {
+      changed = true;
+    }
+  }
+  if (!changed) return attachmentDataUrls;
+
+  const next = { ...attachmentDataUrls };
+  for (const id of idSet) {
+    delete next[id];
+  }
+  return next;
+}
+
+export function pinLightboxAttachment(attachmentId: string): void {
+  pinnedLightboxAttachmentIds.add(attachmentId);
+  touchAttachmentLru(attachmentId, useChatStore.getState().attachmentDataUrls);
+}
+
+export function unpinLightboxAttachment(attachmentId: string): void {
+  pinnedLightboxAttachmentIds.delete(attachmentId);
+}
+
 function pruneMessagesByConv(
   map: Record<string, Message[]>,
   activeConversationId: string | null,
-): Record<string, Message[]> {
+  attachmentDataUrls: Record<string, string>,
+): {
+  messagesByConv: Record<string, Message[]>;
+  attachmentDataUrls: Record<string, string>;
+} {
   const keys = Object.keys(map);
-  if (keys.length <= MAX_CACHED_CONVERSATIONS) return map;
+  if (keys.length <= MAX_CACHED_CONVERSATIONS) {
+    return { messagesByConv: map, attachmentDataUrls };
+  }
 
   const activeStreams = useStreamStore.getState().streams;
   const next = { ...map };
+  const evictedAttachmentIds: string[] = [];
 
   // Synchronize any untracked keys into LRU head so they are eligible for eviction
   for (const k of keys) {
@@ -467,6 +670,9 @@ function pruneMessagesByConv(
       candidate in activeStreams ||
       pendingSoftDeletes.has(candidate);
     if (!protectedKey && candidate in next) {
+      for (const attId of collectAttachmentIdsFromMessages(next[candidate])) {
+        evictedAttachmentIds.push(attId);
+      }
       delete next[candidate];
       messagesLruOrder.splice(i, 1);
       count -= 1;
@@ -474,7 +680,10 @@ function pruneMessagesByConv(
       i += 1;
     }
   }
-  return next;
+  return {
+    messagesByConv: next,
+    attachmentDataUrls: pruneAttachmentDataUrls(attachmentDataUrls, evictedAttachmentIds),
+  };
 }
 
 function clearCancelFailsafe(convId: string): void {
@@ -562,12 +771,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
   const commitMessages = (conversationId: string, messages: Message[]) => {
     touchMessagesLru(conversationId);
-    set((s) => ({
-      messagesByConv: pruneMessagesByConv(
+    set((s) =>
+      pruneMessagesByConv(
         { ...s.messagesByConv, [conversationId]: messages },
         s.activeConversationId,
+        s.attachmentDataUrls,
       ),
-    }));
+    );
   };
 
   const fetchConversationMessages = async (conversationId: string): Promise<Message[] | null> => {
@@ -774,16 +984,29 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
           // Cache inline base64 thumbnails returned on the newly persisted user message
           if (ev.userMessage?.attachments && ev.userMessage.attachments.length > 0) {
-            const inlineUrls: Record<string, string> = {};
+            const inlineEntries: Array<[string, string]> = [];
             for (const att of ev.userMessage.attachments) {
               if (att.dataUrl) {
-                inlineUrls[att.id] = att.dataUrl;
+                inlineEntries.push([att.id, att.dataUrl]);
               }
             }
-            if (Object.keys(inlineUrls).length > 0) {
-              set((s) => ({
-                attachmentDataUrls: { ...s.attachmentDataUrls, ...inlineUrls },
-              }));
+            if (inlineEntries.length > 0) {
+              set((s) => {
+                const activePinned = collectActiveConversationAttachmentIds(s);
+                if (ev.conversationId === s.activeConversationId) {
+                  for (const [id] of inlineEntries) {
+                    activePinned.add(id);
+                  }
+                }
+                return {
+                  attachmentDataUrls: upsertAttachmentDataUrlsWithLru(
+                    s.attachmentDataUrls,
+                    inlineEntries,
+                    activePinned,
+                    pinnedLightboxAttachmentIds,
+                  ),
+                };
+              });
             }
           }
 
@@ -976,12 +1199,15 @@ export const useChatStore = create<ChatStore>((set, get) => {
               branchMap.set(m.id, updatedList);
             }
           }
+          const pruned = pruneMessagesByConv(
+            { ...s.messagesByConv, [convId]: updatedList },
+            s.activeConversationId,
+            s.attachmentDataUrls,
+          );
           return {
             conversations: convs,
-            messagesByConv: pruneMessagesByConv(
-              { ...s.messagesByConv, [convId]: updatedList },
-              s.activeConversationId,
-            ),
+            messagesByConv: pruned.messagesByConv,
+            attachmentDataUrls: pruned.attachmentDataUrls,
           };
         });
 
@@ -1013,10 +1239,15 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
   const commitPermanentDelete = async (conversationId: string) => {
     const pending = pendingSoftDeletes.get(conversationId);
+    const removedAttachmentIds = new Set<string>([
+      ...collectAttachmentIdsFromMessages(pending?.messages),
+      ...collectAttachmentIdsFromMessages(get().messagesByConv[conversationId]),
+    ]);
     if (pending) {
       clearTimeout(pending.timer);
       pendingSoftDeletes.delete(conversationId);
     }
+    cancelPendingAttachmentLoads(removedAttachmentIds);
     clearCancelFailsafe(conversationId);
     previewStreamAborts.get(conversationId)?.();
     if (isTauriRuntime()) {
@@ -1044,11 +1275,17 @@ export const useChatStore = create<ChatStore>((set, get) => {
       if (hadEph) {
         delete nextEph[conversationId];
       }
-      if (!hadDraft && !hadError && !hadEph) return s;
+      const nextAttachmentDataUrls = pruneAttachmentDataUrls(
+        s.attachmentDataUrls,
+        removedAttachmentIds,
+      );
+      const hadAttachmentPrune = nextAttachmentDataUrls !== s.attachmentDataUrls;
+      if (!hadDraft && !hadError && !hadEph && !hadAttachmentPrune) return s;
       return {
         draftsByConv: hadDraft ? nextDrafts : s.draftsByConv,
         errorByConv: hadError ? nextErrors : s.errorByConv,
         ephemeralDocsByConv: hadEph ? nextEph : s.ephemeralDocsByConv,
+        attachmentDataUrls: hadAttachmentPrune ? nextAttachmentDataUrls : s.attachmentDataUrls,
       };
     });
   };
@@ -1197,6 +1434,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
     selectConversation: async (conversationId) => {
       set({ activeConversationId: conversationId, lastError: null });
       touchMessagesLru(conversationId);
+      const currentState = get();
+      for (const attId of collectAttachmentIdsFromMessages(
+        currentState.messagesByConv[conversationId],
+      )) {
+        touchAttachmentLru(attId, currentState.attachmentDataUrls);
+      }
       if (!isTauriRuntime()) return;
       await Promise.all([
         fetchConversationMessages(conversationId),
@@ -1520,15 +1763,18 @@ export const useChatStore = create<ChatStore>((set, get) => {
           nextDrafts[conversationId] = pending.draft;
           scheduleDraftPersistence(nextDrafts);
         }
+        const pruned = pruneMessagesByConv(
+          { ...s.messagesByConv, [conversationId]: pending.messages },
+          pending.prevActiveId === conversationId ? conversationId : s.activeConversationId,
+          s.attachmentDataUrls,
+        );
         return {
           conversations: sortConversations([
             pending.conversation,
             ...s.conversations.filter((c) => c.id !== conversationId),
           ]),
-          messagesByConv: pruneMessagesByConv(
-            { ...s.messagesByConv, [conversationId]: pending.messages },
-            pending.prevActiveId === conversationId ? conversationId : s.activeConversationId,
-          ),
+          messagesByConv: pruned.messagesByConv,
+          attachmentDataUrls: pruned.attachmentDataUrls,
           draftsByConv: nextDrafts,
           activeConversationId:
             pending.prevActiveId === conversationId ? conversationId : s.activeConversationId,
@@ -1559,12 +1805,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
       }
 
       set((s) => {
+        const removedAttachmentIds = collectAttachmentIdsFromMessages(
+          s.messagesByConv[conversationId],
+        );
         const nextConvs = s.conversations.filter((c) => c.id !== conversationId);
         const nextMsgs = { ...s.messagesByConv };
         delete nextMsgs[conversationId];
         return {
           conversations: nextConvs,
           messagesByConv: nextMsgs,
+          attachmentDataUrls: pruneAttachmentDataUrls(s.attachmentDataUrls, removedAttachmentIds),
           activeConversationId:
             s.activeConversationId === conversationId
               ? (nextConvs.find((c) => c.archived === s.showArchived)?.id ??
@@ -1579,9 +1829,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     deleteMessage: async (messageId) => {
       let ownerConvId: string | null = null;
+      let removedAttachmentIds: string[] = [];
       for (const [cid, list] of Object.entries(get().messagesByConv)) {
-        if (list.some((m) => m.id === messageId)) {
+        const target = list.find((m) => m.id === messageId);
+        if (target) {
           ownerConvId = cid;
+          removedAttachmentIds = collectAttachmentIdsFromMessages([target]);
           break;
         }
       }
@@ -1590,6 +1843,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
       try {
         if (isTauriRuntime()) {
           await api.deleteMessage(messageId);
+          if (removedAttachmentIds.length > 0) {
+            set((s) => ({
+              attachmentDataUrls: pruneAttachmentDataUrls(
+                s.attachmentDataUrls,
+                removedAttachmentIds,
+              ),
+            }));
+          }
           if (ownerConvId) {
             await fetchConversationMessages(ownerConvId);
           }
@@ -1605,6 +1866,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
                 ...s.messagesByConv,
                 [ownerConvId!]: filtered,
               },
+              attachmentDataUrls: pruneAttachmentDataUrls(
+                s.attachmentDataUrls,
+                removedAttachmentIds,
+              ),
               conversations: s.conversations.map((c) =>
                 c.id === ownerConvId
                   ? {
@@ -1641,6 +1906,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
         previewBranchStore.delete(conversationId);
         bumpFetchSeq(conversationId);
         set((s) => {
+          const removedAttachmentIds = collectAttachmentIdsFromMessages(
+            s.messagesByConv[conversationId],
+          );
           const nextEph = { ...s.ephemeralDocsByConv };
           delete nextEph[conversationId];
           return {
@@ -1648,6 +1916,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
               ...s.messagesByConv,
               [conversationId]: [],
             },
+            attachmentDataUrls: pruneAttachmentDataUrls(s.attachmentDataUrls, removedAttachmentIds),
             ephemeralDocsByConv: nextEph,
             conversations: s.conversations.map((c) =>
               c.id === conversationId
@@ -1850,19 +2119,80 @@ export const useChatStore = create<ChatStore>((set, get) => {
       }
     },
 
-    ensureAttachmentDataUrl: async (attachmentId) => {
-      const cached = get().attachmentDataUrls[attachmentId];
-      if (cached) return cached;
-      if (!isTauriRuntime()) return null;
-      try {
-        const dataUrl = await api.readMessageAttachmentDataUrl(attachmentId);
-        set((s) => ({
-          attachmentDataUrls: { ...s.attachmentDataUrls, [attachmentId]: dataUrl },
-        }));
-        return dataUrl;
-      } catch {
-        return null;
+    ensureAttachmentDataUrl: (attachmentId) => {
+      const currentState = get();
+      const cached = currentState.attachmentDataUrls[attachmentId];
+      if (cached) {
+        touchAttachmentLru(attachmentId, currentState.attachmentDataUrls);
+        return Promise.resolve(cached);
       }
+      if (!isTauriRuntime()) return Promise.resolve(null);
+
+      const existingPromise = inFlightAttachmentLoads.get(attachmentId);
+      if (existingPromise) {
+        return existingPromise;
+      }
+
+      const version = attachmentLoadVersions.get(attachmentId) ?? 0;
+
+      let resolveLoad!: (value: string | null) => void;
+      const loadPromise = new Promise<string | null>((resolve) => {
+        resolveLoad = resolve;
+      });
+      inFlightAttachmentLoads.set(attachmentId, loadPromise);
+
+      const cleanupInFlight = () => {
+        if (inFlightAttachmentLoads.get(attachmentId) === loadPromise) {
+          inFlightAttachmentLoads.delete(attachmentId);
+        }
+      };
+
+      const task: QueuedAttachmentLoad = {
+        attachmentId,
+        version,
+        cancel: () => {
+          cleanupInFlight();
+          resolveLoad(null);
+        },
+        start: () => {
+          activeAttachmentLoadCount += 1;
+          void api
+            .readMessageAttachmentDataUrl(attachmentId)
+            .then((dataUrl) => {
+              if ((attachmentLoadVersions.get(attachmentId) ?? 0) !== version) {
+                cleanupInFlight();
+                resolveLoad(null);
+                return;
+              }
+              cleanupInFlight();
+              set((s) => {
+                const activePinned = collectActiveConversationAttachmentIds(s);
+                return {
+                  attachmentDataUrls: upsertAttachmentDataUrlWithLru(
+                    s.attachmentDataUrls,
+                    attachmentId,
+                    dataUrl,
+                    activePinned,
+                    pinnedLightboxAttachmentIds,
+                  ),
+                };
+              });
+              resolveLoad(dataUrl);
+            })
+            .catch(() => {
+              cleanupInFlight();
+              resolveLoad(null);
+            })
+            .finally(() => {
+              activeAttachmentLoadCount = Math.max(0, activeAttachmentLoadCount - 1);
+              drainAttachmentLoadQueue();
+            });
+        },
+      };
+
+      pendingAttachmentLoadQueue.push(task);
+      drainAttachmentLoadQueue();
+      return loadPromise;
     },
 
     sendMessage: async (rawContent, rawImages) => {
@@ -1902,21 +2232,29 @@ export const useChatStore = create<ChatStore>((set, get) => {
             messageCount: 0,
             starredCount: 0,
           };
-          set((s) => ({
-            conversations: sortConversations([conv, ...s.conversations]),
-            activeConversationId: convId,
-            pendingKnowledgeCollectionId: null,
-            ephemeralDocsByConv:
-              s.pendingEphemeralDocs.length > 0
-                ? {
-                    ...s.ephemeralDocsByConv,
-                    [convId!]: s.pendingEphemeralDocs,
-                  }
-                : s.ephemeralDocsByConv,
-            pendingEphemeralDocs: [],
-            pendingEphemeralCollectionId: null,
-            messagesByConv: pruneMessagesByConv({ ...s.messagesByConv, [convId!]: [] }, convId),
-          }));
+          set((s) => {
+            const pruned = pruneMessagesByConv(
+              { ...s.messagesByConv, [convId!]: [] },
+              convId,
+              s.attachmentDataUrls,
+            );
+            return {
+              conversations: sortConversations([conv, ...s.conversations]),
+              activeConversationId: convId,
+              pendingKnowledgeCollectionId: null,
+              ephemeralDocsByConv:
+                s.pendingEphemeralDocs.length > 0
+                  ? {
+                      ...s.ephemeralDocsByConv,
+                      [convId!]: s.pendingEphemeralDocs,
+                    }
+                  : s.ephemeralDocsByConv,
+              pendingEphemeralDocs: [],
+              pendingEphemeralCollectionId: null,
+              messagesByConv: pruned.messagesByConv,
+              attachmentDataUrls: pruned.attachmentDataUrls,
+            };
+          });
         }
 
         const existingMsgs = get().messagesByConv[convId] ?? [];
@@ -2082,24 +2420,29 @@ export const useChatStore = create<ChatStore>((set, get) => {
           }
         }
         convId = created.id;
-        set((s) => ({
-          conversations: sortConversations([created, ...s.conversations]),
-          activeConversationId: created.id,
-          pendingKnowledgeCollectionId: null,
-          ephemeralDocsByConv:
-            pendingEphDocs.length > 0
-              ? {
-                  ...s.ephemeralDocsByConv,
-                  [created.id]: pendingEphDocs,
-                }
-              : s.ephemeralDocsByConv,
-          pendingEphemeralDocs: [],
-          pendingEphemeralCollectionId: null,
-          messagesByConv: pruneMessagesByConv(
+        set((s) => {
+          const pruned = pruneMessagesByConv(
             { ...s.messagesByConv, [created.id]: [] },
             created.id,
-          ),
-        }));
+            s.attachmentDataUrls,
+          );
+          return {
+            conversations: sortConversations([created, ...s.conversations]),
+            activeConversationId: created.id,
+            pendingKnowledgeCollectionId: null,
+            ephemeralDocsByConv:
+              pendingEphDocs.length > 0
+                ? {
+                    ...s.ephemeralDocsByConv,
+                    [created.id]: pendingEphDocs,
+                  }
+                : s.ephemeralDocsByConv,
+            pendingEphemeralDocs: [],
+            pendingEphemeralCollectionId: null,
+            messagesByConv: pruned.messagesByConv,
+            attachmentDataUrls: pruned.attachmentDataUrls,
+          };
+        });
       }
 
       const imageInputs: ImageAttachmentInput[] = images.map((img) => ({
